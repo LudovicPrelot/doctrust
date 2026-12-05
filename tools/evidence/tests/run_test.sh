@@ -141,8 +141,44 @@ test_invalid_param_is_refused() {
   check "un paramètre sans clé=valeur est refusé" test "$RC" -eq 64
 }
 
+# --- E0.2.d : aucun secret dans les preuves ------------------------------------
+
+# absent <nom> <valeur> : la valeur n'apparaît dans aucun fichier du run.
+absent() {
+  if grep -rqF -- "$2" "$DIR"; then ko "$1" "$(grep -rlF -- "$2" "$DIR" | tr '\n' ' ')"; else ok "$1"; fi
+}
+
+test_dsn_password_is_masked() {
+  record --task E0.2 -- sh -c 'echo "connexion postgres://app:mdp-dsn-1@db:5432/x"; echo "echec postgresql://app:mdp-dsn-1@db/x" >&2'
+  absent "le mot de passe d'un DSN n'apparaît dans aucun fichier" mdp-dsn-1
+  check "le DSN reste lisible sans son mot de passe" grep -qF 'postgres://app:***@db:5432/x' "$DIR/stdout.log"
+}
+
+test_secret_environment_values_are_masked() {
+  DOCTRUST_TEST_TOKEN=jeton-de-test-42 record --task E0.2 -- sh -c 'echo "jeton=$DOCTRUST_TEST_TOKEN"'
+  absent "la valeur d'une variable *TOKEN* n'apparaît dans aucun fichier" jeton-de-test-42
+  check "la sortie garde la place du secret" grep -qxF 'jeton=***' "$DIR/stdout.log"
+}
+
+test_secret_assignments_and_headers_are_masked() {
+  record --task E0.2 -- env DB_PASSWORD=mdp-affecte-7 sh -c 'echo "Authorization: Bearer porteur-99"'
+  absent "une affectation PASSWORD=… n'apparaît dans aucun fichier" mdp-affecte-7
+  absent "un jeton Bearer n'apparaît dans aucun fichier" porteur-99
+  check "la clé masquée reste identifiable" grep -qF 'DB_PASSWORD=***' "$DIR/commands.txt"
+}
+
+test_secret_params_are_masked() {
+  record --task E0.2 --param api_token=param-secret-3 --param profile=sqlite -- true
+  absent "un paramètre secret n'apparaît dans aucun fichier" param-secret-3
+  jqcheck "le paramètre secret est déclaré masqué" '.params == {"api_token": "***", "profile": "sqlite"}'
+}
+
 test_artifacts_are_ignored_by_git
 test_run_gets_its_own_directory
+test_dsn_password_is_masked
+test_secret_environment_values_are_masked
+test_secret_assignments_and_headers_are_masked
+test_secret_params_are_masked
 test_run_json_describes_the_run
 test_absent_values_are_null
 test_invalid_param_is_refused

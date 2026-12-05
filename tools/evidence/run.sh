@@ -28,6 +28,31 @@ artifacts_root() {
   printf '%s/artifacts\n' "$(dirname "$common")"
 }
 
+# Masquage des secrets (docs/plan.md § E0.2 : DSN avec secrets et jetons hors des
+# preuves). Filtre stdin → stdout. Masque, en gardant la clé lisible :
+# - les valeurs des variables d'environnement dont le nom désigne un secret ;
+# - le mot de passe d'une URL (scheme://user:***@hôte) ;
+# - les affectations CLE=valeur dont la clé désigne un secret ;
+# - les jetons des en-têtes Authorization (Bearer, Basic).
+SECRET_NAME='PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|CREDENTIAL'
+redact() {
+  SECRET_NAME=$SECRET_NAME perl -pe '
+    BEGIN {
+      my $n = $ENV{SECRET_NAME};
+      @values = sort { length($b) <=> length($a) }
+        grep { defined && length >= 4 }
+        map { $ENV{$_} } grep { $_ ne "SECRET_NAME" && /$n/i } keys %ENV;
+    }
+    my $n = $ENV{SECRET_NAME};
+    for my $v (@values) { s/\Q$v\E/***/g }
+    s{(\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@}{$1***@}gi;
+    s{\b([A-Za-z0-9_]*(?:$n)[A-Za-z0-9_]*)=[^\s\x27"]+}{$1=***}gi;
+    s{\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+}{$1 ***}g;
+  '
+}
+
+is_secret_name() { printf '%s' "$1" | grep -Eqi "$SECRET_NAME"; }
+
 valid_task_id() {
   case $1 in
     ''|.|..|*..*) return 1 ;;
@@ -55,7 +80,9 @@ while [ $# -gt 0 ]; do
         [A-Za-z_]*=*) ;;
         *) die "paramètre attendu sous la forme clé=valeur : « $2 »" ;;
       esac
-      params=$(printf '%s' "$params" | jq -c --arg k "${2%%=*}" --arg v "${2#*=}" '. + {($k): $v}')
+      value=${2#*=}
+      if is_secret_name "${2%%=*}"; then value='***'; fi
+      params=$(printf '%s' "$params" | jq -c --arg k "${2%%=*}" --arg v "$value" '. + {($k): $v}')
       shift 2 ;;
     --) shift; break ;;
     *) usage ;;
@@ -110,6 +137,11 @@ started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 "$@" >"$dir/stdout.log" 2>"$dir/stderr.log"
 rc=$?
 finished_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+# Les secrets sont masqués avant toute empreinte ou lecture des journaux.
+for f in commands.txt stdout.log stderr.log; do
+  redact <"$dir/$f" >"$dir/$f.tmp" && mv "$dir/$f.tmp" "$dir/$f"
+done
 
 # Compteurs lus sur les lignes « test result: » de cargo test, cumulées sur tous
 # les binaires. Sans ligne de résultat, les compteurs valent null.
@@ -171,7 +203,7 @@ jq -n \
     exit_code: $exit_code,
     counts: $counts,
     files: $files
-  }' >"$dir/run.json"
+  }' | redact >"$dir/run.json"
 
 # Les journaux restent lisibles par l'appelant une fois enregistrés.
 cat "$dir/stdout.log"
