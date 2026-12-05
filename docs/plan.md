@@ -4,7 +4,7 @@ Construire un moteur de persistance et d’accès SQL Rust dans **le dépôt Git
 
 ## Frontière du projet
 
-- **Un dépôt neuf.** Le remote produit est `https://github.com/LudovicPrelot/doctrust`. `orm-core` et `orm-service` désignent les paquets techniques proposés. Les dossiers existants `doctrine-php` et `doctrine-rust` restent des références de travail indépendantes. Le projet porte ses propres versions, sa configuration de build et sa matrice de compatibilité.
+- **Un dépôt autonome déjà créé.** Le dépôt public est `https://github.com/LudovicPrelot/doctrust`. Le checkout local vérifié pour ce travail est `/home/ludo/docker/doctrust`; son `origin` pointe sur `git@github.com:LudovicPrelot/doctrust.git`. Le dossier frère `../doctrine-php` contient les sources PHP de référence et `sources.json` décrit leurs révisions. Le paquet Cargo s’appelle encore `doctrine-rust` ; ce nom de paquet ne change pas le nom du dépôt distant. Les documents du plan sont installés sous `docs/` à la racine du dépôt. `orm-core` et `orm-service` désignent les paquets techniques proposés. Le projet porte ses propres versions, sa configuration de build et sa matrice de compatibilité.
 - **Un port traçable.** Les chemins des sources reproduisent Doctrine à l’extension près pour les fichiers Rust. Les espaces de noms et fichiers `.php` sont conservés dans la façade Composer. `K1` fige l’inventaire par révision, indique les portions transposées et conserve les notices des sources adaptées. La comparaison Doctrine s’exécute sur des installations isolées.
 - **Deux couches du moteur.** DBAL couvre les valeurs, le passage des paramètres, les erreurs, les résultats itérables et les transactions. L’ORM couvre le mapping, l’identité et les changements, les relations et le chargement à mémoire bornée. L’API distante utilise le moteur via ces contrats.
 - **Deux niveaux de lecture.** Les projections fournissent des données détachées en flux. Les lectures gérées gardent l’identité et l’état requis dans une session bornée. Une connexion, une transaction, un curseur et une unité de travail ont chacun un propriétaire et un cycle de fermeture défini.
@@ -50,7 +50,7 @@ Le diagramme montre les dépendances entre lots. `taches.json` donne l’ordre e
 <nouveau-depot>/
   AGENTS.md
   README.md
-  Cargo.toml                     # paquet racine orm-core, puis workspace
+  Cargo.toml                     # paquet actuel doctrine-rust; workspace cible à décider
   Cargo.lock
   rust-toolchain.toml
   src/lib.rs                     # contrat d’identité utilisé par l’ORM
@@ -81,10 +81,10 @@ Garder un lockfile Cargo à la racine. Déclarer les dépendances dans le paquet
 
 # E0 Créer un socle indépendant et reproductible
 
-### E0.1 Initialiser le nouveau dépôt et vérifier le socle
+### E0.1 Vérifier le dépôt initialisé et son socle
 
-1. Partir d’un clone propre de `https://github.com/LudovicPrelot/doctrust` (branche par défaut `main`) ou du checkout déjà fourni par l’environnement. Vérifier la racine, le remote, la branche et l’état du dépôt. Conserver l’historique des documents déjà présents. Le dépôt Doctrust est la seule racine produit; noter à part les révisions de Doctrine utilisées comme référence.
-2. À la racine, inspecter les fichiers et les outils installés. Si `Cargo.toml` est absent, initialiser le paquet racine `orm-core` sans créer un autre dépôt Git et sans remplacer les fichiers du plan. Si le manifeste existe, l’inspecter et exécuter les commandes sur le graphe présent avant toute édition. Ne pas initialiser de workspace ou de membres futurs avant les tâches qui les définissent.
+1. Dans l’environnement WSL actuel, travailler dans `/home/ludo/docker/doctrust`, dont `origin` doit être `git@github.com:LudovicPrelot/doctrust.git`. Ne pas re-cloner par-dessus ce checkout et ne pas déplacer les sources PHP voisines. Pour un autre poste, cloner le dépôt public `https://github.com/LudovicPrelot/doctrust.git`. Vérifier racine Git, remote, branche, commit de départ et état du worktree avant d’éditer; préserver les fichiers locaux non commités. La racine `../doctrine-php` est une référence de lecture, pas la racine produit.
+2. À la racine, inspecter les fichiers et les outils installés. Si `Cargo.toml` est absent, initialiser le paquet racine selon le nom validé pour le projet, sans créer un autre dépôt Git et sans remplacer les fichiers du plan. Dans le checkout actuel, `Cargo.toml` déclare le paquet `doctrine-rust` et `src/lib.rs` expose déjà `IdentityMap`; préserver ces fichiers. Avant R2, décider si le paquet garde ce nom ou devient `orm-core`; consigner la décision et mettre à jour ensemble références Cargo, exemples et tests. Ne pas initialiser de workspace ou de membres futurs avant les tâches qui les définissent.
 
 Exemple PowerShell, exécuté depuis la racine du clone :
 
@@ -92,7 +92,7 @@ Exemple PowerShell, exécuté depuis la racine du clone :
 if (-not (Test-Path Cargo.toml)) {
     cargo init --lib --vcs none --name orm-core .
 }
-cargo generate-lockfile
+if (-not (Test-Path Cargo.lock)) { cargo generate-lockfile }
 git rev-parse --show-toplevel
 git remote -v
 git status --short --branch
@@ -109,7 +109,7 @@ git --version
 if [ ! -f Cargo.toml ]; then
   cargo init --lib --vcs none --name orm-core .
 fi
-cargo generate-lockfile
+if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
 git rev-parse --show-toplevel
 git remote -v
 git status --short --branch
@@ -120,7 +120,7 @@ cargo -V
 git --version
 ```
 
-3. Remplacer le code d’exemple Cargo par le socle minimal écrit pour ce projet. Définir les tests qui enregistrent une instance par clé, rejettent le doublon et vérifient par référence faible que `clear()` relâche les valeurs détenues par la carte. Tester également une valeur conservée par l’appelant et la purge répétée sur une carte vide. Une référence forte externe garde sa valeur en vie. Un test de carte d’identité ne prouve qu’une libération d’objets dans le contrat de cette carte.
+3. Inspecter le socle existant avant toute modification. Dans le checkout observé, `src/lib.rs` contient déjà `IdentityMap<K, V>` et des tests unitaires; les fichiers Cargo et ce code sont en cours de travail local. Les préserver et établir leur point de départ. Exécuter ou compléter les cas qui enregistrent une instance par clé, rejettent le doublon, et vérifient par référence faible que `clear()` libère les valeurs détenues par la carte et sa capacité. Tester aussi une valeur conservée par l’appelant et les purges répétées d’une carte vide. Une référence forte externe garde sa valeur en vie. Un test de carte d’identité ne prouve que le contrat de cette carte.
 4. Relever OS, architecture, cible Rust, linker, `rustc -Vv`, `cargo -V` et `git --version`. Pour une branche sans commit, enregistrer `unborn_commit`; sinon, noter le commit de départ. Produire les empreintes SHA-256 de `Cargo.toml`, `Cargo.lock` et `src/lib.rs` lorsqu’ils existent. Vérifier `git status --short --branch`, le remote et les sorties des commandes. Ne jamais présenter l’absence d’erreur de compilation comme une preuve de parité ou de maîtrise mémoire.
 
 **Fini.** Racine `LudovicPrelot/doctrust` identifiée, manifeste Cargo cohérent avec le dépôt, code retour 0 pour les commandes applicables et tests d’identité/libération exécutés. Archiver les versions, les sorties et le manifeste de l’environnement.

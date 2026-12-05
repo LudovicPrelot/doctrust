@@ -1,33 +1,38 @@
 # Doctrust
 
-**Doctrust** est un projet indépendant qui vise à réimplémenter en Rust les composants ORM et DBAL de Doctrine, avec une gestion explicite de la durée de vie des objets et des ressources. Le dépôt public est [LudovicPrelot/doctrust](https://github.com/LudovicPrelot/doctrust).
+Projet Rust expérimental qui prend Doctrine ORM et DBAL comme références. Les sources PHP sont dans le dossier voisin `../doctrine-php`. `sources.json` indique les dépôts, versions et commits qui servent de point de départ. Chaque source PHP est un dépôt Git distinct avec son propre historique et sa licence.
 
-## État actuel
+## Carte d’identité
 
-Le dépôt contient le plan d’ingénierie et les contrats de portage. **Il ne contient pas encore un ORM fonctionnel et ne revendique pas encore de compatibilité avec Doctrine.** Les versions Doctrine prises comme référence, les signatures couvertes et les profils supportés devront être figés et prouvés par les étapes décrites dans le plan.
+`IdentityMap<K, V>` conserve l’instance associée à une clé pendant une session de persistance. Une seconde insertion pour la même clé renvoie la valeur rejetée. `clear()` libère les valeurs détenues par la carte et son allocation interne. Le type et les champs qui composent la clé sont définis par l’appelant.
 
-## Objectifs du projet
+```rust
+use doctrine_rust::IdentityMap;
 
-- Conserver, pour les profils explicitement validés, les noms de méthodes, fichiers, espaces de noms, signatures PHP et comportements observables attendus par les applications existantes.
-- Exécuter progressivement le cœur DBAL et ORM en Rust, avec des frontières documentées pour les ressources, les transactions, les résultats et les unités de travail.
-- Fournir une façade PHP pour les applications Doctrine existantes, puis des interfaces clientes pour d’autres langages. Une API HTTP est envisagée comme l’une de ces interfaces; elle ne remplace pas à elle seule les objets PHP ni leurs transactions.
-- Commencer par SQLite et PostgreSQL. La matrice des moteurs, systèmes et architectures ne sera annoncée qu’après validation sur ces environnements.
-- Mesurer la mémoire et les performances sur des scénarios reproductibles, en séparant le coût du moteur, de la façade native et du transport réseau.
+let mut users = IdentityMap::new();
+users.insert(42, String::from("Alice")).unwrap();
+assert_eq!(users.get(&42).map(String::as_str), Some("Alice"));
+users.clear();
+assert!(users.is_empty());
+```
 
-## Documentation
+Exécuter les tests avec `cargo test --locked`. Ils vérifient la conservation de l’instance après un doublon et la libération d’une valeur dont la carte détient la dernière référence forte. Le projet est actuellement une bibliothèque Rust centrée sur cette carte d’identité.
 
-- [Plan d’ingénierie détaillé](docs/plan.md) — lots, dépendances, cas limites, critères de fin et procédure de reprise.
-- [Contrat de compatibilité PHP](docs/compatibilite-php.md) — inventaire des signatures, chemins, façade PHP, Composer, PDO et recette de substitution.
-- [Moteur Rust](docs/moteur-rust.md) — DBAL, pilotes, identité, ORM, hydratation, erreurs et gestion des ressources.
-- [Référence PHP et mémoire](docs/reference-php-et-memoire.md) — comparaison facultative et protocole de mesures longues.
-- [Livraison et exploitation](docs/livraison-et-exploitation.md) — service HTTP, SDK, plateformes, versions, sécurité et distribution.
-- [Index exécutable des tâches](docs/taches.json) — identifiants, dépendances et états de départ.
-- [Guide de reprise pour les agents](AGENTS.md) — comment reprendre le travail sans présumer de ce qui est déjà implémenté.
+## Base de comparaison
 
-## Principe de compatibilité
+L’ORM PHP fournit les contrats de mapping, d’hydratation et de persistance. DBAL fournit les contrats de paramètres SQL, de résultats, de dialectes et de transactions. On peut comparer les futurs composants Rust aux comportements des deux dépôts PHP en réutilisant leurs cas de test. Pour la mémoire, distinguer la libération des objets détenus par le moteur de la mémoire résidente mesurée sur un traitement complet.
 
-Le port Rust ne peut pas, à lui seul, préserver l’exécution d’appels PHP existants. La stratégie prévue garde une façade PHP portant les chemins et symboles publics requis, et délègue au moteur Rust uniquement les opérations dont la parité est démontrée. La bascule se valide sur la même application, avec les mêmes appels, comparée entre Doctrine et Doctrust. Le plan distingue cette compatibilité de l’API multi-langage fondée sur un protocole versionné.
 
-## Licence et provenance
+## Plan d’ingénierie Doctrust
 
-Avant d’intégrer ou d’adapter du code amont, le projet devra consigner les révisions sources, les licences et les notices requises. Le statut de compatibilité avec Doctrine ne signifie pas que Doctrust est publié ou maintenu par le projet Doctrine.
+Le plan détaillé et ses documents sont intégrés dans `docs/` :
+
+- `docs/README.md` : index et repères pour ce checkout WSL.
+- `docs/plan.md` : plan maître et séquencement des étapes.
+- `docs/compatibilite-php.md`, `docs/moteur-rust.md` : portage, façades et moteur.
+- `docs/reference-php-et-memoire.md`, `docs/livraison-et-exploitation.md` : mesures, clients et distribution.
+- `docs/taches.json` : index des tâches et dépendances.
+- `Doctrust-plan.zip` : archive autonome des documents.
+- `AGENTS.md` : guide de reprise des agents.
+
+Dans cet environnement, le checkout local est `/home/ludo/docker/doctrust` et `origin` pointe sur `git@github.com:LudovicPrelot/doctrust.git`. Le chemin relatif `../doctrine-php` de `sources.json` pointe toujours vers les sources Doctrine voisines.
