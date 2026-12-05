@@ -103,8 +103,49 @@ test_missing_command_is_recorded_as_failure() {
   check "son erreur est dans stderr.log" test -s "$DIR/stderr.log"
 }
 
+# --- E0.2.c : run.json ---------------------------------------------------------
+
+jqcheck() { # jqcheck <nom> <filtre booléen>
+  if jq -e "$2" "$DIR/run.json" >/dev/null 2>&1; then ok "$1"; else ko "$1" "$2"; fi
+}
+
+test_run_json_describes_the_run() {
+  FAKE_CARGO='printf "%s\n" "test a ... ok" "test result: ok. 4 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s" "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"'
+  VISIBLE_ONLY_IN_ENV=ne-doit-pas-sortir record --task E0.2 --param profile=sqlite --seed 42 \
+    --toolchain "rust:1.99.1-bookworm" --server "sqlite 3.46" --driver "sqlx 0.9" -- sh -c "$FAKE_CARGO"
+  check "run.json est un JSON valide" jq -e . "$DIR/run.json"
+  jqcheck "IDs de tâche et de run" ".task_id == \"E0.2\" and .run_id == \"$(basename "$DIR")\""
+  jqcheck "révision complète du commit" ".revision.commit == \"$(git -C "$ROOT_DIR" rev-parse HEAD)\""
+  jqcheck "état Git : branche et propreté" '(.git.branch | type == "string") and (.git.dirty | type == "boolean") and (.git.status | type == "array")'
+  jqcheck "OS, noyau et architecture" ".host.os == \"$(uname -s)\" and .host.arch == \"$(uname -m)\" and .host.kernel == \"$(uname -r)\""
+  jqcheck "toolchain, serveur et pilotes déclarés" '.toolchain == "rust:1.99.1-bookworm" and .server == "sqlite 3.46" and .drivers == ["sqlx 0.9"]'
+  jqcheck "commande sous forme de liste d'arguments" '.command[0] == "sh" and .command[1] == "-c" and (.command | length) == 3'
+  jqcheck "paramètres déclarés et graine" '.params == {"profile": "sqlite"} and .seed == "42"'
+  jqcheck "horaires UTC ISO 8601" '[.started_at, .finished_at] | all(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))'
+  jqcheck "code retour" '.exit_code == 0'
+  jqcheck "compteurs cumulés sur les binaires de test" '.counts == {"passed": 7, "failed": 1, "skipped": 2}'
+  jqcheck "fichiers produits avec SHA-256" '[.files[].path] == ["commands.txt", "stderr.log", "stdout.log"] and (.files | all(.sha256 | test("^[0-9a-f]{64}$")))'
+  sum=$(sha256sum "$DIR/stdout.log" | cut -d' ' -f1)
+  jqcheck "l'empreinte correspond au fichier" ".files[] | select(.path == \"stdout.log\") | .sha256 == \"$sum\""
+  check "une variable d'environnement non déclarée n'apparaît pas" sh -c "! grep -q ne-doit-pas-sortir '$DIR/run.json'"
+}
+
+test_absent_values_are_null() {
+  record --task E0.2 -- true
+  jqcheck "sans valeur déclarée : null, pas de valeur inventée" '.toolchain == null and .server == null and .drivers == [] and .seed == null and .params == {}'
+  jqcheck "sans sortie de cargo test : compteurs null" '.counts == {"passed": null, "failed": null, "skipped": null}'
+}
+
+test_invalid_param_is_refused() {
+  record --task E0.2 --param sans-egal -- true
+  check "un paramètre sans clé=valeur est refusé" test "$RC" -eq 64
+}
+
 test_artifacts_are_ignored_by_git
 test_run_gets_its_own_directory
+test_run_json_describes_the_run
+test_absent_values_are_null
+test_invalid_param_is_refused
 test_outputs_and_exit_code_are_kept
 test_missing_command_is_recorded_as_failure
 test_colliding_runs_get_a_suffix

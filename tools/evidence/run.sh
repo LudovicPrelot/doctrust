@@ -36,10 +36,27 @@ valid_task_id() {
 }
 
 task=
+toolchain=null
+server=null
+seed=null
+params="{}"
+drivers="[]"
 while [ $# -gt 0 ]; do
   case $1 in
     --print-root) artifacts_root; exit 0 ;;
     --task) [ $# -ge 2 ] || usage; task=$2; shift 2 ;;
+    --toolchain) [ $# -ge 2 ] || usage; toolchain=$(jq -n --arg v "$2" '$v'); shift 2 ;;
+    --server) [ $# -ge 2 ] || usage; server=$(jq -n --arg v "$2" '$v'); shift 2 ;;
+    --seed) [ $# -ge 2 ] || usage; seed=$(jq -n --arg v "$2" '$v'); shift 2 ;;
+    --driver) [ $# -ge 2 ] || usage; drivers=$(printf '%s' "$drivers" | jq -c --arg v "$2" '. + [$v]'); shift 2 ;;
+    --param)
+      [ $# -ge 2 ] || usage
+      case $2 in
+        [A-Za-z_]*=*) ;;
+        *) die "paramètre attendu sous la forme clé=valeur : « $2 »" ;;
+      esac
+      params=$(printf '%s' "$params" | jq -c --arg k "${2%%=*}" --arg v "${2#*=}" '. + {($k): $v}')
+      shift 2 ;;
     --) shift; break ;;
     *) usage ;;
   esac
@@ -80,8 +97,81 @@ done
   printf '%s\n' "$command_line"
 } >"$dir/commands.txt"
 
+# État Git et hôte relevés avant l'exécution : c'est le point de départ du run.
+commit=$(git rev-parse HEAD 2>/dev/null) || commit=
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || branch=
+git_status=$(git status --porcelain=v1 2>/dev/null) || git_status=
+distribution=
+if [ -r /etc/os-release ]; then
+  distribution=$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-}")
+fi
+
+started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 "$@" >"$dir/stdout.log" 2>"$dir/stderr.log"
 rc=$?
+finished_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+# Compteurs lus sur les lignes « test result: » de cargo test, cumulées sur tous
+# les binaires. Sans ligne de résultat, les compteurs valent null.
+counts=$(cat "$dir/stdout.log" "$dir/stderr.log" | awk '
+  /^test result: / {
+    seen = 1
+    for (i = 2; i <= NF; i++) {
+      v = $(i - 1) + 0
+      if ($i ~ /^passed;?$/) p += v
+      else if ($i ~ /^failed;?$/) f += v
+      else if ($i ~ /^ignored;?$/) s += v
+    }
+  }
+  END {
+    if (seen) printf "{\"passed\":%d,\"failed\":%d,\"skipped\":%d}", p, f, s
+    else printf "{\"passed\":null,\"failed\":null,\"skipped\":null}"
+  }')
+
+files=$(cd "$dir" && for f in *; do
+  [ "$f" = run.json ] && continue
+  printf '%s\t%s\t%s\n' "$f" "$(sha256sum "$f" | cut -d' ' -f1)" "$(wc -c <"$f" | tr -d ' ')"
+done | LC_ALL=C sort | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {path: .[0], sha256: .[1], bytes: (.[2] | tonumber)})')
+
+jq -n \
+  --arg task_id "$task" --arg run_id "$run_id" \
+  --arg commit "$commit" --arg short "$revision" \
+  --arg branch "$branch" --arg git_status "$git_status" \
+  --arg os "$(uname -s)" --arg kernel "$(uname -r)" --arg arch "$(uname -m)" \
+  --arg distribution "$distribution" \
+  --argjson toolchain "$toolchain" --argjson server "$server" --argjson drivers "$drivers" \
+  --arg cwd "$PWD" --arg command_line "$command_line" \
+  --argjson params "$params" --argjson seed "$seed" \
+  --arg started_at "$started_at" --arg finished_at "$finished_at" \
+  --argjson exit_code "$rc" --argjson counts "$counts" --argjson files "$files" \
+  --argjson command "$(printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]')" \
+  '
+  def nullable: if . == "" then null else . end;
+  {
+    format_version: 1,
+    task_id: $task_id,
+    run_id: $run_id,
+    revision: {commit: ($commit | nullable), short: $short},
+    git: {
+      branch: ($branch | nullable),
+      dirty: ($git_status != ""),
+      status: ($git_status | split("\n") | map(select(length > 0)))
+    },
+    host: {os: $os, kernel: $kernel, arch: $arch, distribution: ($distribution | nullable)},
+    toolchain: $toolchain,
+    server: $server,
+    drivers: $drivers,
+    cwd: $cwd,
+    command: $command,
+    command_line: $command_line,
+    params: $params,
+    seed: $seed,
+    started_at: $started_at,
+    finished_at: $finished_at,
+    exit_code: $exit_code,
+    counts: $counts,
+    files: $files
+  }' >"$dir/run.json"
 
 # Les journaux restent lisibles par l'appelant une fois enregistrés.
 cat "$dir/stdout.log"
