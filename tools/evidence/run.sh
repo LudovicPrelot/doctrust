@@ -160,6 +160,10 @@ counts=$(cat "$dir/stdout.log" "$dir/stderr.log" | awk '
     else printf "{\"passed\":null,\"failed\":null,\"skipped\":null}"
   }')
 
+# Cas ignorés : « test <nom> ... ignored[, <motif>] ». Un cas sans motif est signalé.
+skipped=$(cat "$dir/stdout.log" "$dir/stderr.log" | sed -n 's/^test \(.*\) \.\.\. ignored\(, \(.*\)\)\{0,1\}$/\1\t\3/p' \
+  | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], reason: (if .[1] == "" then null else .[1] end)})')
+
 files=$(cd "$dir" && for f in *; do
   [ "$f" = run.json ] && continue
   printf '%s\t%s\t%s\n' "$f" "$(sha256sum "$f" | cut -d' ' -f1)" "$(wc -c <"$f" | tr -d ' ')"
@@ -175,6 +179,7 @@ jq -n \
   --arg cwd "$PWD" --arg command_line "$command_line" \
   --argjson params "$params" --argjson seed "$seed" \
   --arg started_at "$started_at" --arg finished_at "$finished_at" \
+  --argjson skipped "$skipped" \
   --argjson exit_code "$rc" --argjson counts "$counts" --argjson files "$files" \
   --argjson command "$(printf '%s\0' "$@" | jq -Rsc 'split("\u0000") | .[:-1]')" \
   '
@@ -202,6 +207,8 @@ jq -n \
     finished_at: $finished_at,
     exit_code: $exit_code,
     counts: $counts,
+    skipped: $skipped,
+    warnings: [$skipped[] | select(.reason == null) | "cas ignoré sans motif : \(.name)"],
     files: $files
   }' | redact >"$dir/run.json"
 

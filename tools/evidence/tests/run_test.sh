@@ -173,8 +173,25 @@ test_secret_params_are_masked() {
   jqcheck "le paramètre secret est déclaré masqué" '.params == {"api_token": "***", "profile": "sqlite"}'
 }
 
+# --- E0.2.e : un cas ignoré porte son motif ------------------------------------
+
+test_ignored_cases_carry_their_reason() {
+  FAKE='printf "%s\n" "test identity::a ... ok" "test pg::needs_server ... ignored, serveur PostgreSQL requis" "test slow::endurance ... ignored" "test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s"'
+  record --task E0.2 -- sh -c "$FAKE"
+  jqcheck "chaque cas ignoré est listé avec son motif" '.skipped == [{"name": "pg::needs_server", "reason": "serveur PostgreSQL requis"}, {"name": "slow::endurance", "reason": null}]'
+  jqcheck "un cas ignoré sans motif est signalé" '.warnings == ["cas ignoré sans motif : slow::endurance"]'
+  jqcheck "le compteur skipped correspond à la liste" '.counts.skipped == (.skipped | length)'
+}
+
+test_no_ignored_case_gives_empty_lists() {
+  record --task E0.2 -- true
+  jqcheck "sans cas ignoré : listes vides" '.skipped == [] and .warnings == []'
+}
+
 test_artifacts_are_ignored_by_git
 test_run_gets_its_own_directory
+test_ignored_cases_carry_their_reason
+test_no_ignored_case_gives_empty_lists
 test_dsn_password_is_masked
 test_secret_environment_values_are_masked
 test_secret_assignments_and_headers_are_masked
