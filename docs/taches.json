@@ -1,0 +1,569 @@
+{
+  "format_version": 1,
+  "project": "doctrust",
+  "scope": "Dépôt Git indépendant et portage Rust conservant la surface Doctrine pour les profils PHP vérifiés.",
+  "states": [
+    "todo",
+    "in_progress",
+    "blocked",
+    "done"
+  ],
+  "select": "Parcourir l'ordre du fichier. Retenir la première tâche todo du parcours produit dont toutes les dépendances sont done, sauf priorité décidée par le propriétaire. Le parcours comparateur est facultatif.",
+  "tasks": [
+    {
+      "id": "E0.1",
+      "title": "Initialiser le nouveau dépôt et vérifier le socle",
+      "track": "produit",
+      "document": "docs/plan.md",
+      "section_id": "E0.1",
+      "requires": [],
+      "status": "todo",
+      "completion": "Clone LudovicPrelot/doctrust identifié, verrou Cargo, tests d’identité et de libération passés.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "E0.2",
+      "title": "Définir la preuve de test et le journal de reprise",
+      "track": "produit",
+      "document": "docs/plan.md",
+      "section_id": "E0.2",
+      "requires": [
+        "E0.1"
+      ],
+      "status": "todo",
+      "completion": "Un run réussi et un run en échec rejouables à partir des commandes, versions et codes retour enregistrés.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "E0.3",
+      "title": "Poser la qualité minimale et la CI de développement",
+      "track": "produit",
+      "document": "docs/plan.md",
+      "section_id": "E0.3",
+      "requires": [
+        "E0.2"
+      ],
+      "status": "todo",
+      "completion": "Outils épinglés et rapports verts de formatage, lint et tests sur le code présent.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "K1.1",
+      "title": "Figer les versions, les fichiers et les contrats publics",
+      "track": "produit",
+      "document": "docs/compatibilite-php.md",
+      "section_id": "K1.1",
+      "requires": [
+        "E0.2"
+      ],
+      "status": "todo",
+      "completion": "Inventaire ORM/DBAL par révision, signatures, noms, chemins et profil initial vérifiables.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "K1.2",
+      "title": "Reproduire les noms et chemins côté Rust",
+      "track": "produit",
+      "document": "docs/compatibilite-php.md",
+      "section_id": "K1.2",
+      "requires": [
+        "K1.1"
+      ],
+      "status": "todo",
+      "completion": "Miroir et linter de chemins, compilation et vérification de casse Windows/Linux.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R2.1",
+      "title": "Figer le modèle des valeurs",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R2.1",
+      "requires": [
+        "E0.3",
+        "K1.1"
+      ],
+      "status": "todo",
+      "completion": "Types, nullité, ordres des colonnes et catégories d’erreur versionnés et testés.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R2.2",
+      "title": "Définir les opérations et le flux de résultats",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R2.2",
+      "requires": [
+        "R2.1",
+        "K1.2"
+      ],
+      "status": "todo",
+      "completion": "API exécutable avec flux borné et test de partielles, abandon, délai et emprunt de session.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R2.3",
+      "title": "Fixer le propriétaire des transactions et la remontée des erreurs",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R2.3",
+      "requires": [
+        "R2.2"
+      ],
+      "status": "todo",
+      "completion": "Transitions de transaction et de savepoint, causes d’échec et commit d’issue inconnue couverts.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "X1.1",
+      "title": "Versionner le corpus, le schéma et l’oracle",
+      "track": "produit",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "X1.1",
+      "requires": [
+        "E0.2",
+        "R2.1"
+      ],
+      "status": "todo",
+      "completion": "Fixtures synthétiques validées, attentes stables, conventions de canonicalisation et états SQL attendus.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R2.4",
+      "title": "Écrire le contrat exécutable sans serveur",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R2.4",
+      "requires": [
+        "R2.3",
+        "X1.1"
+      ],
+      "status": "todo",
+      "completion": "Tests du paquet DBAL passés sur double de pilote et contrat réutilisable sur deux moteurs.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R3.1",
+      "title": "Brancher deux pilotes réels",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R3.1",
+      "requires": [
+        "R2.4"
+      ],
+      "status": "todo",
+      "completion": "SQLite puis PostgreSQL exécutent acquire, bind, stream et rollback sur instances de test.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R3.2",
+      "title": "Définir la frontière du dialecte",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R3.2",
+      "requires": [
+        "R3.1"
+      ],
+      "status": "todo",
+      "completion": "Capacités par moteur, déclarations de paramètres, clés générées et syntaxes couvertes par tests.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R3.3",
+      "title": "Exécuter le même contrat contre les deux moteurs",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R3.3",
+      "requires": [
+        "R3.2"
+      ],
+      "status": "todo",
+      "completion": "Contrat de DBAL complet passé sur SQLite et PostgreSQL, y compris interruption, savepoint et remise en état du pool.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "X1.2",
+      "title": "Construire le lanceur de conformité",
+      "track": "produit",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "X1.2",
+      "requires": [
+        "X1.1",
+        "R3.3"
+      ],
+      "status": "todo",
+      "completion": "Lanceur, traces typées et rapports comparés à l’oracle sur DBAL. Les cas ORM sont ajoutés lors de R4.5.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "X1.3",
+      "title": "Construire les charges et les comparateurs de performance",
+      "track": "produit",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "X1.3",
+      "requires": [
+        "X1.1",
+        "R3.3"
+      ],
+      "status": "todo",
+      "completion": "Charges déterministes, sorties vérifiées et baseline directe pour les garanties équivalentes.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R4.1",
+      "title": "Déclarer le mapping et valider sa structure",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R4.1",
+      "requires": [
+        "R3.2"
+      ],
+      "status": "todo",
+      "completion": "Registre immuable, validation des clés et relations, fixtures de mapping valides et invalides.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R4.2",
+      "title": "Réutiliser l’IdentityMap dans une session bornée",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R4.2",
+      "requires": [
+        "R4.1"
+      ],
+      "status": "todo",
+      "completion": "Identités stables, handles périmés et libération après clear ou fermeture testés.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R4.3",
+      "title": "Charger par projection ou hydrater les entités gérées",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R4.3",
+      "requires": [
+        "R4.2",
+        "R3.3"
+      ],
+      "status": "todo",
+      "completion": "Projection en flux et chargement relationnel paginé corrects sur les deux moteurs.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R4.4",
+      "title": "Appliquer le UnitOfWork et restaurer l’état au point de reprise",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R4.4",
+      "requires": [
+        "R4.3"
+      ],
+      "status": "todo",
+      "completion": "Persistance atomique, clés générées, états en mémoire et rollback externe testés.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "R4.5",
+      "title": "Vérifier les scénarios ORM du produit",
+      "track": "produit",
+      "document": "docs/moteur-rust.md",
+      "section_id": "R4.5",
+      "requires": [
+        "R4.4",
+        "X1.2"
+      ],
+      "status": "todo",
+      "completion": "Suites ORM SQLite et PostgreSQL et cas ajoutés au rapport de conformité X1.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "X1.4",
+      "title": "Mesurer les ressources et l’endurance",
+      "track": "produit",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "X1.4",
+      "requires": [
+        "R4.5",
+        "X1.3"
+      ],
+      "status": "todo",
+      "completion": "Échantillons par lot et fenêtres, réussites et erreurs, dix essais appariés par comparaison de décision.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "X1.5",
+      "title": "Figer les seuils et publier la décision",
+      "track": "produit",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "X1.5",
+      "requires": [
+        "X1.4"
+      ],
+      "status": "todo",
+      "completion": "Seuils versionnés et rapport de conformité, mémoire, latence, variance et limites par moteur.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "D5.1",
+      "title": "Figer le contrat v1",
+      "track": "produit",
+      "document": "docs/livraison-et-exploitation.md",
+      "section_id": "D5.1",
+      "requires": [
+        "R3.3",
+        "R4.1"
+      ],
+      "status": "todo",
+      "completion": "OpenAPI v1 validé. Capacités, paramètres, types et erreurs testés.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "D5.2",
+      "title": "Borner les lectures et définir les résultats partiels",
+      "track": "produit",
+      "document": "docs/livraison-et-exploitation.md",
+      "section_id": "D5.2",
+      "requires": [
+        "D5.1",
+        "R4.3",
+        "X1.3"
+      ],
+      "status": "todo",
+      "completion": "Pagination stable, protocole NDJSON et tests de flux interrompu, lent ou invalide.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "D5.3",
+      "title": "Borner la transaction à un échange HTTP",
+      "track": "produit",
+      "document": "docs/livraison-et-exploitation.md",
+      "section_id": "D5.3",
+      "requires": [
+        "D5.1",
+        "R4.4"
+      ],
+      "status": "todo",
+      "completion": "Tests de rollback et d’idempotence atomique, y compris réponse perdue après commit.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "D5.4",
+      "title": "Livrer deux SDK issus du même contrat",
+      "track": "produit",
+      "document": "docs/livraison-et-exploitation.md",
+      "section_id": "D5.4",
+      "requires": [
+        "D5.2",
+        "D5.3"
+      ],
+      "status": "todo",
+      "completion": "Clients PHP et Python installables testés sur les mêmes scénarios et les deux pilotes.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "K1.3",
+      "title": "Implémenter la façade PHP et le moteur embarqué",
+      "track": "produit",
+      "document": "docs/compatibilite-php.md",
+      "section_id": "K1.3",
+      "requires": [
+        "K1.2",
+        "R4.5"
+      ],
+      "status": "todo",
+      "completion": "Appels PHP d’origine délégués au Rust, signatures exactes et durée de vie de connexion et d’entités vérifiées.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "K1.4",
+      "title": "Prouver la bascule avec le même code applicatif",
+      "track": "produit",
+      "document": "docs/compatibilite-php.md",
+      "section_id": "K1.4",
+      "requires": [
+        "K1.3",
+        "X1.2"
+      ],
+      "status": "todo",
+      "completion": "Deux installations issues du même code et mappings, test Symfony et visibilité SQL, bascule inversée vérifiée.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "D6.1",
+      "title": "Livrer un service local avec paramètres d’exploitation",
+      "track": "produit",
+      "document": "docs/livraison-et-exploitation.md",
+      "section_id": "D6.1",
+      "requires": [
+        "D5.2",
+        "D5.3"
+      ],
+      "status": "todo",
+      "completion": "Démarrage, limites, sondes et arrêt testés. Guide de restauration et de retour de version.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "D6.2",
+      "title": "Compiler et tester sur les machines cibles",
+      "track": "produit",
+      "document": "docs/livraison-et-exploitation.md",
+      "section_id": "D6.2",
+      "requires": [
+        "D5.4",
+        "D6.1",
+        "K1.4"
+      ],
+      "status": "todo",
+      "completion": "Rapports natifs de build, démarrage du paquet et tests clients pour les cibles annoncées.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "D6.3",
+      "title": "Construire et vérifier les artefacts versionnés",
+      "track": "produit",
+      "document": "docs/livraison-et-exploitation.md",
+      "section_id": "D6.3",
+      "requires": [
+        "D6.2",
+        "X1.5",
+        "K1.4"
+      ],
+      "status": "todo",
+      "completion": "Archives, SBOM, checksums et provenance, tests sur l’artefact et essai d’endurance d’un binaire livré.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "C7.1",
+      "title": "Étendre les requêtes, les schémas et le mapping",
+      "track": "produit",
+      "document": "docs/plan.md",
+      "section_id": "C7.1",
+      "requires": [
+        "D6.3"
+      ],
+      "status": "todo",
+      "completion": "Premier périmètre avancé justifié, couvert par des contrats spécifiques et une matrice versionnée.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "C7.2",
+      "title": "Ajouter des pilotes par famille de moteur",
+      "track": "produit",
+      "document": "docs/plan.md",
+      "section_id": "C7.2",
+      "requires": [
+        "D6.3"
+      ],
+      "status": "todo",
+      "completion": "Serveurs réels et licences vérifiés, contrats et cibles de livraison documentés pour chaque pilote retenu.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "C7.3",
+      "title": "Ajouter l’intégration native et des adaptateurs applicatifs",
+      "track": "produit",
+      "document": "docs/plan.md",
+      "section_id": "C7.3",
+      "requires": [
+        "D6.3"
+      ],
+      "status": "todo",
+      "completion": "Contrats de durée de vie natifs et scénario d’intégration applicative passés sur les cibles déclarées.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "K1.5",
+      "title": "Étendre le port à l’inventaire complet",
+      "track": "produit",
+      "document": "docs/compatibilite-php.md",
+      "section_id": "K1.5",
+      "requires": [
+        "K1.4",
+        "C7.1",
+        "C7.2",
+        "C7.3"
+      ],
+      "status": "todo",
+      "completion": "Rapport de couverture par révision, fichiers et symboles, fonctionnalités et plateformes annoncées vérifiées.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "P1.1",
+      "title": "Créer un environnement de comparaison isolé",
+      "track": "comparateur_facultatif",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "P1.1",
+      "requires": [
+        "E0.2"
+      ],
+      "status": "todo",
+      "completion": "Manifeste et lockfile PHP externes, versions effectives et reproducteur ou archive de référence.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "P1.2",
+      "title": "Reproduire et annoter le cas de rollback",
+      "track": "comparateur_facultatif",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "P1.2",
+      "requires": [
+        "P1.1"
+      ],
+      "status": "todo",
+      "completion": "Traces transactionnelles avec cause de flush et de nettoyage, niveaux et lignes après rollback.",
+      "evidence": [],
+      "note": null
+    },
+    {
+      "id": "P1.3",
+      "title": "Fixer les comparateurs externes",
+      "track": "comparateur_facultatif",
+      "document": "docs/reference-php-et-memoire.md",
+      "section_id": "P1.3",
+      "requires": [
+        "P1.2"
+      ],
+      "status": "todo",
+      "completion": "Comparateurs PHP identifiés, scénario standard et scénario optimisé exécutés à garanties équivalentes.",
+      "evidence": [],
+      "note": null
+    }
+  ],
+  "repository": "https://github.com/LudovicPrelot/doctrust"
+}

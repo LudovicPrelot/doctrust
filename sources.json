@@ -1,0 +1,101 @@
+{
+  "php_root": "../doctrine-php",
+  "repositories": [
+    {
+      "package": "doctrine/orm",
+      "directory": "orm",
+      "origin": "https://github.com/doctrine/orm.git",
+      "branch": "3.8.x",
+      "revision": "516e5385a867e6267b2add72e605b3b7d60e8902",
+      "role": "Depot PHP de reference existant"
+    },
+    {
+      "package": "doctrine/dbal",
+      "directory": "dbal",
+      "origin": "https://github.com/doctrine/dbal.git",
+      "branch": "4.6.x",
+      "revision": "4d4b832fb6ce8afb18c90dc83aa36072e5570611",
+      "role": "Depot PHP de reference existant"
+    },
+    {
+      "package": "doctrine/collections",
+      "directory": "collections",
+      "origin": "https://github.com/doctrine/collections.git",
+      "version": "2.6.0",
+      "revision": "7713da39d8e237f28411d6a616a3dce5e20d5de2",
+      "role": "Dependance du coeur PHP"
+    },
+    {
+      "package": "doctrine/deprecations",
+      "directory": "deprecations",
+      "origin": "https://github.com/doctrine/deprecations.git",
+      "version": "1.2.0",
+      "revision": "d2e16653a734c8784c1851ad68b02f997b53ca82",
+      "role": "Dependance du coeur PHP"
+    },
+    {
+      "package": "doctrine/event-manager",
+      "directory": "event-manager",
+      "origin": "https://github.com/doctrine/event-manager.git",
+      "version": "2.1.1",
+      "revision": "dda33921b198841ca8dbad2eaa5d4d34769d18cf",
+      "role": "Dependance du coeur PHP"
+    },
+    {
+      "package": "doctrine/inflector",
+      "directory": "inflector",
+      "origin": "https://github.com/doctrine/inflector.git",
+      "version": "2.1.1",
+      "revision": "46351b6812b7b6d52b82c3efa5dfb786a198ec88",
+      "role": "Dependance du coeur PHP"
+    },
+    {
+      "package": "doctrine/instantiator",
+      "directory": "instantiator",
+      "origin": "https://github.com/doctrine/instantiator.git",
+      "version": "2.0.0",
+      "revision": "c6222283fa3f4ac679f8b9ced9a4e23f163e80d0",
+      "role": "Dependance du coeur PHP"
+    },
+    {
+      "package": "doctrine/lexer",
+      "directory": "lexer",
+      "origin": "https://github.com/doctrine/lexer.git",
+      "version": "3.0.3",
+      "revision": "71d305eaa6480d3d3460c7d053d1da7749fa9cca",
+      "role": "Dependance du coeur PHP"
+    },
+    {
+      "package": "doctrine/persistence",
+      "directory": "persistence",
+      "origin": "https://github.com/doctrine/persistence.git",
+      "version": "4.2.1",
+      "revision": "d8293831c5b99449b2f63eb1e1bbdc202118daa6",
+      "role": "Dependance du coeur PHP"
+    },
+    {
+      "package": "doctrine/migrations",
+      "directory": "migrations",
+      "origin": "https://github.com/doctrine/migrations.git",
+      "version": "3.10.0",
+      "revision": "46f6d36c55f0ae64da7e47f7bd49396b5f3cd5ae",
+      "role": "Reference pour les migrations de schema"
+    },
+    {
+      "package": "doctrine/doctrine-bundle",
+      "directory": "DoctrineBundle",
+      "origin": "https://github.com/doctrine/DoctrineBundle.git",
+      "version": "2.19.4",
+      "revision": "672ea4d2ad6e3514ae7c725074a5abda44e6226c",
+      "role": "Reference pour Symfony sous PHP 8.2"
+    },
+    {
+      "package": "doctrine/orm-plugin-second-level-cache",
+      "directory": "orm-plugin-second-level-cache",
+      "origin": "https://github.com/doctrine/orm-plugin-second-level-cache.git",
+      "version": "1.0.2",
+      "revision": "12bd712c0a8dcae6635adcb53d33981942f0f52d",
+      "role": "Reference pour le cache de second niveau ORM"
+    }
+  ]
+}
