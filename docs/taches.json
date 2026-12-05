@@ -17,7 +17,7 @@
       "document": "docs/plan.md",
       "section_id": "E0.1",
       "requires": [],
-      "status": "in_progress",
+      "status": "done",
       "completion": "Clone LudovicPrelot/doctrust identifié, verrou Cargo, tests d’identité et de libération passés.",
       "evidence": [
         "git: racine /home/ludo/docker/doctrust (worktree de Story /home/ludo/docker/doctrust-DOCT-11), origin git@github.com:LudovicPrelot/doctrust.git, branche main, commit de départ f8862c8 (first commit), socle local importé en 1cdd6da ; git 2.47.3 ; aucun fichier local perdu (Doctrust-plan/README.md conservé hors suivi).",
@@ -26,7 +26,8 @@
         "test repeated_clear_on_an_empty_map_leaves_it_empty_and_reusable ajouté (src/lib.rs) : cargo test --locked exit=0, 4 passed.",
         "environnement: hôte WSL2 Linux 6.6.87.2-microsoft-standard-WSL2 x86_64, Debian 13 ; conteneur rust:1.99.1-bookworm (Debian 12), rustc 1.99.1 (58cf8f9c3 2026-10-13, LLVM 23.1.1), cible x86_64-unknown-linux-gnu, linker cc (Debian 12.2.0-14+deb12u1), cargo 1.99.1 (5f94df478 2026-08-27), git 2.47.3 (hôte).",
         "sha256 (état DOCT-52 c6d4d8d): Cargo.toml 2d8913183d22821b66e4d6aa565083bafb59cdfb8e5d06bbf8ef2d341deedb8a ; Cargo.lock 909777da35468f9bf359bdf10d48dd747ff9cad3fae44233c732cc3cac70ee66 ; src/lib.rs f7f1661284b72cded9527eb986bfd8c753be992cff3ce793f9e2fe2281716d3a.",
-        "commande de vérification: docker run --rm -v \"$PWD:/w\" -w /w rust:1.99.1-bookworm sh -c 'cargo metadata --locked --format-version 1 --no-deps >/dev/null && cargo test --locked && sha256sum Cargo.toml Cargo.lock src/lib.rs'"
+        "commande de vérification: docker run --rm -v \"$PWD:/w\" -w /w rust:1.99.1-bookworm sh -c 'cargo metadata --locked --format-version 1 --no-deps >/dev/null && cargo test --locked && sha256sum Cargo.toml Cargo.lock src/lib.rs'",
+        "doc: le chemin du checkout /home/ludo/docker/doctrine-rust est remplacé par /home/ludo/docker/doctrust dans README.md, docs/README.md et docs/plan.md ; le nom du paquet Cargo doctrine-rust est inchangé."
       ],
       "note": null
     },

@@ -15,4 +15,4 @@ Ce dossier rassemble le plan de portage de Doctrust. Le document maître, les co
 
 ## Repères locaux
 
-Le checkout courant est `/home/ludo/docker/doctrine-rust`; son remote est `git@github.com:LudovicPrelot/doctrust.git`. Le dossier voisin `../doctrine-php` contient les sources PHP indiquées dans le `sources.json` du dépôt. Les changements locaux déjà présents dans le checkout sont à préserver. Les chemins de livrables décrits dans `plan.md` sont relatifs à la racine du dépôt, tandis que les liens de cette page sont relatifs à `docs/`.
+Le checkout courant est `/home/ludo/docker/doctrust`; son remote est `git@github.com:LudovicPrelot/doctrust.git`. Le dossier voisin `../doctrine-php` contient les sources PHP indiquées dans le `sources.json` du dépôt. Les changements locaux déjà présents dans le checkout sont à préserver. Les chemins de livrables décrits dans `plan.md` sont relatifs à la racine du dépôt, tandis que les liens de cette page sont relatifs à `docs/`.

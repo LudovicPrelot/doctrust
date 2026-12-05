@@ -35,4 +35,4 @@ Le plan détaillé et ses documents sont intégrés dans `docs/` :
 - `Doctrust-plan.zip` : archive autonome des documents.
 - `AGENTS.md` : guide de reprise des agents.
 
-Dans cet environnement, le checkout local est `/home/ludo/docker/doctrine-rust` et `origin` pointe sur `git@github.com:LudovicPrelot/doctrust.git`. Le chemin relatif `../doctrine-php` de `sources.json` pointe toujours vers les sources Doctrine voisines.
+Dans cet environnement, le checkout local est `/home/ludo/docker/doctrust` et `origin` pointe sur `git@github.com:LudovicPrelot/doctrust.git`. Le chemin relatif `../doctrine-php` de `sources.json` pointe toujours vers les sources Doctrine voisines.
