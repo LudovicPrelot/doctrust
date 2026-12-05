@@ -102,4 +102,23 @@ mod tests {
         assert_eq!(Rc::strong_count(&entity), 1);
         assert!(Rc::ptr_eq(&weak.upgrade().unwrap(), &entity));
     }
+
+    #[test]
+    fn repeated_clear_on_an_empty_map_leaves_it_empty_and_reusable() {
+        let mut map: IdentityMap<u32, Rc<String>> = IdentityMap::new();
+
+        map.clear();
+        map.clear();
+        assert!(map.is_empty());
+        assert_eq!(map.entities.capacity(), 0);
+
+        map.insert(7, Rc::new(String::from("entity"))).unwrap();
+        map.clear();
+        map.clear();
+        assert!(map.is_empty());
+        assert_eq!(map.entities.capacity(), 0);
+
+        map.insert(7, Rc::new(String::from("again"))).unwrap();
+        assert_eq!(map.get(&7).map(|entity| entity.as_str()), Some("again"));
+    }
 }
