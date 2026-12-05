@@ -83,8 +83,30 @@ test_default_root_is_the_main_checkout() {
   fi
 }
 
+# --- E0.2.b : commandes, sorties et code retour --------------------------------
+
+test_outputs_and_exit_code_are_kept() {
+  record --task E0.2 -- sh -c 'echo "sortie standard"; echo "sortie erreur" >&2; exit 3'
+  check "le code retour de la commande est rendu" test "$RC" -eq 3
+  check "stdout.log contient la sortie standard" grep -qx 'sortie standard' "$DIR/stdout.log"
+  check "stderr.log contient la sortie d'erreur" grep -qx 'sortie erreur' "$DIR/stderr.log"
+  check "stdout.log ne mélange pas la sortie d'erreur" sh -c "! grep -q 'sortie erreur' '$DIR/stdout.log'"
+  check "commands.txt rejoue la commande avec ses guillemets" \
+    grep -qxF "sh -c 'echo \"sortie standard\"; echo \"sortie erreur\" >&2; exit 3'" "$DIR/commands.txt"
+  check "commands.txt indique le répertoire de lancement" grep -qxF "# cwd: $PWD" "$DIR/commands.txt"
+  check "la sortie standard reste visible pour l'appelant" grep -qx 'sortie standard' "$TMP/out"
+}
+
+test_missing_command_is_recorded_as_failure() {
+  record --task E0.2 -- commande-introuvable-doctrust
+  check "une commande introuvable rend 127" test "$RC" -eq 127
+  check "son erreur est dans stderr.log" test -s "$DIR/stderr.log"
+}
+
 test_artifacts_are_ignored_by_git
 test_run_gets_its_own_directory
+test_outputs_and_exit_code_are_kept
+test_missing_command_is_recorded_as_failure
 test_colliding_runs_get_a_suffix
 test_invalid_task_id_is_refused
 test_default_root_is_the_main_checkout

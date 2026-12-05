@@ -62,8 +62,29 @@ while ! mkdir "$root/$task/$run_id" 2>/dev/null; do
 done
 dir="$root/$task/$run_id"
 
-"$@"
+# Citation shell d'un argument : rejouable par copier-coller.
+quote() {
+  case $1 in
+    '') printf "''" ;;
+    *[!A-Za-z0-9_./:=@%+,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+command_line=
+for arg in "$@"; do
+  command_line="$command_line${command_line:+ }$(quote "$arg")"
+done
+{
+  printf '# cwd: %s\n' "$PWD"
+  printf '%s\n' "$command_line"
+} >"$dir/commands.txt"
+
+"$@" >"$dir/stdout.log" 2>"$dir/stderr.log"
 rc=$?
 
+# Les journaux restent lisibles par l'appelant une fois enregistrés.
+cat "$dir/stdout.log"
+cat "$dir/stderr.log" >&2
 printf 'preuve: %s\n' "$dir" >&2
 exit "$rc"
