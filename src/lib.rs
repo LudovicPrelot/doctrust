@@ -86,4 +86,20 @@ mod tests {
         assert!(weak.upgrade().is_none());
         assert_eq!(map.entities.capacity(), 0);
     }
+
+    #[test]
+    fn clear_keeps_alive_an_entity_still_held_by_the_caller() {
+        let mut map = IdentityMap::new();
+        let entity = Rc::new(String::from("entity"));
+        let weak = Rc::downgrade(&entity);
+
+        map.insert(7, Rc::clone(&entity)).unwrap();
+        assert_eq!(Rc::strong_count(&entity), 2);
+
+        map.clear();
+
+        assert!(map.get(&7).is_none());
+        assert_eq!(Rc::strong_count(&entity), 1);
+        assert!(Rc::ptr_eq(&weak.upgrade().unwrap(), &entity));
+    }
 }
