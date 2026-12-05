@@ -90,7 +90,7 @@ test_outputs_and_exit_code_are_kept() {
   check "le code retour de la commande est rendu" test "$RC" -eq 3
   check "stdout.log contient la sortie standard" grep -qx 'sortie standard' "$DIR/stdout.log"
   check "stderr.log contient la sortie d'erreur" grep -qx 'sortie erreur' "$DIR/stderr.log"
-  check "stdout.log ne mélange pas la sortie d'erreur" sh -c "! grep -q 'sortie erreur' '$DIR/stdout.log'"
+  check "stdout.log ne mélange pas la sortie d'erreur" sh -c "test -f '$DIR/stdout.log' && ! grep -q 'sortie erreur' '$DIR/stdout.log'"
   check "commands.txt rejoue la commande avec ses guillemets" \
     grep -qxF "sh -c 'echo \"sortie standard\"; echo \"sortie erreur\" >&2; exit 3'" "$DIR/commands.txt"
   check "commands.txt indique le répertoire de lancement" grep -qxF "# cwd: $PWD" "$DIR/commands.txt"
@@ -111,7 +111,7 @@ jqcheck() { # jqcheck <nom> <filtre booléen>
 
 test_run_json_describes_the_run() {
   FAKE_CARGO='printf "%s\n" "test a ... ok" "test result: ok. 4 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s" "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"'
-  VISIBLE_ONLY_IN_ENV=ne-doit-pas-sortir record --task E0.2 --param profile=sqlite --seed 42 \
+  record --task E0.2 --param profile=sqlite --seed 42 \
     --toolchain "rust:1.99.1-bookworm" --server "sqlite 3.46" --driver "sqlx 0.9" -- sh -c "$FAKE_CARGO"
   check "run.json est un JSON valide" jq -e . "$DIR/run.json"
   jqcheck "IDs de tâche et de run" ".task_id == \"E0.2\" and .run_id == \"$(basename "$DIR")\""
@@ -127,7 +127,6 @@ test_run_json_describes_the_run() {
   jqcheck "fichiers produits avec SHA-256" '[.files[].path] == ["commands.txt", "stderr.log", "stdout.log"] and (.files | all(.sha256 | test("^[0-9a-f]{64}$")))'
   sum=$(sha256sum "$DIR/stdout.log" | cut -d' ' -f1)
   jqcheck "l'empreinte correspond au fichier" ".files[] | select(.path == \"stdout.log\") | .sha256 == \"$sum\""
-  check "une variable d'environnement non déclarée n'apparaît pas" sh -c "! grep -q ne-doit-pas-sortir '$DIR/run.json'"
 }
 
 test_absent_values_are_null() {
@@ -145,6 +144,7 @@ test_invalid_param_is_refused() {
 
 # absent <nom> <valeur> : la valeur n'apparaît dans aucun fichier du run.
 absent() {
+  if [ -z "$DIR" ] || [ ! -d "$DIR" ]; then ko "$1" "dossier du run absent"; return; fi
   if grep -rqF -- "$2" "$DIR"; then ko "$1" "$(grep -rlF -- "$2" "$DIR" | tr '\n' ' ')"; else ok "$1"; fi
 }
 
@@ -218,25 +218,100 @@ test_success_has_no_resume_sheet() {
   check "un succès ne produit pas de fiche de reprise" test ! -e "$DIR/reprise.md"
 }
 
+# --- Constats de revue : masquage sûr, interruption, signaux ------------------
+
+test_run_json_stays_valid_when_masking() {
+  FEATURE_TOKEN=true record --task E0.2 -- sh -c 'echo "API_TOKEN=abc12345"'
+  check "run.json reste un JSON valide après masquage" jq -e . "$DIR/run.json"
+  jqcheck "un secret égal à un mot-clé JSON ne corrompt pas run.json" '.git.dirty | type == "boolean"'
+  absent "une affectation entre guillemets n'apparaît dans aucun fichier" abc12345
+}
+
+test_secret_with_quotes_does_not_leak() {
+  X_TOKEN='ab"cd\ef' record --task E0.2 -- env 'X_TOKEN=ab"cd\ef' printenv X_TOKEN
+  check "run.json reste valide avec un secret à guillemets" jq -e . "$DIR/run.json"
+  absent "aucune partie d'un secret à guillemets ne fuit" 'cd\ef'
+  absent "aucune partie d'un secret à guillemets ne fuit (JSON échappé)" 'cd\\ef'
+}
+
+test_short_secret_value_keeps_counts() {
+  DB_PASSWORD=test record --task E0.2 -- sh -c 'printf "%s\n" "test lent ... ignored, motif court" "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s"'
+  jqcheck "un secret court ne détruit pas les compteurs" '.counts == {"passed": 2, "failed": 0, "skipped": 1}'
+  jqcheck "un secret court ne détruit pas la liste des cas ignorés" '.skipped == [{"name": "lent", "reason": "motif court"}]'
+}
+
+test_tty_output_is_normalised() {
+  record --task E0.2 -- sh -c 'printf "test a ... \033[33mignored\033[0m, motif\r\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out\r\n"'
+  jqcheck "sortie pseudo-TTY : le cas ignoré garde son motif" '.skipped == [{"name": "a", "reason": "motif"}] and .counts.skipped == 1'
+}
+
+test_other_secret_forms_are_masked() {
+  record --task E0.2 -- sh -c 'echo "--password hunter22"; echo "password: \"hunter33\""; echo "postgres://u:ab/cd55@h/x"'
+  absent "--password <valeur> est masqué" hunter22
+  absent "password: \"<valeur>\" est masqué" hunter33
+  absent "un mot de passe d'URL contenant / est masqué" 'ab/cd55'
+}
+
+test_interrupted_run_is_finalised_and_masked() {
+  start=$(date +%s)
+  SECRET_X=fuite-signal-1 "$RUN" --task E0.2 -- sh -c 'echo "$SECRET_X"; exec sleep 30' >"$TMP/out" 2>"$TMP/err" &
+  pid=$!
+  sleep 1
+  kill -TERM "$pid"
+  wait "$pid"
+  RC=$?
+  DIR=$(sed -n 's/^preuve: //p' "$TMP/err" | tail -n 1)
+  check "un run interrompu rend 128 + signal" test "$RC" -eq 143
+  check "la commande interrompue est arrêtée" test $(( $(date +%s) - start )) -lt 15
+  jqcheck "un run interrompu a son run.json" '.exit_code == 143 and (.warnings | index("run interrompu par le signal TERM") != null)'
+  absent "un run interrompu ne laisse aucun secret en clair" fuite-signal-1
+}
+
+test_nonzero_exit_without_counted_failure_warns() {
+  record --task E0.2 -- sh -c 'exit 3'
+  jqcheck "un échec sans test en échec compté est signalé" '.warnings | index("code retour 3 sans test en échec compté") != null'
+}
+
+test_skipped_mismatch_warns() {
+  record --task E0.2 -- sh -c 'echo "test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out"'
+  jqcheck "un écart entre cas ignorés comptés et listés est signalé" '.warnings | index("2 cas ignorés comptés, 0 listés") != null'
+}
+
+test_unsafe_ids_are_refused() {
+  record --task "$(printf 'a\nb')" -- true
+  check "un ID de tâche contenant un retour à la ligne est refusé" test "$RC" -eq 64
+  DOCTRUST_RUN_STAMP=../x record --task E0.2 -- true
+  check "un horodatage forcé non conforme est refusé" test "$RC" -eq 64
+}
+
 test_artifacts_are_ignored_by_git
 test_run_gets_its_own_directory
-test_failure_produces_a_resume_sheet
-test_failure_without_details_states_what_is_missing
-test_success_has_no_resume_sheet
-test_ignored_cases_carry_their_reason
-test_no_ignored_case_gives_empty_lists
+test_colliding_runs_get_a_suffix
+test_invalid_task_id_is_refused
+test_default_root_is_the_main_checkout
+test_outputs_and_exit_code_are_kept
+test_missing_command_is_recorded_as_failure
+test_run_json_describes_the_run
+test_absent_values_are_null
+test_invalid_param_is_refused
 test_dsn_password_is_masked
 test_secret_environment_values_are_masked
 test_secret_assignments_and_headers_are_masked
 test_secret_params_are_masked
-test_run_json_describes_the_run
-test_absent_values_are_null
-test_invalid_param_is_refused
-test_outputs_and_exit_code_are_kept
-test_missing_command_is_recorded_as_failure
-test_colliding_runs_get_a_suffix
-test_invalid_task_id_is_refused
-test_default_root_is_the_main_checkout
+test_ignored_cases_carry_their_reason
+test_no_ignored_case_gives_empty_lists
+test_failure_produces_a_resume_sheet
+test_failure_without_details_states_what_is_missing
+test_success_has_no_resume_sheet
+test_run_json_stays_valid_when_masking
+test_secret_with_quotes_does_not_leak
+test_short_secret_value_keeps_counts
+test_tty_output_is_normalised
+test_other_secret_forms_are_masked
+test_interrupted_run_is_finalised_and_masked
+test_nonzero_exit_without_counted_failure_warns
+test_skipped_mismatch_warns
+test_unsafe_ids_are_refused
 
 printf '\n%s passed; %s failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

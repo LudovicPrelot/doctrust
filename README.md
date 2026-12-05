@@ -18,6 +18,17 @@ assert!(users.is_empty());
 
 Exécuter les tests avec `cargo test --locked`. Ils vérifient la conservation de l’instance après un doublon et la libération d’une valeur dont la carte détient la dernière référence forte. Le projet est actuellement une bibliothèque Rust centrée sur cette carte d’identité.
 
+## Preuves d’exécution
+
+`tools/evidence/run.sh` enregistre une commande et ses résultats dans `artifacts/<tâche>/<run-id>/`, hors Git (docs/plan.md § E0.2). Le `run-id` combine la date UTC et le commit abrégé ; un suffixe `-2`, `-3`… évite les collisions. Par défaut, la racine est `artifacts/` du checkout principal, même depuis un worktree, pour que les preuves survivent à sa suppression ; `DOCTRUST_ARTIFACTS` la remplace.
+
+```sh
+tools/evidence/run.sh --task E0.2 --toolchain "rust:1.99.1-bookworm" -- \
+  docker run --rm -v "$PWD:/w" -w /w rust:1.99.1-bookworm cargo test --locked
+```
+
+Chaque run contient `commands.txt`, `stdout.log`, `stderr.log` et `run.json` : IDs, révision, état Git, hôte, toolchain, serveur et pilotes déclarés, commande, paramètres, graine, horaires UTC, code retour, compteurs `passed`/`failed`/`skipped` lus sur `cargo test`, cas ignorés avec leur motif et empreintes SHA-256 des fichiers. Un échec ajoute `reprise.md` : code, symptôme, scope (`--scope`), corrections essayées (`--tried`), prochaine action (`--next`) et commande de relance. Les mots de passe de DSN, jetons `Bearer`/`Basic`, affectations `*PASSWORD*=`/`*TOKEN*=`/`*SECRET*=` (ou `:`), options `--password` et valeurs des variables d’environnement de ce type sont masqués par `***`. L’enregistreur rend le code retour de la commande. Interrompu par HUP, INT ou TERM, il envoie TERM au processus lancé, finalise le run et rend 128 + signal. Il s’exécute sur l’hôte avec `sh`, `git`, `jq`, `perl` et `sha256sum`. Ses tests : `sh tools/evidence/tests/run_test.sh`.
+
 ## Base de comparaison
 
 L’ORM PHP fournit les contrats de mapping, d’hydratation et de persistance. DBAL fournit les contrats de paramètres SQL, de résultats, de dialectes et de transactions. On peut comparer les futurs composants Rust aux comportements des deux dépôts PHP en réutilisant leurs cas de test. Pour la mémoire, distinguer la libération des objets détenus par le moteur de la mémoire résidente mesurée sur un traitement complet.

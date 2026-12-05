@@ -133,6 +133,8 @@ git --version
 
 **Fini.** Une tierce personne peut relancer un scénario donné à partir du constat et vérifier son résultat sans contexte de chat.
 
+Livré par DOCT-12 : `tools/evidence/run.sh` produit ce dossier et ces fichiers, et ses tests sont dans `tools/evidence/tests/run_test.sh`. L’usage est décrit dans le README, section « Preuves d’exécution ». Par défaut, les preuves sont écrites dans `artifacts/` du checkout principal, même depuis un worktree.
+
 ### E0.3 Poser la qualité minimale et la CI de développement
 
 1. Épingler le compilateur de référence dans `rust-toolchain.toml`. Installer `rustfmt` et `clippy` avec cette même chaîne. Ajouter un workflow qui vérifie le verrouillage, formate en contrôle et exécute les tests. Fixer la politique de version minimale lorsque les premiers pilotes font entrer un véritable choix de dépendances.
