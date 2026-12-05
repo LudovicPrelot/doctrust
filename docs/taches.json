@@ -20,7 +20,8 @@
       "status": "in_progress",
       "completion": "Clone LudovicPrelot/doctrust identifié, verrou Cargo, tests d’identité et de libération passés.",
       "evidence": [
-        "git: racine /home/ludo/docker/doctrust (worktree de Story /home/ludo/docker/doctrust-DOCT-11), origin git@github.com:LudovicPrelot/doctrust.git, branche main, commit de départ f8862c8 (first commit), socle local importé en 1cdd6da ; git 2.47.3 ; aucun fichier local perdu (Doctrust-plan/README.md conservé hors suivi)."
+        "git: racine /home/ludo/docker/doctrust (worktree de Story /home/ludo/docker/doctrust-DOCT-11), origin git@github.com:LudovicPrelot/doctrust.git, branche main, commit de départ f8862c8 (first commit), socle local importé en 1cdd6da ; git 2.47.3 ; aucun fichier local perdu (Doctrust-plan/README.md conservé hors suivi).",
+        "cargo: image rust:1.99.1-bookworm ; cargo metadata --locked --format-version 1 --no-deps exit=0 ; paquet doctrine-rust 0.1.0, édition 2021, aucune dépendance ; décision doctrine-rust vs orm-core reportée avant R2 (docs/moteur-rust.md)."
       ],
       "note": null
     },
