@@ -40,7 +40,7 @@
       "requires": [
         "E0.1"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "Un run réussi et un run en échec rejouables à partir des commandes, versions et codes retour enregistrés.",
       "evidence": [],
       "note": null
