@@ -4,6 +4,19 @@
 #   tools/evidence/run.sh --task <ID> [options] -- <commande> [arguments...]
 #   tools/evidence/run.sh --print-root
 #
+# Options (toutes facultatives sauf --task) :
+#   --param clé=valeur   paramètre non sensible (répétable ; clé secrète masquée)
+#   --seed N             graine du scénario
+#   --toolchain TEXTE    chaîne de compilation (ex. image rust:1.99.1-bookworm)
+#   --server TEXTE       version du serveur de base de données
+#   --driver TEXTE       version d'un pilote (répétable)
+#   --scope TEXTE        scope affecté, repris dans la fiche de reprise
+#   --tried TEXTE        correction déjà essayée (répétable)
+#   --next TEXTE         prochaine action vérifiable en cas d'échec
+#
+# Produit commands.txt, stdout.log, stderr.log, run.json et, en échec, reprise.md.
+# Rend le code retour de la commande ; 64 pour un usage invalide.
+#
 # Chaque exécution reçoit son dossier <racine>/<ID>/<run-id>/, où run-id vaut
 # <date UTC>-<commit abrégé>, suffixé -2, -3… en cas de collision. La racine est
 # $DOCTRUST_ARTIFACTS, sinon artifacts/ du checkout principal (dossier parent du
@@ -12,7 +25,7 @@
 set -u
 
 usage() {
-  sed -n '3,5p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 64
 }
 
@@ -60,7 +73,12 @@ valid_task_id() {
   printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'
 }
 
+NL='
+'
 task=
+scope=
+tried=
+next_action=
 toolchain=null
 server=null
 seed=null
@@ -72,6 +90,9 @@ while [ $# -gt 0 ]; do
     --task) [ $# -ge 2 ] || usage; task=$2; shift 2 ;;
     --toolchain) [ $# -ge 2 ] || usage; toolchain=$(jq -n --arg v "$2" '$v'); shift 2 ;;
     --server) [ $# -ge 2 ] || usage; server=$(jq -n --arg v "$2" '$v'); shift 2 ;;
+    --scope) [ $# -ge 2 ] || usage; scope=$2; shift 2 ;;
+    --tried) [ $# -ge 2 ] || usage; tried="$tried${tried:+$NL}$2"; shift 2 ;;
+    --next) [ $# -ge 2 ] || usage; next_action=$2; shift 2 ;;
     --seed) [ $# -ge 2 ] || usage; seed=$(jq -n --arg v "$2" '$v'); shift 2 ;;
     --driver) [ $# -ge 2 ] || usage; drivers=$(printf '%s' "$drivers" | jq -c --arg v "$2" '. + [$v]'); shift 2 ;;
     --param)
@@ -159,6 +180,30 @@ counts=$(cat "$dir/stdout.log" "$dir/stderr.log" | awk '
     if (seen) printf "{\"passed\":%d,\"failed\":%d,\"skipped\":%d}", p, f, s
     else printf "{\"passed\":null,\"failed\":null,\"skipped\":null}"
   }')
+
+# Fiche de reprise d'un échec (docs/plan.md § E0.2 point 3), tirée des journaux
+# déjà masqués : code, symptôme, scope, corrections essayées, action suivante.
+if [ "$rc" -ne 0 ]; then
+  symptom=$(cat "$dir/stdout.log" "$dir/stderr.log" \
+    | grep -E 'FAILED$|panicked|^error|^Error|error\[|: error' | head -n 20)
+  [ -n "$symptom" ] || symptom=$(tail -n 10 "$dir/stderr.log")
+  [ -n "$symptom" ] || symptom=$(tail -n 10 "$dir/stdout.log")
+  {
+    printf '# Reprise %s %s\n\n' "$task" "$run_id"
+    printf -- '- Code retour : %s\n' "$rc"
+    printf -- '- Scope affecté : %s\n' "${scope:-non renseigné}"
+    printf -- '- Prochaine action : %s\n\n' \
+      "${next_action:-analyser le symptôme ci-dessous dans stdout.log et stderr.log, puis relancer}"
+    printf '## Symptôme\n\n```text\n%s\n```\n\n' "${symptom:-aucune sortie}"
+    printf '## Corrections essayées\n\n'
+    if [ -n "$tried" ]; then
+      printf '%s\n' "$tried" | sed 's/^/- /'
+    else
+      printf -- '- aucune\n'
+    fi
+    printf '\n## Relance\n\n```sh\ncd %s && %s\n```\n' "$(quote "$PWD")" "$command_line"
+  } | redact >"$dir/reprise.md"
+fi
 
 # Cas ignorés : « test <nom> ... ignored[, <motif>] ». Un cas sans motif est signalé.
 skipped=$(cat "$dir/stdout.log" "$dir/stderr.log" | sed -n 's/^test \(.*\) \.\.\. ignored\(, \(.*\)\)\{0,1\}$/\1\t\3/p' \

@@ -188,8 +188,41 @@ test_no_ignored_case_gives_empty_lists() {
   jqcheck "sans cas ignoré : listes vides" '.skipped == [] and .warnings == []'
 }
 
+# --- E0.2.f : fiche de reprise d'un échec --------------------------------------
+
+test_failure_produces_a_resume_sheet() {
+  FAIL='printf "%s\n" "test identity::a ... ok" "test identity::b ... FAILED" "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"; echo "connexion postgres://app:mdp-reprise-5@db/x refusée" >&2; exit 101'
+  record --task E0.2 --scope "carte d'identité" --tried "cargo clean" --tried "relance isolée" \
+    --next "lire identity::b dans stdout.log" -- sh -c "$FAIL"
+  sheet="$DIR/reprise.md"
+  check "un échec produit reprise.md" test -s "$sheet"
+  check "la fiche donne le code retour" grep -qF 'Code retour : 101' "$sheet"
+  check "la fiche cite le symptôme" grep -qF 'test identity::b ... FAILED' "$sheet"
+  check "la fiche donne le scope affecté" grep -qF "Scope affecté : carte d'identité" "$sheet"
+  check "la fiche liste les corrections essayées" sh -c "grep -qxF -- '- cargo clean' '$sheet' && grep -qxF -- '- relance isolée' '$sheet'"
+  check "la fiche donne la prochaine action" grep -qF 'Prochaine action : lire identity::b dans stdout.log' "$sheet"
+  check "la fiche donne la commande de relance" grep -qF "cd $PWD && sh -c" "$sheet"
+  absent "le symptôme cité est déjà masqué" mdp-reprise-5
+  jqcheck "reprise.md figure dans les fichiers produits" '[.files[].path] | index("reprise.md") != null'
+}
+
+test_failure_without_details_states_what_is_missing() {
+  record --task E0.2 -- sh -c 'exit 2'
+  check "sans scope déclaré, la fiche le dit" grep -qF 'Scope affecté : non renseigné' "$DIR/reprise.md"
+  check "sans correction essayée, la fiche le dit" grep -qxF -- '- aucune' "$DIR/reprise.md"
+  check "sans prochaine action, la fiche propose l'analyse et la relance" grep -qF 'Prochaine action : analyser le symptôme' "$DIR/reprise.md"
+}
+
+test_success_has_no_resume_sheet() {
+  record --task E0.2 --scope "carte d'identité" -- true
+  check "un succès ne produit pas de fiche de reprise" test ! -e "$DIR/reprise.md"
+}
+
 test_artifacts_are_ignored_by_git
 test_run_gets_its_own_directory
+test_failure_produces_a_resume_sheet
+test_failure_without_details_states_what_is_missing
+test_success_has_no_resume_sheet
 test_ignored_cases_carry_their_reason
 test_no_ignored_case_gives_empty_lists
 test_dsn_password_is_masked
