@@ -17,9 +17,11 @@
       "document": "docs/plan.md",
       "section_id": "E0.1",
       "requires": [],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "Clone LudovicPrelot/doctrust identifié, verrou Cargo, tests d’identité et de libération passés.",
-      "evidence": [],
+      "evidence": [
+        "git: racine /home/ludo/docker/doctrust (worktree de Story /home/ludo/docker/doctrust-DOCT-11), origin git@github.com:LudovicPrelot/doctrust.git, branche main, commit de départ f8862c8 (first commit), socle local importé en 1cdd6da ; git 2.47.3 ; aucun fichier local perdu (Doctrust-plan/README.md conservé hors suivi)."
+      ],
       "note": null
     },
     {
