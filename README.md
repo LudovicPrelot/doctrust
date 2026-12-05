@@ -7,7 +7,7 @@ Projet Rust expérimental qui prend Doctrine ORM et DBAL comme références. Les
 `IdentityMap<K, V>` conserve l’instance associée à une clé pendant une session de persistance. Une seconde insertion pour la même clé renvoie la valeur rejetée. `clear()` libère les valeurs détenues par la carte et son allocation interne. Le type et les champs qui composent la clé sont définis par l’appelant.
 
 ```rust
-use doctrine_rust::IdentityMap;
+use doctrust::IdentityMap;
 
 let mut users = IdentityMap::new();
 users.insert(42, String::from("Alice")).unwrap();

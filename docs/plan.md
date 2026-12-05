@@ -4,7 +4,7 @@ Construire un moteur de persistance et d’accès SQL Rust dans **le dépôt Git
 
 ## Frontière du projet
 
-- **Un dépôt autonome déjà créé.** Le dépôt public est `https://github.com/LudovicPrelot/doctrust`. Le checkout local vérifié pour ce travail est `/home/ludo/docker/doctrust`; son `origin` pointe sur `git@github.com:LudovicPrelot/doctrust.git`. Le dossier frère `../doctrine-php` contient les sources PHP de référence et `sources.json` décrit leurs révisions. Le paquet Cargo s’appelle encore `doctrine-rust` ; ce nom de paquet ne change pas le nom du dépôt distant. Les documents du plan sont installés sous `docs/` à la racine du dépôt. `orm-core` et `orm-service` désignent les paquets techniques proposés. Le projet porte ses propres versions, sa configuration de build et sa matrice de compatibilité.
+- **Un dépôt autonome déjà créé.** Le dépôt public est `https://github.com/LudovicPrelot/doctrust`. Le checkout local vérifié pour ce travail est `/home/ludo/docker/doctrust`; son `origin` pointe sur `git@github.com:LudovicPrelot/doctrust.git`. Le dossier frère `../doctrine-php` contient les sources PHP de référence et `sources.json` décrit leurs révisions. Le paquet Cargo racine s’appelle `doctrust`, comme le dépôt. Les documents du plan sont installés sous `docs/` à la racine du dépôt. `orm-service` désigne le paquet technique proposé pour le service HTTP. Le projet porte ses propres versions, sa configuration de build et sa matrice de compatibilité.
 - **Un port traçable.** Les chemins des sources reproduisent Doctrine à l’extension près pour les fichiers Rust. Les espaces de noms et fichiers `.php` sont conservés dans la façade Composer. `K1` fige l’inventaire par révision, indique les portions transposées et conserve les notices des sources adaptées. La comparaison Doctrine s’exécute sur des installations isolées.
 - **Deux couches du moteur.** DBAL couvre les valeurs, le passage des paramètres, les erreurs, les résultats itérables et les transactions. L’ORM couvre le mapping, l’identité et les changements, les relations et le chargement à mémoire bornée. L’API distante utilise le moteur via ces contrats.
 - **Deux niveaux de lecture.** Les projections fournissent des données détachées en flux. Les lectures gérées gardent l’identité et l’état requis dans une session bornée. Une connexion, une transaction, un curseur et une unité de travail ont chacun un propriétaire et un cycle de fermeture défini.
@@ -50,7 +50,7 @@ Le diagramme montre les dépendances entre lots. `taches.json` donne l’ordre e
 <nouveau-depot>/
   AGENTS.md
   README.md
-  Cargo.toml                     # paquet actuel doctrine-rust; workspace cible à décider
+  Cargo.toml                     # paquet racine doctrust; workspace cible à décider
   Cargo.lock
   rust-toolchain.toml
   src/lib.rs                     # contrat d’identité utilisé par l’ORM
@@ -84,13 +84,13 @@ Garder un lockfile Cargo à la racine. Déclarer les dépendances dans le paquet
 ### E0.1 Vérifier le dépôt initialisé et son socle
 
 1. Dans l’environnement WSL actuel, travailler dans `/home/ludo/docker/doctrust`, dont `origin` doit être `git@github.com:LudovicPrelot/doctrust.git`. Ne pas re-cloner par-dessus ce checkout et ne pas déplacer les sources PHP voisines. Pour un autre poste, cloner le dépôt public `https://github.com/LudovicPrelot/doctrust.git`. Vérifier racine Git, remote, branche, commit de départ et état du worktree avant d’éditer; préserver les fichiers locaux non commités. La racine `../doctrine-php` est une référence de lecture, pas la racine produit.
-2. À la racine, inspecter les fichiers et les outils installés. Si `Cargo.toml` est absent, initialiser le paquet racine selon le nom validé pour le projet, sans créer un autre dépôt Git et sans remplacer les fichiers du plan. Dans le checkout actuel, `Cargo.toml` déclare le paquet `doctrine-rust` et `src/lib.rs` expose déjà `IdentityMap`; préserver ces fichiers. Avant R2, décider si le paquet garde ce nom ou devient `orm-core`; consigner la décision et mettre à jour ensemble références Cargo, exemples et tests. Ne pas initialiser de workspace ou de membres futurs avant les tâches qui les définissent.
+2. À la racine, inspecter les fichiers et les outils installés. Si `Cargo.toml` est absent, initialiser le paquet racine selon le nom validé pour le projet, sans créer un autre dépôt Git et sans remplacer les fichiers du plan. Dans le checkout actuel, `Cargo.toml` déclare le paquet `doctrust` et `src/lib.rs` expose déjà `IdentityMap`; préserver ces fichiers. Le nom `doctrust` est retenu pour le paquet racine (DOCT-55) ; références Cargo, exemples et tests l’emploient ensemble. Ne pas initialiser de workspace ou de membres futurs avant les tâches qui les définissent.
 
 Exemple PowerShell, exécuté depuis la racine du clone :
 
 ```powershell
 if (-not (Test-Path Cargo.toml)) {
-    cargo init --lib --vcs none --name orm-core .
+    cargo init --lib --vcs none --name doctrust .
 }
 if (-not (Test-Path Cargo.lock)) { cargo generate-lockfile }
 git rev-parse --show-toplevel
@@ -107,7 +107,7 @@ git --version
 
 ```sh
 if [ ! -f Cargo.toml ]; then
-  cargo init --lib --vcs none --name orm-core .
+  cargo init --lib --vcs none --name doctrust .
 fi
 if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
 git rev-parse --show-toplevel
