@@ -7,7 +7,7 @@ Projet Rust expérimental qui prend Doctrine ORM et DBAL comme références. Les
 `IdentityMap<K, V>` conserve l’instance associée à une clé pendant une session de persistance. Une seconde insertion pour la même clé renvoie la valeur rejetée. `clear()` libère les valeurs détenues par la carte et son allocation interne. Le type et les champs qui composent la clé sont définis par l’appelant.
 
 ```rust
-use doctrine_rust::IdentityMap;
+use doctrust::IdentityMap;
 
 let mut users = IdentityMap::new();
 users.insert(42, String::from("Alice")).unwrap();
@@ -17,6 +17,17 @@ assert!(users.is_empty());
 ```
 
 Exécuter les tests avec `cargo test --locked`. Ils vérifient la conservation de l’instance après un doublon et la libération d’une valeur dont la carte détient la dernière référence forte. Le projet est actuellement une bibliothèque Rust centrée sur cette carte d’identité.
+
+## Preuves d’exécution
+
+`tools/evidence/run.sh` enregistre une commande et ses résultats dans `artifacts/<tâche>/<run-id>/`, hors Git (docs/plan.md § E0.2). Le `run-id` combine la date UTC et le commit abrégé ; un suffixe `-2`, `-3`… évite les collisions. Par défaut, la racine est `artifacts/` du checkout principal, même depuis un worktree, pour que les preuves survivent à sa suppression ; `DOCTRUST_ARTIFACTS` la remplace.
+
+```sh
+tools/evidence/run.sh --task E0.2 --toolchain "rust:1.99.1-bookworm" -- \
+  docker run --rm -v "$PWD:/w" -w /w rust:1.99.1-bookworm cargo test --locked
+```
+
+Chaque run contient `commands.txt`, `stdout.log`, `stderr.log` et `run.json` : IDs, révision, état Git, hôte, toolchain, serveur et pilotes déclarés, commande, paramètres, graine, horaires UTC, code retour, compteurs `passed`/`failed`/`skipped` lus sur `cargo test`, cas ignorés avec leur motif et empreintes SHA-256 des fichiers. Un échec ajoute `reprise.md` : code, symptôme, scope (`--scope`), corrections essayées (`--tried`), prochaine action (`--next`) et commande de relance. Les mots de passe de DSN, jetons `Bearer`/`Basic`, affectations `*PASSWORD*=`/`*TOKEN*=`/`*SECRET*=` (ou `:`), options `--password` et valeurs des variables d’environnement de ce type sont masqués par `***`. L’enregistreur rend le code retour de la commande. Interrompu par HUP, INT ou TERM, il envoie TERM au processus lancé, finalise le run et rend 128 + signal. Il s’exécute sur l’hôte avec `sh`, `git`, `jq`, `perl` et `sha256sum`. Ses tests : `sh tools/evidence/tests/run_test.sh`.
 
 ## Base de comparaison
 

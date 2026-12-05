@@ -40,10 +40,17 @@
       "requires": [
         "E0.1"
       ],
-      "status": "todo",
+      "status": "done",
       "completion": "Un run réussi et un run en échec rejouables à partir des commandes, versions et codes retour enregistrés.",
-      "evidence": [],
-      "note": null
+      "evidence": [
+        "outil: tools/evidence/run.sh (POSIX sh sur l’hôte ; git, jq 1.7, perl, sha256sum) ; dossier artifacts/<tâche>/<run-id>/ hors Git (/artifacts/ dans .gitignore), run-id = date UTC + commit abrégé + suffixe -N en collision ; racine par défaut = artifacts/ du checkout principal /home/ludo/docker/doctrust, surchargée par DOCTRUST_ARTIFACTS.",
+        "fichiers par run: commands.txt, stdout.log, stderr.log, run.json (format_version 1 : IDs, révision, état Git, hôte, toolchain, serveur, pilotes, commande, paramètres, graine, horaires UTC, code retour, compteurs passed/failed/skipped, cas ignorés avec motif, avertissements, fichiers avec SHA-256) et reprise.md en échec.",
+        "tests: sh tools/evidence/tests/run_test.sh → 81 passed; 0 failed, exit=0 (masquage DSN/jetons/variables secrètes/--password, JSON valide après masquage, interruption TERM finalisée en 143, sortie pseudo-TTY, IDs non sûrs refusés).",
+        "run succès: E0.2/20261205T192447Z-0834ef3 sous /home/ludo/docker/doctrust/artifacts ; docker run … rust:1.99.1-bookworm cargo test --locked ; exit=0 ; counts 4 passed, 0 failed, 0 skipped.",
+        "run échec: E0.2/20261205T192447Z-0834ef3-2 sous /home/ludo/docker/doctrust/artifacts ; cargo test --locked --features absente ; exit=101 ; symptôme « error: the package 'doctrust' does not contain this feature: absente » ; reprise.md avec scope, prochaine action et commande de relance.",
+        "commande de vérification: tools/evidence/run.sh --task E0.2 --toolchain rust:1.99.1-bookworm -- docker run --rm -v \"$PWD:/w\" -w /w rust:1.99.1-bookworm cargo test --locked ; puis jq . \"$(tools/evidence/run.sh --print-root)\"/E0.2/<run-id>/run.json"
+      ],
+      "note": "Runs enregistrés depuis le worktree /home/ludo/docker/doctrust-DOCT-12 au commit 0834ef3 avec les corrections de DOCT-62 non commitées (git.dirty = true) ; le scénario cargo test est identique au commit livré. Preuves locales à l’hôte : à exporter en artefacts CI avec E0.3. Le processus lancé reçoit TERM à l’interruption, pas ses descendants (docker run relaie au conteneur). Suivant : E0.3."
     },
     {
       "id": "E0.3",
