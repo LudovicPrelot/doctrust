@@ -22,6 +22,15 @@ Exécuter les tests avec `cargo test --locked`. Ils vérifient la conservation d
 
 `rust-toolchain.toml` épingle rustc 1.99.1 avec `rustfmt` et `clippy` (docs/plan.md § E0.3). `rustup` l’applique au poste local, à la CI et aux preuves. L’image Docker correspondante est `rust:1.99.1-bookworm`. Elle ne contient pas les deux composants : chaque conteneur lancé avec `docker run --rm` les télécharge à nouveau par `rustup`, ce qui demande un accès réseau. Ses tests : `sh tools/ci/tests/toolchain_test.sh` (nécessite `docker`).
 
+`tools/ci/check.sh` lance les contrôles de qualité minimale : `fmt` (`cargo fmt --all -- --check`), `clippy` (`cargo clippy --locked --workspace --all-targets -- -D warnings`) et `test` (`cargo test --locked --workspace`). Sans argument, il les lance tous ; on peut aussi en nommer un ou plusieurs. Il affiche `check <contrôle>: ok|ECHEC` pour chacun et passe au suivant même après un échec. Il rend 1 si au moins un contrôle échoue, 2 si un contrôle est inconnu, et dans ce cas rien n’est lancé. `clippy` et `test` ne réécrivent jamais `Cargo.lock` ; `fmt` ne le lit pas. Depuis l’hôte, avec la preuve :
+
+```sh
+tools/evidence/run.sh --task E0.3 --toolchain "rust:1.99.1-bookworm" -- \
+  docker run --rm -e CARGO_TARGET_DIR=/tmp/target -v "$PWD:/w" -w /w rust:1.99.1-bookworm sh tools/ci/check.sh
+```
+
+Ses tests, sur des copies jetables du socle : `sh tools/ci/tests/check_test.sh`.
+
 ## Preuves d’exécution
 
 `tools/evidence/run.sh` enregistre une commande et ses résultats dans `artifacts/<tâche>/<run-id>/`, hors Git (docs/plan.md § E0.2). Le `run-id` combine la date UTC et le commit abrégé ; un suffixe `-2`, `-3`… évite les collisions. Par défaut, la racine est `artifacts/` du checkout principal, même depuis un worktree, pour que les preuves survivent à sa suppression ; `DOCTRUST_ARTIFACTS` la remplace.
