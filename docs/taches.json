@@ -61,7 +61,7 @@
       "requires": [
         "E0.2"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "Outils épinglés et rapports verts de formatage, lint et tests sur le code présent.",
       "evidence": [],
       "note": null

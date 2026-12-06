@@ -18,6 +18,10 @@ assert!(users.is_empty());
 
 Exécuter les tests avec `cargo test --locked`. Ils vérifient la conservation de l’instance après un doublon et la libération d’une valeur dont la carte détient la dernière référence forte. Le projet est actuellement une bibliothèque Rust centrée sur cette carte d’identité.
 
+## Chaîne Rust de référence
+
+`rust-toolchain.toml` épingle rustc 1.99.1 avec `rustfmt` et `clippy` (docs/plan.md § E0.3). `rustup` l’applique au poste local, à la CI et aux preuves. L’image Docker correspondante est `rust:1.99.1-bookworm`. Elle ne contient pas les deux composants : chaque conteneur lancé avec `docker run --rm` les télécharge à nouveau par `rustup`, ce qui demande un accès réseau. Ses tests : `sh tools/ci/tests/toolchain_test.sh` (nécessite `docker`).
+
 ## Preuves d’exécution
 
 `tools/evidence/run.sh` enregistre une commande et ses résultats dans `artifacts/<tâche>/<run-id>/`, hors Git (docs/plan.md § E0.2). Le `run-id` combine la date UTC et le commit abrégé ; un suffixe `-2`, `-3`… évite les collisions. Par défaut, la racine est `artifacts/` du checkout principal, même depuis un worktree, pour que les preuves survivent à sa suppression ; `DOCTRUST_ARTIFACTS` la remplace.

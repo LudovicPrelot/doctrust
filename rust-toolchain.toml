@@ -1,0 +1,6 @@
+# Chaîne de référence Doctrust (docs/plan.md § E0.3) : la même pour le poste local,
+# la CI et les preuves. L'image Docker correspondante est rust:<channel>-bookworm.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
