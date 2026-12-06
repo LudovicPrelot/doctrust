@@ -31,6 +31,8 @@ tools/evidence/run.sh --task E0.3 --toolchain "rust:1.99.1-bookworm" -- \
 
 Ses tests, sur des copies jetables du socle : `sh tools/ci/tests/check_test.sh`.
 
+La CI GitHub (`.github/workflows/ci.yml`) tourne sur chaque push et chaque pull request. Elle exécute `sh tools/ci/check.sh <contrôle>` dans la même image `rust:1.99.1-bookworm`, avec un job et un statut par contrôle : `check (fmt)`, `check (clippy)` et `check (test)`. Elle ne demande aucun secret et n’a que le droit `contents: read`. Les actions sont épinglées par SHA. Un nouveau push annule le run en cours sur la même branche, sauf sur `main`, où chaque commit garde son statut. Comme en local, chaque job télécharge `rustfmt` et `clippy`. Si le canal de `rust-toolchain.toml` change, l’image du workflow doit suivre. `sh tools/ci/tests/workflow_test.sh` le vérifie en local et dans le job `fmt`.
+
 ## Preuves d’exécution
 
 `tools/evidence/run.sh` enregistre une commande et ses résultats dans `artifacts/<tâche>/<run-id>/`, hors Git (docs/plan.md § E0.2). Le `run-id` combine la date UTC et le commit abrégé ; un suffixe `-2`, `-3`… évite les collisions. Par défaut, la racine est `artifacts/` du checkout principal, même depuis un worktree, pour que les preuves survivent à sa suppression ; `DOCTRUST_ARTIFACTS` la remplace.

@@ -1,0 +1,40 @@
+# CI de développement Doctrust (docs/plan.md § E0.3) : rejoue tools/ci/check.sh
+# dans l'image qui correspond à rust-toolchain.toml, un job et un statut par contrôle.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Sur main, chaque commit garde son statut : pas d'annulation.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    name: check (${{ matrix.control }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: rust:1.99.1-bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        control: [fmt, clippy, test]
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Chaîne épinglée
+        run: rustup show active-toolchain && rustc -V && cargo -V
+      - name: Alignement du workflow sur rust-toolchain.toml
+        if: matrix.control == 'fmt'
+        run: sh tools/ci/tests/workflow_test.sh
+      - name: check ${{ matrix.control }}
+        run: sh tools/ci/check.sh ${{ matrix.control }}
