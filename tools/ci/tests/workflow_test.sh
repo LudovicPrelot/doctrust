@@ -52,6 +52,21 @@ else
   has "main n'annule pas ses runs" "cancel-in-progress:[[:space:]]*\\$\\{\\{[[:space:]]*github\\.ref != 'refs/heads/main'"
   has "le job appelle le point d'entrée local" 'sh tools/ci/check\.sh "?\$\{\{ matrix\.control \}\}"?'
   has "la CI rejoue ce test" 'sh tools/ci/tests/workflow_test\.sh'
+  # E0.3.d : les preuves des runs CI sont exportées (docs/plan.md § E0.2 point 1).
+  has "le contrôle passe par l'enregistreur de preuves" 'sh tools/evidence/run\.sh --task ci '
+  has "les preuves vont dans artifacts/ du checkout" 'DOCTRUST_ARTIFACTS="\$GITHUB_WORKSPACE/artifacts"'
+  has "les preuves sont publiées en artefact CI" 'uses:[[:space:]]*actions/upload-artifact@'
+  has "un nom d'artefact par contrôle" 'name:[[:space:]]*preuves-\$\{\{ matrix\.control \}\}[[:space:]]*$'
+  has "l'artefact reprend le dossier de DOCTRUST_ARTIFACTS" '^[[:space:]]*path:[[:space:]]*artifacts/[[:space:]]*$'
+  has "git lit le checkout malgré le root du conteneur" 'git config --global --add safe\.directory "\$GITHUB_WORKSPACE"'
+  if grep -B2 'actions/upload-artifact@' "$WF" | grep -Eq 'if:[[:space:]]*always\(\)'; then
+    ok "les preuves sont publiées même en échec"
+  else
+    ko "les preuves sont publiées même en échec"
+  fi
+  others=$(grep -Eo 'rust:[0-9][^[:space:]"]*' "$WF" | grep -Fxv "rust:$CHANNEL-bookworm" || true)
+  if [ -z "$others" ]; then ok "toute mention d'image Rust suit le canal"
+  else ko "toute mention d'image Rust suit le canal" "$(printf '%s' "$others" | tr '\n' ' ')"; fi
 fi
 
 printf '\n%s passed, %s failed\n' "$passed" "$failed"

@@ -174,7 +174,9 @@ command_json=$(printf '%s\0' "$@" | redact -0 | jq -Rsc 'split("\u0000") | .[:-1
 # État Git et hôte relevés avant l'exécution : c'est le point de départ du run.
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || branch=
-git_status=$(git status --porcelain=v1 2>/dev/null) || git_status=
+# git_readable=false : dépôt illisible (hors Git, « dubious ownership »), propreté inconnue.
+git_readable=true
+git_status=$(git status --porcelain=v1 2>/dev/null) || { git_status=; git_readable=false; }
 distribution=
 if [ -r /etc/os-release ]; then
   distribution=$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-}")
@@ -282,7 +284,7 @@ jq -n \
   --arg task_id "$task" --arg run_id "$run_id" \
   --arg commit "$commit" --arg short "$revision" \
   --argjson branch "$(json_str "$branch")" \
-  --arg git_status "$(redact_str "$git_status")" \
+  --arg git_status "$(redact_str "$git_status")" --argjson git_readable "$git_readable" \
   --arg os "$(uname -s)" --arg kernel "$(uname -r)" --arg arch "$(uname -m)" \
   --argjson distribution "$(json_str "$distribution")" \
   --argjson toolchain "$(json_str "$toolchain")" \
@@ -302,7 +304,7 @@ jq -n \
     revision: {commit: ($commit | nullable), short: $short},
     git: {
       branch: $branch,
-      dirty: ($git_status != ""),
+      dirty: (if $git_readable then ($git_status != "") else null end),
       status: ($git_status | split("\n") | map(select(length > 0)))
     },
     host: {os: $os, kernel: $kernel, arch: $arch, distribution: $distribution},

@@ -150,6 +150,18 @@ cargo test --locked
 
 **Fini.** Les commandes passent sur le socle réellement présent. Les rapports indiquent les fonctionnalités testées et les conditions dont dépendent les suites d’intégration. [Cargo Test](https://doc.rust-lang.org/cargo/commands/cargo-test.html)
 
+Livré par DOCT-13 : `rust-toolchain.toml` épingle rustc 1.99.1 avec `rustfmt` et `clippy`, et ses tests sont dans `tools/ci/tests/toolchain_test.sh`. `tools/ci/check.sh [fmt|clippy|test]` est le point d’entrée commun au poste et à la CI. `clippy` et `test` y sont lancés avec `--locked --workspace`. Ses tests (`tools/ci/tests/check_test.sh`) sont des cas d’échec propres à chaque contrôle, exécutés sur des copies jetables. `.github/workflows/ci.yml` lance un job par contrôle dans `rust:1.99.1-bookworm`, enregistre chaque contrôle avec `tools/evidence/run.sh` et publie le dossier de preuves en artefact CI `preuves-<contrôle>`. `tools/ci/tests/workflow_test.sh` garde le workflow aligné sur la chaîne épinglée.
+
+État des autres points :
+
+- **Point 2, `--workspace`** : déjà en place, il n’y a rien à faire quand le premier membre arrivera.
+- **Reporté au premier pilote** (le dépôt n’en a aucun) :
+  - la politique de version minimale (point 1) ;
+  - les matrices SQLite seul, PostgreSQL seul et combinaison livrée, avec leurs flags de features et les images et versions des bases ;
+  - un statut visible pour la compilation et un autre pour le test sur serveur réel (point 2) ;
+  - la base ou le schéma par run, le rôle non privilégié, l’URL fournie par l’environnement, le readiness check, les données synthétiques et le fichier SQLite par test (point 3).
+- **Reporté à `D6`** : le digest de l’image `rust` et le cache des composants, que `rustup` télécharge aujourd’hui dans chaque conteneur.
+
 ## Pilotage par tâche et passation
 
 1. Ouvrir `docs/taches.json` et sélectionner la première entrée `todo` du parcours produit dont les prérequis sont `done`, selon l’ordre ou la priorité du propriétaire. La piste `P1` est indépendante. Lancer une tâche facultative sur choix explicite du comparateur externe. Pour le travail parallèle, réserver un périmètre de fichiers et un dossier de preuves par run, et éviter les modifications simultanées d’un même lockfile.

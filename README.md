@@ -31,7 +31,9 @@ tools/evidence/run.sh --task E0.3 --toolchain "rust:1.99.1-bookworm" -- \
 
 Ses tests, sur des copies jetables du socle : `sh tools/ci/tests/check_test.sh`.
 
-La CI GitHub (`.github/workflows/ci.yml`) tourne sur chaque push et chaque pull request. Elle exécute `sh tools/ci/check.sh <contrôle>` dans la même image `rust:1.99.1-bookworm`, avec un job et un statut par contrôle : `check (fmt)`, `check (clippy)` et `check (test)`. Elle ne demande aucun secret et n’a que le droit `contents: read`. Les actions sont épinglées par SHA. Un nouveau push annule le run en cours sur la même branche, sauf sur `main`, où chaque commit garde son statut. Comme en local, chaque job télécharge `rustfmt` et `clippy`. Si le canal de `rust-toolchain.toml` change, l’image du workflow doit suivre. `sh tools/ci/tests/workflow_test.sh` le vérifie en local et dans le job `fmt`.
+La CI GitHub (`.github/workflows/ci.yml`) tourne sur chaque push et chaque pull request. Elle exécute `sh tools/ci/check.sh <contrôle>` dans la même image `rust:1.99.1-bookworm`, avec un job et un statut par contrôle : `check (fmt)`, `check (clippy)` et `check (test)`. Elle ne demande aucun secret et n’a que le droit `contents: read`. Les actions sont épinglées par SHA. Un nouveau push annule le run en cours sur la même branche, sauf sur `main`, où chaque commit garde son statut. Comme en local, chaque job télécharge `rustfmt` et `clippy`. Si le canal de `rust-toolchain.toml` change, l’image du workflow doit suivre. `sh tools/ci/tests/workflow_test.sh` le vérifie en local et dans le job `fmt`. Chaque contrôle passe par `tools/evidence/run.sh --task ci`. Son dossier de preuves (`run.json`, sorties, `reprise.md` en cas d’échec) est publié comme artefact `preuves-<contrôle>`, même quand le contrôle échoue, et conservé 30 jours.
+
+Ce qui est testé aujourd’hui : le formatage, le lint et les tests unitaires de la bibliothèque `doctrust` (carte d’identité). Il n’existe encore aucune suite d’intégration. Les tests SQLite et PostgreSQL arriveront avec le premier pilote (docs/plan.md § E0.3, points 2 et 3).
 
 ## Preuves d’exécution
 
