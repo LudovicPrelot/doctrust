@@ -1,3 +1,8 @@
+//! Façade Doctrust : réexporte les miroirs `orm` et `dbal` (docs/compatibilite-php.md § K1.2).
+
+pub use doctrust_dbal as dbal;
+pub use doctrust_orm as orm;
+
 use std::collections::{hash_map::Entry, HashMap};
 use std::hash::Hash;
 

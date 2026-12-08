@@ -24,7 +24,7 @@ ko() { failed=$((failed + 1)); printf 'ECHEC   %s\n' "$1"; [ $# -gt 1 ] && print
 fresh_copy() {
   WORK="$TMP/$1"
   mkdir -p "$WORK"
-  git -C "$ROOT_DIR" ls-files -z --cached --others --exclude-standard -- Cargo.toml Cargo.lock rust-toolchain.toml src tools/ci \
+  git -C "$ROOT_DIR" ls-files -z --cached --others --exclude-standard -- Cargo.toml Cargo.lock rust-toolchain.toml src crates contracts/compat/php/file-map.json tools/ci \
     | (cd "$ROOT_DIR" && xargs -0 tar -cf -) | tar -xf - -C "$WORK"
 }
 
