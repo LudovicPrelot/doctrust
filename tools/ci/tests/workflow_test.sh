@@ -64,6 +64,13 @@ else
   else
     ko "les preuves sont publiées même en échec"
   fi
+  # K1.2.e : compilation et check-map sous Linux (sensible à la casse) et Windows.
+  has "un job chemins sur Linux et Windows" 'os:[[:space:]]*\[[[:space:]]*ubuntu-latest,[[:space:]]*windows-latest[[:space:]]*\]'
+  has "le job chemins tourne sur l'OS de la matrice" 'runs-on:[[:space:]]*\$\{\{ matrix\.os \}\}'
+  has "la chaîne vient de rust-toolchain.toml" 'rustup toolchain install[[:space:]]*$'
+  has "le job chemins compile le workspace" 'cargo build --locked --workspace --all-targets'
+  has "le job chemins lance les tests des miroirs" 'cargo test --locked --workspace'
+  has "le job chemins lance check-map sur le checkout" 'tools/compat/check-map\.py --root \.'
   others=$(grep -Eo 'rust:[0-9][^[:space:]"]*' "$WF" | grep -Fxv "rust:$CHANNEL-bookworm" || true)
   if [ -z "$others" ]; then ok "toute mention d'image Rust suit le canal"
   else ko "toute mention d'image Rust suit le canal" "$(printf '%s' "$others" | tr '\n' ' ')"; fi

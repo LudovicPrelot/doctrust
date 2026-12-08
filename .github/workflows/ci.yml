@@ -55,3 +55,37 @@ jobs:
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
+
+  # K1.2.e (docs/compatibilite-php.md § K1.2 point 3) : les miroirs compilent et
+  # check-map passe sous Linux, sensible à la casse, et sous Windows, qui ne l'est
+  # pas. Pas de conteneur : la chaîne vient de rust-toolchain.toml via rustup.
+  paths:
+    name: paths (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            python: python3
+          - os: windows-latest
+            python: python
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Chaîne épinglée
+        run: |
+          rustup toolchain install
+          rustc -V && cargo -V
+      - name: Compilation du workspace
+        run: cargo build --locked --workspace --all-targets
+      - name: Tests des miroirs et des règles de nommage
+        run: cargo test --locked --workspace
+      - name: check-map
+        run: ${{ matrix.python }} -I tools/compat/check-map.py --root .
