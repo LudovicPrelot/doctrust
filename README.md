@@ -50,6 +50,20 @@ Chaque run contient `commands.txt`, `stdout.log`, `stderr.log` et `run.json` : I
 
 L’ORM PHP fournit les contrats de mapping, d’hydratation et de persistance. DBAL fournit les contrats de paramètres SQL, de résultats, de dialectes et de transactions. On peut comparer les futurs composants Rust aux comportements des deux dépôts PHP en réutilisant leurs cas de test. Pour la mémoire, distinguer la libération des objets détenus par le moteur de la mémoire résidente mesurée sur un traitement complet.
 
+### Combinaison PHP de référence
+
+La première combinaison (docs/compatibilite-php.md § K1.1 point 1, décidée le 2026-12-08) repose sur les tags publiés `doctrine/orm` 3.8.0 et `doctrine/dbal` 4.6.0, avec PHP 8.4, DoctrineBundle 3.4.2 et Symfony 8. Le premier profil d’application est Caracal. Ses contraintes actuelles (`doctrine/orm ^3.6.7`, `doctrine-bundle ^3.2.4`) admettent cette combinaison, mais sa contrainte Symfony `8.0.*` n’a plus de version installable sans avis de sécurité Packagist ; la combinaison retient donc Symfony 8.2.
+
+`tools/compat/reference/composer.json` déclare la combinaison et `composer.lock` la verrouille. `sources.json` suit ce lock : chaque paquet `doctrine/*` du lock y figure avec sa version et sa révision, et `reference_combination.php` fixe la version mineure de PHP. `doctrine/migrations` et `doctrine/orm-plugin-second-level-cache`, hors lock, portent leur motif dans `outside_combination`. Les checkouts de `../doctrine-php` sont détachés sur ces tags. Le cas R2.3 de `docs/reference-php-et-memoire.md` reste cité avec ses commits de branche d’origine.
+
+`tools/compat/reference.sh` valide d’abord que le lock est à jour de `composer.json`. Il l’installe ensuite dans un dossier jetable (image `composer:2.11.3`), puis lance `tools/compat/reference/probe.php` sans réseau dans `php:8.4-cli`. `ReflectionClass` y charge `Doctrine\ORM\EntityManager`, `Doctrine\DBAL\Connection` et `DoctrineBundle`. Le probe compare la version de PHP et chaque version et révision installées à `sources.json`. Le script écrit un rapport JSON avec les empreintes des images. Il rend 0 si tout concorde, 1 en cas d’écart (nommé sur stderr), 2 si le lock est périmé ou si l’installation échoue. Les images sont désignées par leur tag ; leur épinglage par empreinte relève de D6. Aucun PHP n’est requis sur l’hôte : `sh`, `git`, `jq` et `docker` suffisent. Avec la preuve :
+
+```sh
+tools/evidence/run.sh --task K1.1 --toolchain "php:8.4-cli" -- sh tools/compat/reference.sh
+```
+
+Ses tests : `sh tools/compat/tests/reference_test.sh`. Ils vérifient aussi que `../doctrine-php` est aux révisions de `sources.json` et ignorent ce cas, avec son motif, quand le dossier est absent. `DOCTRUST_COMPAT_STATIC=1` ne garde que les cas statiques.
+
 
 ## Plan d’ingénierie Doctrust
 

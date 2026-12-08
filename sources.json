@@ -5,17 +5,17 @@
       "package": "doctrine/orm",
       "directory": "orm",
       "origin": "https://github.com/doctrine/orm.git",
-      "branch": "3.8.x",
-      "revision": "516e5385a867e6267b2add72e605b3b7d60e8902",
-      "role": "Depot PHP de reference existant"
+      "version": "3.8.0",
+      "revision": "243f25157055d553da52d7c4bbe73c4623dadc61",
+      "role": "Depot PHP de reference (tag publie de la combinaison K1.1)"
     },
     {
       "package": "doctrine/dbal",
       "directory": "dbal",
       "origin": "https://github.com/doctrine/dbal.git",
-      "branch": "4.6.x",
-      "revision": "4d4b832fb6ce8afb18c90dc83aa36072e5570611",
-      "role": "Depot PHP de reference existant"
+      "version": "4.6.0",
+      "revision": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
+      "role": "Depot PHP de reference (tag publie de la combinaison K1.1)"
     },
     {
       "package": "doctrine/collections",
@@ -53,8 +53,8 @@
       "package": "doctrine/instantiator",
       "directory": "instantiator",
       "origin": "https://github.com/doctrine/instantiator.git",
-      "version": "2.0.0",
-      "revision": "c6222283fa3f4ac679f8b9ced9a4e23f163e80d0",
+      "version": "2.2.0",
+      "revision": "bf3870fbe25c1b5f4febaf281be76d1e2d86df30",
       "role": "Dependance du coeur PHP"
     },
     {
@@ -74,20 +74,29 @@
       "role": "Dependance du coeur PHP"
     },
     {
+      "package": "doctrine/sql-formatter",
+      "directory": "sql-formatter",
+      "origin": "https://github.com/doctrine/sql-formatter.git",
+      "version": "1.5.4",
+      "revision": "9563949f5cd3bd12a17d12fb980528bc141c5806",
+      "role": "Dependance du coeur PHP"
+    },
+    {
       "package": "doctrine/migrations",
       "directory": "migrations",
       "origin": "https://github.com/doctrine/migrations.git",
       "version": "3.10.0",
       "revision": "46f6d36c55f0ae64da7e47f7bd49396b5f3cd5ae",
-      "role": "Reference pour les migrations de schema"
+      "role": "Reference pour les migrations de schema",
+      "outside_combination": "Hors du lock de la combinaison : référence de conception pour les migrations de schéma, non chargée par l’autoload du profil."
     },
     {
       "package": "doctrine/doctrine-bundle",
       "directory": "DoctrineBundle",
       "origin": "https://github.com/doctrine/DoctrineBundle.git",
-      "version": "2.19.4",
-      "revision": "672ea4d2ad6e3514ae7c725074a5abda44e6226c",
-      "role": "Reference pour Symfony sous PHP 8.2"
+      "version": "3.4.2",
+      "revision": "467740778a47d0bb9833dd94ee5d4e5151f7c70f",
+      "role": "Reference pour Symfony 8 (profil Caracal)"
     },
     {
       "package": "doctrine/orm-plugin-second-level-cache",
@@ -95,7 +104,14 @@
       "origin": "https://github.com/doctrine/orm-plugin-second-level-cache.git",
       "version": "1.0.2",
       "revision": "12bd712c0a8dcae6635adcb53d33981942f0f52d",
-      "role": "Reference pour le cache de second niveau ORM"
+      "role": "Reference pour le cache de second niveau ORM",
+      "outside_combination": "Hors du lock de la combinaison : extension ORM facultative, non requise par doctrine/orm 3.8.0 ni par le profil."
     }
-  ]
+  ],
+  "reference_combination": {
+    "lock": "tools/compat/reference/composer.lock",
+    "php": "8.4",
+    "decided": "2026-12-08",
+    "note": "Tags publies ORM 3.8.0 / DBAL 4.6.0 choisis pour le premier profil (Caracal). Le cas R2.3 de docs/reference-php-et-memoire.md reste cite avec ses commits de branche ORM 516e5385 / DBAL 4d4b832f."
+  }
 }
