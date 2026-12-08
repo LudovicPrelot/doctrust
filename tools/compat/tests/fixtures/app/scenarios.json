@@ -1,0 +1,1 @@
+{"application": "fixture", "scenarios": [{"id": "fixture.persist", "title": "Persister", "symbols": ["Doctrine\\ORM\\EntityManagerInterface"], "methods": ["Doctrine\\ORM\\EntityManagerInterface::persist"]}], "special_usages": []}
