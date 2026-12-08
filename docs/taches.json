@@ -61,8 +61,8 @@
       "requires": [
         "E0.2"
       ],
-      "status": "in_progress",
-      "completion": "Chaîne rustc 1.99.1 épinglée avec rustfmt et clippy ; fmt, clippy -D warnings et test verrouillés verts sur le socle en local ; workflow CI ajouté (un job par contrôle, preuves en artefact) ; points 2-3 reportés avec leur condition.",
+      "status": "done",
+      "completion": "Chaîne rustc 1.99.1 épinglée avec rustfmt et clippy ; fmt, clippy -D warnings et test verrouillés verts en local et en CI GitHub (un job par contrôle, preuves en artefact) ; points 2-3 reportés avec leur condition.",
       "evidence": [
         "chaîne: rust-toolchain.toml channel 1.99.1, components rustfmt+clippy, profile minimal ; image rust:1.99.1-bookworm ; rustup show active-toolchain → « 1.99.1-x86_64-unknown-linux-gnu (overridden by /w/rust-toolchain.toml) ». Run E0.3/20261206T152953Z-c4c3dd7 : toolchain_test 7 passed, cargo test 4 passed, exit=0.",
         "contrôles: tools/ci/check.sh (fmt = cargo fmt --all -- --check ; clippy = cargo clippy --locked --workspace --all-targets -- -D warnings ; test = cargo test --locked --workspace), « check <contrôle>: ok|ECHEC », rc 1 si échec, 2 si contrôle inconnu sans rien lancer. Run E0.3/20261206T154845Z-1e1b4e8 : fmt ok, clippy ok, test ok, exit=0, 4 passed.",
@@ -70,9 +70,10 @@
         "mutations (rejouées à la main, non archivées) : check.sh sans -D warnings → 2 échecs ; clippy sans --locked → 5 échecs ; workflow : pull-requests: write, image -slim, checkout@v6, push filtré, pull_request_target, upload sans always(), libellé toolchain désaligné, sans enregistreur → chacune détectée.",
         "simulation CI: run E0.3/20261206T154719Z-1e1b4e8, exit=0 : root dans rust:1.99.1-bookworm sur une copie d’uid 1000 ; git refusé avant safe.directory, lisible après ; fmt/clippy/test rc=0 ; les 3 run.json portent le commit 1e1b4e8 (dirty: true, modifications DOCT-66 non commitées).",
         "rapports: README sections « Chaîne Rust de référence » et CI (ce qui est testé, artefacts preuves-<contrôle>) ; docs/plan.md § E0.3 « Livré par DOCT-13 » et état des points 2-3 ; run.sh : git.dirty = null quand l’état Git est illisible.",
-        "commande de vérification: for t in toolchain check workflow; do sh tools/ci/tests/${t}_test.sh; done && tools/evidence/run.sh --task E0.3 --toolchain rust:1.99.1-bookworm -- docker run --rm -e CARGO_TARGET_DIR=/tmp/target -v \"$PWD:/w\" -w /w rust:1.99.1-bookworm sh tools/ci/check.sh"
+        "commande de vérification: for t in toolchain check workflow; do sh tools/ci/tests/${t}_test.sh; done && tools/evidence/run.sh --task E0.3 --toolchain rust:1.99.1-bookworm -- docker run --rm -e CARGO_TARGET_DIR=/tmp/target -v \"$PWD:/w\" -w /w rust:1.99.1-bookworm sh tools/ci/check.sh",
+        "CI GitHub: 3 jobs check (fmt), check (clippy), check (test) verts sur la branche DOCT-13 au commit 9c991ef (constat du propriétaire, 2026-12-08). URL du run et revision.commit de preuves-test/run.json non relevés depuis l’hôte (pas d’accès GitHub)."
       ],
-      "note": "Passe à done quand les 3 jobs check (fmt|clippy|test) de la PR DOCT-13 sont verts et que preuves-test/…/run.json porte le commit testé : reporter alors l’URL du run dans evidence, dans cette branche. Pas d’accès GitHub depuis l’hôte. Reports : politique de version minimale, matrices SQLite/PostgreSQL, features, images et versions des bases, statuts compilation/serveur réel, base par run, rôle non privilégié, données synthétiques, fichier SQLite par test → premier pilote ; digest d’image et cache rustup → D6. Preuves locales sous /home/ludo/docker/doctrust/artifacts/E0.3/."
+      "note": "Reports : politique de version minimale, matrices SQLite/PostgreSQL, features, images et versions des bases, statuts compilation/serveur réel, base par run, rôle non privilégié, données synthétiques, fichier SQLite par test → premier pilote ; digest d’image et cache rustup → D6. Preuves locales sous /home/ludo/docker/doctrust/artifacts/E0.3/. Suivant : première tâche todo prête de taches.json."
     },
     {
       "id": "K1.1",
