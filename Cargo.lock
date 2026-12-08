@@ -5,3 +5,15 @@ version = 4
 [[package]]
 name = "doctrust"
 version = "0.1.0"
+dependencies = [
+ "doctrust-dbal",
+ "doctrust-orm",
+]
+
+[[package]]
+name = "doctrust-dbal"
+version = "0.1.0"
+
+[[package]]
+name = "doctrust-orm"
+version = "0.1.0"

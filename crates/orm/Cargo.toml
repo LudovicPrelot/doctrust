@@ -1,0 +1,6 @@
+[package]
+name = "doctrust-orm"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Miroir Rust de doctrine/orm : chemins, casse et noms des sources conservés (docs/compatibilite-php.md § K1.2)"

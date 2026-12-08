@@ -106,9 +106,11 @@
       "requires": [
         "K1.1"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "Miroir et linter de chemins, compilation et vérification de casse Windows/Linux.",
-      "evidence": [],
+      "evidence": [
+        "K1.2.a (DOCT-73) workspace Cargo : crate façade doctrust (réexporte orm et dbal) + crates/orm (doctrust-orm) et crates/dbal (doctrust-dbal) ; miroirs crates/orm/src/EntityManager.rs, crates/orm/src/Internal/Hydration/ObjectHydrator.rs, crates/dbal/src/Connection.rs déclarés par #[path], statut pending ; tests crates/*/tests/mirror_paths.rs (module, file!() et rust_target de file-map.json bornée au paquet) rouges avant les miroirs puis verts ; vérification : sh tools/ci/check.sh (fmt, clippy, test ok, 8 tests) et sh tools/ci/tests/check_test.sh (23 ok), run artifacts/K1.2/20261208T161820Z-47459ab"
+      ],
       "note": null
     },
     {
