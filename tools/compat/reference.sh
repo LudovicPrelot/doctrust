@@ -21,11 +21,8 @@
 # Dépendances hôte : sh, git, jq, docker. Aucun runtime PHP sur l'hôte.
 set -u
 
-COMPOSER_IMAGE=composer:2.11.3
-PHP_IMAGE=php:8.4-cli
-
-ROOT_DIR=$(git rev-parse --show-toplevel 2>/dev/null) || ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 2
-REF="$ROOT_DIR/tools/compat/reference"
+ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 2
+. "$ROOT_DIR/tools/compat/lib.sh"
 sources="$ROOT_DIR/sources.json"
 
 while [ $# -gt 0 ]; do
@@ -39,31 +36,16 @@ done
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM HUP
-cp "$REF/composer.json" "$REF/composer.lock" "$REF/probe.php" "$work/" || exit 2
+compat_install "$work" || exit 2
 cp "$sources" "$work/sources.json" || exit 2
 
-user="$(id -u):$(id -g)"
-if ! docker run --rm -u "$user" -e COMPOSER_HOME=/tmp/composer -v "$work:/app:ro" -w /app "$COMPOSER_IMAGE" \
-  composer validate --no-check-publish --no-check-all --check-lock >&2; then
-  echo "reference.sh: composer.json ou composer.lock invalide (lock périmé ?)" >&2
-  exit 2
-fi
-if ! docker run --rm -u "$user" -e COMPOSER_HOME=/tmp/composer -v "$work:/app" -w /app "$COMPOSER_IMAGE" \
-  composer install --no-dev --no-scripts --no-plugins --no-interaction --no-progress \
-  --ignore-platform-req=php >&2; then
-  echo "reference.sh: composer install a échoué" >&2
-  exit 2
-fi
-
-report=$(docker run --rm --network none -u "$user" -v "$work:/app:ro" -w /app "$PHP_IMAGE" \
-  php -d display_errors=stderr probe.php sources.json)
+report=$(compat_php "$work" probe.php sources.json)
 rc=$?
 case $rc in
   0 | 1) ;;
   *) echo "reference.sh: le probe a échoué (rc=$rc)" >&2; exit 2 ;;
 esac
 
-digest() { docker image inspect --format '{{index .RepoDigests 0}}' "$1" 2>/dev/null || echo "$1"; }
-printf '%s' "$report" | jq --arg c "$(digest "$COMPOSER_IMAGE")" --arg p "$(digest "$PHP_IMAGE")" \
+printf '%s' "$report" | jq --arg c "$(compat_digest "$COMPOSER_IMAGE")" --arg p "$(compat_digest "$PHP_IMAGE")" \
   '. + {images: {composer: $c, php: $p}}' || exit 2
 exit "$rc"
