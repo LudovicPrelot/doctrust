@@ -62,6 +62,8 @@ La première combinaison (docs/compatibilite-php.md § K1.1 point 1, décidée l
 tools/evidence/run.sh --task K1.1 --toolchain "php:8.4-cli" -- sh tools/compat/reference.sh
 ```
 
+`THIRD_PARTY_NOTICES.md` conserve, pour chaque dépôt de `sources.json`, son origine, sa version, son commit, sa licence SPDX et le texte de licence lu à ce commit. Il se régénère par `sh tools/compat/notices.sh > THIRD_PARTY_NOTICES.md.tmp && mv THIRD_PARTY_NOTICES.md.tmp THIRD_PARTY_NOTICES.md` (le script rend 1 et nomme le paquet si une révision, une licence ou sa déclaration manque), qui lit les blobs Git de `../doctrine-php` et non l’arbre de travail. `sh tools/compat/tests/notices_test.sh` vérifie que chaque entrée a sa notice et que le fichier est à jour.
+
 Ses tests : `sh tools/compat/tests/reference_test.sh`. Ils vérifient aussi que `../doctrine-php` est aux révisions de `sources.json` et ignorent ce cas, avec son motif, quand le dossier est absent. `DOCTRUST_COMPAT_STATIC=1` ne garde que les cas statiques.
 
 
