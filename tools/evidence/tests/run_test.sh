@@ -129,6 +129,16 @@ test_run_json_describes_the_run() {
   jqcheck "l'empreinte correspond au fichier" ".files[] | select(.path == \"stdout.log\") | .sha256 == \"$sum\""
 }
 
+# Hors dépôt lisible (dossier hors Git, « dubious ownership » en CI) : l'état Git
+# est inconnu, pas propre.
+test_unreadable_git_state_is_null() {
+  mkdir -p "$TMP/hors-git"
+  (cd "$TMP/hors-git" && GIT_CEILING_DIRECTORIES="$TMP" "$RUN" --task E0.2 -- true) >"$TMP/out" 2>"$TMP/err"
+  DIR=$(sed -n 's/^preuve: //p' "$TMP/err" | tail -n 1)
+  jqcheck "commit inconnu hors dépôt" '.revision.commit == null and .git.branch == null'
+  jqcheck "propreté inconnue hors dépôt (null, pas false)" '.git.dirty == null'
+}
+
 test_absent_values_are_null() {
   record --task E0.2 -- true
   jqcheck "sans valeur déclarée : null, pas de valeur inventée" '.toolchain == null and .server == null and .drivers == [] and .seed == null and .params == {}'
@@ -292,6 +302,7 @@ test_default_root_is_the_main_checkout
 test_outputs_and_exit_code_are_kept
 test_missing_command_is_recorded_as_failure
 test_run_json_describes_the_run
+test_unreadable_git_state_is_null
 test_absent_values_are_null
 test_invalid_param_is_refused
 test_dsn_password_is_masked

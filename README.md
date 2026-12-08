@@ -18,6 +18,23 @@ assert!(users.is_empty());
 
 Exécuter les tests avec `cargo test --locked`. Ils vérifient la conservation de l’instance après un doublon et la libération d’une valeur dont la carte détient la dernière référence forte. Le projet est actuellement une bibliothèque Rust centrée sur cette carte d’identité.
 
+## Chaîne Rust de référence
+
+`rust-toolchain.toml` épingle rustc 1.99.1 avec `rustfmt` et `clippy` (docs/plan.md § E0.3). `rustup` l’applique au poste local, à la CI et aux preuves. L’image Docker correspondante est `rust:1.99.1-bookworm`. Elle ne contient pas les deux composants : chaque conteneur lancé avec `docker run --rm` les télécharge à nouveau par `rustup`, ce qui demande un accès réseau. Ses tests : `sh tools/ci/tests/toolchain_test.sh` (nécessite `docker`).
+
+`tools/ci/check.sh` lance les contrôles de qualité minimale : `fmt` (`cargo fmt --all -- --check`), `clippy` (`cargo clippy --locked --workspace --all-targets -- -D warnings`) et `test` (`cargo test --locked --workspace`). Sans argument, il les lance tous ; on peut aussi en nommer un ou plusieurs. Il affiche `check <contrôle>: ok|ECHEC` pour chacun et passe au suivant même après un échec. Il rend 1 si au moins un contrôle échoue, 2 si un contrôle est inconnu, et dans ce cas rien n’est lancé. `clippy` et `test` ne réécrivent jamais `Cargo.lock` ; `fmt` ne le lit pas. Depuis l’hôte, avec la preuve :
+
+```sh
+tools/evidence/run.sh --task E0.3 --toolchain "rust:1.99.1-bookworm" -- \
+  docker run --rm -e CARGO_TARGET_DIR=/tmp/target -v "$PWD:/w" -w /w rust:1.99.1-bookworm sh tools/ci/check.sh
+```
+
+Ses tests, sur des copies jetables du socle : `sh tools/ci/tests/check_test.sh`.
+
+La CI GitHub (`.github/workflows/ci.yml`) tourne sur chaque push et chaque pull request. Elle exécute `sh tools/ci/check.sh <contrôle>` dans la même image `rust:1.99.1-bookworm`, avec un job et un statut par contrôle : `check (fmt)`, `check (clippy)` et `check (test)`. Elle ne demande aucun secret et n’a que le droit `contents: read`. Les actions sont épinglées par SHA. Un nouveau push annule le run en cours sur la même branche, sauf sur `main`, où chaque commit garde son statut. Comme en local, chaque job télécharge `rustfmt` et `clippy`. Si le canal de `rust-toolchain.toml` change, l’image du workflow doit suivre. `sh tools/ci/tests/workflow_test.sh` le vérifie en local et dans le job `fmt`. Chaque contrôle passe par `tools/evidence/run.sh --task ci`. Son dossier de preuves (`run.json`, sorties, `reprise.md` en cas d’échec) est publié comme artefact `preuves-<contrôle>`, même quand le contrôle échoue, et conservé 30 jours.
+
+Ce qui est testé aujourd’hui : le formatage, le lint et les tests unitaires de la bibliothèque `doctrust` (carte d’identité). Il n’existe encore aucune suite d’intégration. Les tests SQLite et PostgreSQL arriveront avec le premier pilote (docs/plan.md § E0.3, points 2 et 3).
+
 ## Preuves d’exécution
 
 `tools/evidence/run.sh` enregistre une commande et ses résultats dans `artifacts/<tâche>/<run-id>/`, hors Git (docs/plan.md § E0.2). Le `run-id` combine la date UTC et le commit abrégé ; un suffixe `-2`, `-3`… évite les collisions. Par défaut, la racine est `artifacts/` du checkout principal, même depuis un worktree, pour que les preuves survivent à sa suppression ; `DOCTRUST_ARTIFACTS` la remplace.
