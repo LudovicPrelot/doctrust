@@ -1,0 +1,173 @@
+"""Linter de chemins du manifeste (docs/compatibilite-php.md § K1.2 point 3).
+
+    python check-map.py --root <arbre> [--php-src <paquet>=<dossier>]...
+
+Lancé par tools/compat/check-map.sh dans un conteneur jetable. Contrôle
+contracts/compat/php/file-map.json contre l'arbre :
+
+- ligne manquante : fichier Rust de crates/<paquet>/src/ (hors lib.rs, infrastructure
+  de build) cible d'aucune entrée ; avec --php-src, source PHP de <dossier>/src/
+  absente du manifeste, ou entrée dont la source a disparu ;
+- collision de casse : deux cibles égales sans tenir compte de la casse ;
+- différence de casse : cible qui ne reprend pas le chemin source à la casse près ;
+- cible absente : entrée ported ou parity dont la cible n'existe pas, casse comprise ;
+- casse sur disque : cible présente sous une autre casse (invisible sur un système
+  de fichiers insensible à la casse, fatale sous Linux).
+
+La présence d'un fichier ne valide aucune parité : seuls les tests de l'entrée le font.
+Rend 0 si l'arbre est conforme, 1 avec une ligne par écart, 2 en usage invalide.
+"""
+
+import json
+import os
+import sys
+from typing import Any, NoReturn
+
+IMPLEMENTED = ("ported", "parity")
+INFRASTRUCTURE = ("lib.rs",)
+
+
+def usage(message: str) -> NoReturn:
+    print(f"check-map: {message}", file=sys.stderr)
+    print("usage : check-map.py --root <arbre> [--php-src <paquet>=<dossier>]...", file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv: list[str]) -> tuple[str, dict[str, str]]:
+    root, php_src = None, {}
+    args = iter(argv)
+    for arg in args:
+        value = next(args, None)
+        if value is None:
+            usage(f"{arg} sans valeur")
+        if arg == "--root":
+            root = value
+        elif arg == "--php-src" and "=" in value:
+            package, directory = value.split("=", 1)
+            php_src[package] = directory
+        else:
+            usage(f"argument inconnu {arg}")
+    if root is None:
+        usage("--root manquant")
+    return root, php_src
+
+
+def exact(root: str, relative: str) -> tuple[str, str] | None:
+    """("exact", chemin) si le chemin existe à la casse près, ("case", chemin réel) s'il
+    n'existe que sous une autre casse, None sinon. Lit chaque dossier : le résultat est
+    le même sur un système de fichiers sensible ou non à la casse."""
+    current, real, differs = root, [], False
+    for part in relative.split("/"):
+        try:
+            entries = os.listdir(current)
+        except OSError:
+            return None
+        if part in entries:
+            name = part
+        else:
+            matches = sorted(e for e in entries if e.lower() == part.lower())
+            if not matches:
+                return None
+            name, differs = matches[0], True
+        real.append(name)
+        current = os.path.join(current, name)
+    return ("case" if differs else "exact", "/".join(real))
+
+
+def files_under(root: str, relative: str, suffix: str) -> list[str]:
+    base = os.path.join(root, relative)
+    found = []
+    for directory, _, names in os.walk(base):
+        for name in names:
+            if name.endswith(suffix):
+                path = os.path.relpath(os.path.join(directory, name), root)
+                found.append(path.replace(os.sep, "/"))
+    return sorted(found)
+
+
+def expected_target(entry: dict[str, Any], resource: bool) -> str:
+    crate = entry["package"].split("/", 1)[1]
+    path = entry["path"]
+    return f"crates/{crate}/{path}" if resource else f"crates/{crate}/{path[:-4]}.rs"
+
+
+def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int]:
+    manifest_path = os.path.join(root, "contracts/compat/php/file-map.json")
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError) as error:
+        usage(f"manifeste illisible : {error}")
+
+    files = manifest.get("files", [])
+    resources = manifest.get("resources", [])
+    entries = [(e, False) for e in files] + [(e, True) for e in resources]
+    violations = []
+
+    # Différence de casse et cible non miroir.
+    for entry, resource in entries:
+        want, got = expected_target(entry, resource), entry["rust_target"]
+        if got != want:
+            kind = "différence de casse" if got.lower() == want.lower() else "cible non miroir"
+            violations.append(f"{kind} : {entry['package']} {entry['path']} → {got} (attendu {want})")
+
+    # Collisions, exactes ou de casse.
+    by_lower = {}
+    for entry, _ in entries:
+        by_lower.setdefault(entry["rust_target"].lower(), []).append(entry["rust_target"])
+    for targets in sorted(by_lower.values()):
+        distinct = sorted(set(targets))
+        if len(distinct) > 1:
+            violations.append("collision de casse : " + ", ".join(distinct))
+        elif len(targets) > 1:
+            violations.append(f"collision : {distinct[0]} est la cible de {len(targets)} entrées")
+
+    # Cibles absentes ou présentes sous une autre casse.
+    for entry, _ in entries:
+        target = entry["rust_target"]
+        found = exact(root, target)
+        if found and found[0] == "case":
+            violations.append(f"casse sur disque : {target} existe sous {found[1]}")
+        elif found is None and entry["status"] in IMPLEMENTED:
+            violations.append(f"cible absente : {target} (statut {entry['status']})")
+
+    # Lignes manquantes côté Rust.
+    targets = {e["rust_target"] for e, _ in entries}
+    lowered = {t.lower() for t in targets}
+    crates = sorted({e["package"].split("/", 1)[1] for e, _ in entries}
+                    | {p["package"].split("/", 1)[1] for p in manifest.get("packages", [])})
+    mirrors = 0
+    for crate in crates:
+        for path in files_under(root, f"crates/{crate}/src", ".rs"):
+            if path == f"crates/{crate}/src/{INFRASTRUCTURE[0]}":
+                continue
+            mirrors += 1
+            if path not in targets and path.lower() not in lowered:
+                violations.append(f"ligne manquante : {path} n'est la cible d'aucune entrée")
+
+    # Lignes manquantes côté PHP.
+    for package, directory in sorted(php_src.items()):
+        sources = {p[len(directory) + 1:] for p in files_under(root, f"{directory}/src", ".php")}
+        listed = {e["path"] for e in files if e["package"] == package}
+        for path in sorted(sources - listed):
+            violations.append(f"ligne manquante : {package} {path} absent du manifeste")
+        for path in sorted(listed - sources):
+            violations.append(f"source disparue : {package} {path} n'existe plus dans {directory}")
+
+    return violations, len(files), len(resources), mirrors
+
+
+def main() -> int:
+    root, php_src = parse(sys.argv[1:])
+    violations, lines, resources, mirrors = check(root, php_src)
+    for violation in violations:
+        print(f"check-map: {violation}")
+    if violations:
+        print(f"check-map: {len(violations)} écart(s)")
+        return 1
+    print(f"check-map: ok ({lines} lignes, {resources} ressources, {mirrors} fichiers Rust miroirs)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
