@@ -90,9 +90,10 @@
         "K1.1.a (DOCT-67) combinaison de référence : tools/compat/reference/composer.lock (orm 3.8.0 @243f2515, dbal 4.6.0 @1b56fbfb, doctrine-bundle 3.4.2, symfony 8.2, PHP 8.4) ; sources.json et ../doctrine-php alignés ; probe sans réseau rc=0 sous PHP 8.4.27, run artifacts/K1.1/20261208T115254Z-deb9db1",
         "commande de vérification: sh tools/compat/tests/reference_test.sh && tools/evidence/run.sh --task K1.1 --toolchain php:8.4-cli -- sh tools/compat/reference.sh",
         "K1.1.b (DOCT-68) THIRD_PARTY_NOTICES.md généré par tools/compat/notices.sh depuis les blobs Git aux révisions de sources.json : 13 paquets, MIT ; vérification : sh tools/compat/tests/notices_test.sh (18 ok)",
-        "K1.1.c (DOCT-69) contracts/compat/php/file-map.json : 918 fichiers (orm 474, dbal 444), 922 symboles relevés par PhpToken sans chargement, SHA-256 égales aux blobs Git, cibles crates/<paquet>/src/X.rs sans collision de casse, statut pending ; vérification : sh tools/compat/tests/file_map_test.sh (22 ok)"
+        "K1.1.c (DOCT-69) contracts/compat/php/file-map.json : 918 fichiers (orm 474, dbal 444), 922 symboles relevés par PhpToken sans chargement, SHA-256 égales aux blobs Git, cibles crates/<paquet>/src/X.rs sans collision de casse, statut pending ; vérification : sh tools/compat/tests/file_map_test.sh (22 ok)",
+        "K1.1.d (DOCT-70) contracts/compat/php/surface.json : 918 symboles relevés par ReflectionClass, un processus enfant par symbole, 0 non chargeable, 951 symboles et 965 fichiers chargés ; vérification : sh tools/compat/tests/surface_test.sh (25 ok)"
       ],
-      "note": "Décision du 2026-12-08 : profil Caracal, tags publiés ORM 3.8.0 / DBAL 4.6.0. Caracal (symfony 8.0.*) devra passer en Symfony 8.1+ : aucune 8.0.x de symfony/framework-bundle n’est installable sans avis de sécurité Packagist. Images par tag, digest → D6. Reste : K1.1.d à K1.1.f (DOCT-70 à DOCT-72)."
+      "note": "Décision du 2026-12-08 : profil Caracal, tags publiés ORM 3.8.0 / DBAL 4.6.0. Caracal (symfony 8.0.*) devra passer en Symfony 8.1+ : aucune 8.0.x de symfony/framework-bundle n’est installable sans avis de sécurité Packagist. Images par tag, digest → D6. Reste : K1.1.e et K1.1.f (DOCT-71, DOCT-72)."
     },
     {
       "id": "K1.2",
