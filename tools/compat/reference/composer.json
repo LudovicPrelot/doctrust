@@ -1,0 +1,17 @@
+{
+  "name": "doctrust/compat-reference",
+  "type": "project",
+  "license": "proprietary",
+  "require": {
+    "php": "~8.4.0",
+    "doctrine/orm": "3.8.0",
+    "doctrine/dbal": "4.6.0",
+    "doctrine/doctrine-bundle": "^3.0",
+    "doctrine/collections": "^2.6",
+    "symfony/framework-bundle": "^8.0"
+  },
+  "config": {
+    "sort-packages": true
+  },
+  "description": "Combinaison PHP de référence de Doctrust (docs/compatibilite-php.md § K1.1)"
+}
