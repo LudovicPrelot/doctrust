@@ -12,7 +12,12 @@ contracts/compat/php/file-map.json contre l'arbre :
 - différence de casse : cible qui ne reprend pas le chemin source à la casse près ;
 - cible absente : entrée ported ou parity dont la cible n'existe pas, casse comprise ;
 - casse sur disque : cible présente sous une autre casse (invisible sur un système
-  de fichiers insensible à la casse, fatale sous Linux).
+  de fichiers insensible à la casse, fatale sous Linux) ;
+- révision amont non inventoriée : commit d'un paquet de file-map.json différent de
+  la révision de sources.json (si présent à la racine) ;
+- diff d'inventaire non accepté ou périmé : contracts/compat/php/inventory-diff.json
+  (tools/compat/inventory-diff.sh) présent sans accepted, ou ne menant pas aux
+  commits du manifeste ; chaque cible ported ou parity touchée est nommée.
 
 La présence d'un fichier ne valide aucune parité : seuls les tests de l'entrée le font.
 Rend 0 si l'arbre est conforme, 1 avec une ligne par écart, 2 en usage invalide.
@@ -91,6 +96,46 @@ def expected_target(entry: dict[str, Any], resource: bool) -> str:
     return f"crates/{crate}/{path}" if resource else f"crates/{crate}/{path[:-4]}.rs"
 
 
+def read_json(root: str, relative: str) -> Any:
+    """Contenu JSON d'un fichier de l'arbre, None s'il est absent."""
+    path = os.path.join(root, relative)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError) as error:
+        usage(f"{relative} illisible : {error}")
+
+
+def revision_violations(root: str, manifest: dict[str, Any]) -> list[str]:
+    """Révision amont non inventoriée, diff d'inventaire périmé ou non accepté."""
+    violations = []
+    commits = {p["package"]: p.get("commit") for p in manifest.get("packages", [])}
+    sources = read_json(root, "sources.json")
+    if sources is not None:
+        revisions = {r["package"]: r.get("revision") for r in sources.get("repositories", [])}
+        for package, commit in sorted(commits.items()):
+            if package in revisions and revisions[package] != commit:
+                violations.append(f"révision amont non inventoriée : {package} {commit} dans file-map.json, "
+                                  f"{revisions[package]} dans sources.json")
+    diff = read_json(root, "contracts/compat/php/inventory-diff.json")
+    if diff is None:
+        return violations
+    stale = [r for r in diff.get("revisions", []) if commits.get(r["package"]) != r["to"]]
+    for revision in stale:
+        violations.append(f"diff d'inventaire périmé : {revision['package']} mène à {revision['to']}, "
+                          f"file-map.json est à {commits.get(revision['package'])}")
+    if not stale and diff.get("accepted") is not True:
+        violations.append(f"diff d'inventaire non accepté : {diff.get('summary')} "
+                          "(contracts/compat/php/inventory-diff.json, tools/compat/inventory-diff.sh accept)")
+        for change in diff.get("changed", []):
+            if change.get("ported_touched"):
+                violations.append(f"cible portée touchée : {change['package']} {change['path']} "
+                                  f"(était {change['previous_status']})")
+    return violations
+
+
 def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int]:
     manifest_path = os.path.join(root, "contracts/compat/php/file-map.json")
     try:
@@ -102,7 +147,7 @@ def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int]
     files = manifest.get("files", [])
     resources = manifest.get("resources", [])
     entries = [(e, False) for e in files] + [(e, True) for e in resources]
-    violations = []
+    violations = revision_violations(root, manifest)
 
     # Différence de casse et cible non miroir.
     for entry, resource in entries:
