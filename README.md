@@ -70,6 +70,29 @@ Ses tests : `sh tools/compat/tests/reference_test.sh`. Ils vérifient aussi que 
 
 `contracts/compat/php/surface.json` décrit l’API publique et protégée de chaque classe, interface, trait et enum de `file-map.json` : FQCN, nature, fichier, parent, interfaces, traits, `final`, `abstract`, `readonly`, constructeur (visibilité comprise, même privé), type d’enum et cas avec leur valeur, constantes, propriétés et méthodes. Pour chaque méthode, il donne la visibilité, `static`, `abstract`, `final`, le retour par référence et le type de retour, tentatif compris. Pour chaque paramètre : position, nom, type, caractère facultatif, défaut résolu écrit comme une expression PHP (et nom de la constante s’il en vient une), référence, variadique et promotion. Les membres hérités figurent chez leur classe déclarante. Chaque symbole est chargé par `ReflectionClass` dans son propre processus PHP, avec l’autoload de référence : un symbole qui ne se charge pas va dans `unloadable` avec son erreur au lieu d’interrompre l’inventaire, `resolved_files` et `loaded_symbols` listent les fichiers et symboles effectivement chargés, dépendances comprises. La génération échoue si `file-map.json` ne correspond pas aux révisions de `sources.json`, ou si un processus enfant écrit un message inattendu. Régénération (≈35 s) : `sh tools/compat/signatures.sh surface > surface.tmp && mv surface.tmp contracts/compat/php/surface.json`. `sh tools/compat/tests/surface_test.sh` vérifie les révisions, la couverture de `file-map.json`, des formes et signatures connues (`EntityManager::find`, `Connection::executeQuery`, constructeur privé de `DriverManager`, valeurs d’enum, défaut constant résolu), le passage d’un symbole fictif dans `unloadable` et la régénération à l’identique.
 
+`contracts/compat/php/profiles/caracal.json` est le premier profil d’application. Il relève par tokens dans `caracal/backend` (`src/`, `tests/` et `migrations/`) les symboles Doctrine et `Symfony\Bridge\Doctrine` référencés (imports, alias, attributs, noms qualifiés, héritage des classes de l’application) et leurs fichiers. Il relève aussi les méthodes appelées, publiques ou protégées héritées, avec leur classe et leur paquet déclarants et leur mode d’appariement :
+- `new` : constructeur ;
+- `static` : `X::`, `self::`, `parent::` ;
+- `typed_property` : `$this`, propriété typée, paramètre typé ou variable initialisée par `new` ;
+- `return_type` : appel chaîné ou variable affectée par un appel, typés par le type de retour déclaré ;
+- `by_name` : par nom, quand le receveur reste inconnu, sur les seuls types Doctrine joignables depuis le fichier.
+
+Une méthode que l’application déclare elle-même n’est pas prêtée à Doctrine.
+
+Le profil décrit ensuite l’environnement actuel (composer de Caracal) et l’environnement cible (combinaison de référence), le moteur, les faits de `doctrine.yaml` et les transports Messenger avec la nature de leur DSN (`doctrine`, `env` quand il vient d’un `%env()%` non lu, `other`), jamais sa valeur. S’y ajoutent les scénarios obligatoires et les usages hors surface publique (`special_usages` : événements, filtre SQL, API internes de `UnitOfWork`, extensions PHP), décrits dans `tools/compat/profiles/caracal.scenarios.json` et complétés de leurs fichiers de preuve.
+
+Un symbole ou une méthode ORM/DBAL absent de `surface.json` doit figurer dans `gaps` avec son motif ; il n’y en a aucun pour Caracal. Les symboles hors combinaison (fixtures, migrations, formulaires et validateur du bridge) sont marqués `absent_from_combination`.
+
+Seuls `src/`, `tests/`, `migrations/`, `config/packages/doctrine.yaml`, `messenger.yaml`, `composer.json` et `composer.lock` sont montés, en lecture seule et sans réseau ; aucun `.env` n’est lu. Pour régénérer le profil : `sh tools/compat/profile.sh > caracal.tmp && mv caracal.tmp contracts/compat/php/profiles/caracal.json`.
+
+`sh tools/compat/tests/profile_test.sh` vérifie :
+- l’application, l’environnement, les usages connus et les écarts ;
+- les scénarios et l’absence de secret ;
+- l’appariement des méthodes sur l’application fixture `tools/compat/tests/fixtures/app` ;
+- la régénération à l’identique, ignorée si `../caracal` est absent, a avancé ou a des modifications locales.
+
+`sh tools/compat/cases.sh` exécute sur SQLite en mémoire, sous la combinaison de référence et sans réseau, les cas `tools/compat/cases/*.php` cités par les `special_usages` : ordre des événements de cycle de vie et recalcul du changeset en `preUpdate`, filtre SQL activé par requête, carte d’identité de `UnitOfWork`, extensions PHP. `sh tools/compat/tests/cases_test.sh` vérifie que chaque usage spécial a un cas, un motif et des preuves, et que les cas passent.
+
 
 ## Plan d’ingénierie Doctrust
 

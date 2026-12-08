@@ -1,0 +1,163 @@
+{
+  "application": "caracal",
+  "note": "Scénarios obligatoires du premier profil (docs/compatibilite-php.md § K1.1 « Fini »). Choisis d'après les usages relevés dans caracal/backend ; profile.sh y ajoute les fichiers qui en font preuve.",
+  "scenarios": [
+    {
+      "id": "orm.attribute-mapping",
+      "title": "Entités mappées par attributs (Entity, Table, Id, GeneratedValue, Column, Index, UniqueConstraint), stratégie de nommage underscore, identité PostgreSQL",
+      "symbols": [
+        "Doctrine\\ORM\\Mapping\\Entity",
+        "Doctrine\\ORM\\Mapping\\Table",
+        "Doctrine\\ORM\\Mapping\\Id",
+        "Doctrine\\ORM\\Mapping\\GeneratedValue",
+        "Doctrine\\ORM\\Mapping\\Column",
+        "Doctrine\\ORM\\Mapping\\Index",
+        "Doctrine\\ORM\\Mapping\\UniqueConstraint",
+        "Doctrine\\DBAL\\Types\\Types"
+      ],
+      "methods": []
+    },
+    {
+      "id": "orm.associations",
+      "title": "Associations ManyToOne / OneToMany avec JoinColumn et collections",
+      "symbols": [
+        "Doctrine\\ORM\\Mapping\\ManyToOne",
+        "Doctrine\\ORM\\Mapping\\OneToMany",
+        "Doctrine\\ORM\\Mapping\\JoinColumn"
+      ],
+      "methods": []
+    },
+    {
+      "id": "orm.persist-flush-remove",
+      "title": "Persister, supprimer et vider le gestionnaire d'entités",
+      "symbols": [
+        "Doctrine\\ORM\\EntityManagerInterface"
+      ],
+      "methods": [
+        "Doctrine\\ORM\\EntityManagerInterface::persist",
+        "Doctrine\\ORM\\EntityManagerInterface::flush",
+        "Doctrine\\ORM\\EntityManagerInterface::remove",
+        "Doctrine\\ORM\\EntityManagerInterface::find"
+      ]
+    },
+    {
+      "id": "orm.transaction",
+      "title": "Transaction applicative par wrapInTransaction et violation de contrainte d'unicité",
+      "symbols": [
+        "Doctrine\\ORM\\EntityManagerInterface",
+        "Doctrine\\DBAL\\Exception\\UniqueConstraintViolationException"
+      ],
+      "methods": [
+        "Doctrine\\ORM\\EntityManagerInterface::wrapInTransaction"
+      ]
+    },
+    {
+      "id": "orm.repository-query-builder",
+      "title": "Dépôts ServiceEntityRepository et requêtes QueryBuilder",
+      "symbols": [
+        "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+        "Doctrine\\ORM\\QueryBuilder",
+        "Doctrine\\ORM\\NonUniqueResultException"
+      ],
+      "methods": []
+    },
+    {
+      "id": "orm.native-query",
+      "title": "Requêtes SQL natives hydratées par ResultSetMappingBuilder",
+      "symbols": [
+        "Doctrine\\ORM\\EntityManagerInterface",
+        "Doctrine\\ORM\\Query\\ResultSetMappingBuilder"
+      ],
+      "methods": [
+        "Doctrine\\ORM\\EntityManagerInterface::createNativeQuery"
+      ]
+    },
+    {
+      "id": "dbal.connection-fetch",
+      "title": "Lectures DBAL directes et paramètres de liste",
+      "symbols": [
+        "Doctrine\\DBAL\\Connection",
+        "Doctrine\\DBAL\\ArrayParameterType"
+      ],
+      "methods": [
+        "Doctrine\\DBAL\\Connection::fetchAllAssociative",
+        "Doctrine\\DBAL\\Connection::fetchOne"
+      ]
+    },
+    {
+      "id": "orm.sql-filter",
+      "title": "Filtre SQL déclaré inactif et activé par requête HTTP",
+      "symbols": [
+        "Doctrine\\ORM\\Query\\Filter\\SQLFilter"
+      ],
+      "methods": [
+        "Doctrine\\ORM\\EntityManagerInterface::getFilters"
+      ]
+    },
+    {
+      "id": "orm.lifecycle-events",
+      "title": "Écouteurs Doctrine prePersist, preUpdate et postFlush",
+      "symbols": [
+        "Doctrine\\Bundle\\DoctrineBundle\\Attribute\\AsDoctrineListener",
+        "Doctrine\\ORM\\Events",
+        "Doctrine\\ORM\\Event\\PrePersistEventArgs",
+        "Doctrine\\ORM\\Event\\PreUpdateEventArgs",
+        "Doctrine\\ORM\\Event\\PostFlushEventArgs"
+      ],
+      "methods": []
+    }
+  ],
+  "special_usages": [
+    {
+      "id": "event.lifecycle",
+      "kind": "event",
+      "name": "prePersist, preUpdate, postFlush",
+      "reason": "Écouteurs Doctrine déclarés par AsDoctrineListener : la façade doit déclencher les mêmes événements dans le même ordre.",
+      "case": "lifecycle_events",
+      "symbols": [
+        "Doctrine\\ORM\\Events",
+        "Doctrine\\ORM\\Event\\PreUpdateEventArgs"
+      ]
+    },
+    {
+      "id": "internal.recompute-changeset",
+      "kind": "internal_api",
+      "name": "Doctrine\\ORM\\UnitOfWork::recomputeSingleEntityChangeSet",
+      "reason": "API interne appelée en preUpdate par BlameableListener ; redondante sur ORM 3.8, qui recalcule lui-même, mais doit rester acceptée.",
+      "case": "lifecycle_events",
+      "calls": [
+        "recomputeSingleEntityChangeSet"
+      ]
+    },
+    {
+      "id": "internal.identity-map",
+      "kind": "internal_api",
+      "name": "Doctrine\\ORM\\UnitOfWork::getIdentityMap",
+      "reason": "API interne lue par GalleryManager pour trouver des entités gérées sans requête.",
+      "case": "identity_map",
+      "calls": [
+        "getIdentityMap"
+      ]
+    },
+    {
+      "id": "filter.sql",
+      "kind": "filter",
+      "name": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+      "reason": "Filtre déclaré inactif, activé par requête, qui lit les attributs par ClassMetadata::getReflectionClass().",
+      "case": "sql_filter",
+      "symbols": [
+        "Doctrine\\ORM\\Query\\Filter\\SQLFilter"
+      ],
+      "methods": [
+        "Doctrine\\ORM\\EntityManagerInterface::getFilters"
+      ]
+    },
+    {
+      "id": "extension.php",
+      "kind": "extension",
+      "name": "ctype, gd, iconv, pdo_pgsql",
+      "reason": "Extensions exigées par composer.json de Caracal et par son moteur PostgreSQL.",
+      "case": "extensions"
+    }
+  ]
+}

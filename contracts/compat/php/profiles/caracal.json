@@ -1,0 +1,3412 @@
+{
+    "schema_version": 1,
+    "generator": "tools/compat/profile.sh",
+    "application": {
+        "name": "caracal",
+        "commit": "198cab89985f5d6841ed146918f493a21c9687cf",
+        "dirty": false,
+        "scanned": [
+            "src/",
+            "tests/",
+            "migrations/",
+            "config/packages/doctrine.yaml",
+            "config/packages/messenger.yaml",
+            "composer.json",
+            "composer.lock"
+        ],
+        "files_scanned": 769
+    },
+    "environment": {
+        "current": {
+            "php": ">=8.4",
+            "doctrine/orm": "3.6.7",
+            "doctrine/dbal": "4.4.3",
+            "doctrine/doctrine-bundle": "3.2.4",
+            "doctrine/persistence": "4.2.0",
+            "doctrine/collections": "2.6.0",
+            "doctrine/migrations": "3.9.7",
+            "doctrine/doctrine-migrations-bundle": "4.0.0",
+            "doctrine/data-fixtures": "2.2.1",
+            "symfony/framework-bundle": "8.0.13",
+            "symfony/doctrine-bridge": "8.0.9",
+            "symfony/doctrine-messenger": "8.0.6"
+        },
+        "target": {
+            "php": "8.4",
+            "doctrine/orm": "3.8.0",
+            "doctrine/dbal": "4.6.0",
+            "doctrine/doctrine-bundle": "3.4.2",
+            "doctrine/persistence": "4.2.1",
+            "doctrine/collections": "2.6.0",
+            "doctrine/migrations": null,
+            "doctrine/doctrine-migrations-bundle": null,
+            "doctrine/data-fixtures": null,
+            "symfony/framework-bundle": "8.2.0",
+            "symfony/doctrine-bridge": "8.2.0",
+            "symfony/doctrine-messenger": null
+        },
+        "engines": [
+            "postgresql"
+        ],
+        "engines_source": "config/packages/doctrine.yaml : plateformes DBAL nommées (le DSN réel, en %env()%, n'est pas lu)",
+        "doctrine_config": {
+            "file": "config/packages/doctrine.yaml",
+            "sha256": "8ba588178549a762af800904fbb1501198045b372efb505e26e64e3e55740fad",
+            "mapping_types": [
+                "attribute"
+            ],
+            "naming_strategy": "doctrine.orm.naming_strategy.underscore",
+            "filters": [
+                "App\\Doctrine\\Filter\\StructureFilter"
+            ]
+        },
+        "messenger_transports": [
+            {
+                "name": "async",
+                "dsn_kind": "env"
+            },
+            {
+                "name": "failed",
+                "dsn_kind": "doctrine"
+            },
+            {
+                "name": "sync",
+                "dsn_kind": "other"
+            }
+        ]
+    },
+    "symbols": [
+        {
+            "name": "Doctrine\\Bundle\\DoctrineBundle\\Attribute\\AsDoctrineListener",
+            "kind": "class",
+            "package": "doctrine/doctrine-bundle",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Doctrine/EventListener/BlameableListener.php",
+                "src/Service/Publication/GalleryManager.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Bundle\\DoctrineBundle\\DataCollector\\DoctrineDataCollector",
+            "kind": "class",
+            "package": "doctrine/doctrine-bundle",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "tests/Functional/Controller/Api/AppointmentApiTest.php",
+                "tests/Functional/Front/DashboardTest.php",
+                "tests/Functional/Front/FrequentPathsTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "getQueryCount",
+                    "visibility": "public",
+                    "declaring_class": "Symfony\\Bridge\\Doctrine\\DataCollector\\DoctrineDataCollector",
+                    "declaring_package": "symfony/doctrine-bridge",
+                    "match": "by_name"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+            "kind": "class",
+            "package": "doctrine/doctrine-bundle",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "extends",
+                "inferred",
+                "inherited"
+            ],
+            "files": [
+                "src/Command/DispatchRemindersCommand.php",
+                "src/Command/ExpireSubscriptionsCommand.php",
+                "src/Command/GrantAdminCommand.php",
+                "src/Command/NotifySubscriptionDeadlinesCommand.php",
+                "src/Controller/ActivityController.php",
+                "src/Controller/Admin/AdminController.php",
+                "src/Controller/Admin/AnimalContactRoleController.php",
+                "src/Controller/Admin/AppointmentTypeController.php",
+                "src/Controller/Admin/BreedController.php",
+                "src/Controller/Admin/EventCategoryController.php",
+                "src/Controller/Admin/EventTypeController.php",
+                "src/Controller/Admin/FeedbackAdminController.php",
+                "src/Controller/Admin/IdentifierTypeController.php",
+                "src/Controller/Admin/ModerationController.php",
+                "src/Controller/Admin/RelationTypeController.php",
+                "src/Controller/Admin/SpeciesController.php",
+                "src/Controller/Admin/StructureDirectoryController.php",
+                "src/Controller/Admin/StructureIdentifierTypeController.php",
+                "src/Controller/Admin/SubscriptionPlanController.php",
+                "src/Controller/Admin/UserDirectoryController.php",
+                "src/Controller/AgendaController.php",
+                "src/Controller/AnimalContactController.php",
+                "src/Controller/AnimalController.php",
+                "src/Controller/AnimalPublicationController.php",
+                "src/Controller/Api/Admin/AnimalContactRoleController.php",
+                "src/Controller/Api/Admin/AppointmentTypeController.php",
+                "src/Controller/Api/Admin/BreedController.php",
+                "src/Controller/Api/Admin/EventCategoryController.php",
+                "src/Controller/Api/Admin/EventTypeController.php",
+                "src/Controller/Api/Admin/IdentifierTypeController.php",
+                "src/Controller/Api/Admin/RelationTypeController.php",
+                "src/Controller/Api/Admin/SpeciesController.php",
+                "src/Controller/Api/Admin/StructureIdentifierTypeController.php",
+                "src/Controller/Api/AnimalController.php",
+                "src/Controller/Api/AnimalLinkController.php",
+                "src/Controller/Api/AppointmentController.php",
+                "src/Controller/Api/AuthController.php",
+                "src/Controller/Api/ContactController.php",
+                "src/Controller/Api/CurrentStructureController.php",
+                "src/Controller/Api/EventController.php",
+                "src/Controller/Api/FeedbackController.php",
+                "src/Controller/Api/InvitationController.php",
+                "src/Controller/Api/MembershipController.php",
+                "src/Controller/Api/PaymentResponseController.php",
+                "src/Controller/Api/Public/PublicDirectoryApiController.php",
+                "src/Controller/Api/ReferenceDataController.php",
+                "src/Controller/Api/ReminderController.php",
+                "src/Controller/Api/StructureController.php",
+                "src/Controller/Api/SubscriptionController.php",
+                "src/Controller/Api/UserController.php",
+                "src/Controller/AppointmentController.php",
+                "src/Controller/ContactController.php",
+                "src/Controller/CurrentStructureController.php",
+                "src/Controller/EventController.php",
+                "src/Controller/GalleryController.php",
+                "src/Controller/LandingController.php",
+                "src/Controller/MembershipController.php",
+                "src/Controller/OnboardingController.php",
+                "src/Controller/ProfileController.php",
+                "src/Controller/ResetPasswordController.php",
+                "src/Controller/ShowcaseController.php",
+                "src/Controller/StructureController.php",
+                "src/Controller/SubscriptionController.php",
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalContactRole.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/AnimalStructureRelationType.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/AppointmentType.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/FeedbackCategory.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/IdentifierType.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/MembershipRole.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/ReportReason.php",
+                "src/Entity/Species.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureIdentifierType.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/StructureType.php",
+                "src/Entity/Subscription.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php",
+                "src/EventListener/RecordLastLogin.php",
+                "src/EventListener/SelectSoleStructureOnLogin.php",
+                "src/Form/ActivityFilterType.php",
+                "src/Form/Admin/EventTypeFormType.php",
+                "src/Form/AnimalAttachType.php",
+                "src/Form/AnimalContactType.php",
+                "src/Form/AnimalEventType.php",
+                "src/Form/AnimalFormType.php",
+                "src/Form/AnimalLinkEditType.php",
+                "src/Form/AnimalLinkType.php",
+                "src/Form/AnimalListFilterType.php",
+                "src/Form/AppointmentFormType.php",
+                "src/Form/EventFormType.php",
+                "src/Form/FeedbackType.php",
+                "src/Form/InvitationFormType.php",
+                "src/Form/PublicReportType.php",
+                "src/Form/StructureFormType.php",
+                "src/MessageHandler/NotifyFeedbackReceivedHandler.php",
+                "src/MessageHandler/NotifyModerationDecisionHandler.php",
+                "src/MessageHandler/NotifySubscriptionDeadlineHandler.php",
+                "src/MessageHandler/ProcessPaymentResponseHandler.php",
+                "src/MessageHandler/SendReminderHandler.php",
+                "src/Repository/AnimalContactRepository.php",
+                "src/Repository/AnimalContactRoleRepository.php",
+                "src/Repository/AnimalPublicationRepository.php",
+                "src/Repository/AnimalRepository.php",
+                "src/Repository/AnimalStructureRelationTypeRepository.php",
+                "src/Repository/AnimalStructureRepository.php",
+                "src/Repository/AppointmentRepository.php",
+                "src/Repository/AppointmentTypeRepository.php",
+                "src/Repository/BreedRepository.php",
+                "src/Repository/ContactRepository.php",
+                "src/Repository/ContentReportRepository.php",
+                "src/Repository/EventAttachmentRepository.php",
+                "src/Repository/EventCategoryRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/EventTypeRepository.php",
+                "src/Repository/FeedbackCategoryRepository.php",
+                "src/Repository/FeedbackRepository.php",
+                "src/Repository/GalleryPhotoRepository.php",
+                "src/Repository/IdentifierTypeRepository.php",
+                "src/Repository/InvitationRepository.php",
+                "src/Repository/MembershipRepository.php",
+                "src/Repository/MembershipRoleRepository.php",
+                "src/Repository/ModerationLogRepository.php",
+                "src/Repository/PasswordResetTokenRepository.php",
+                "src/Repository/PaymentEventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/PersonalDataLogRepository.php",
+                "src/Repository/RefreshTokenRepository.php",
+                "src/Repository/ReminderRepository.php",
+                "src/Repository/ReportReasonRepository.php",
+                "src/Repository/SpeciesRepository.php",
+                "src/Repository/StructureIdentificationRepository.php",
+                "src/Repository/StructureIdentifierTypeRepository.php",
+                "src/Repository/StructureProfileRepository.php",
+                "src/Repository/StructureRepository.php",
+                "src/Repository/StructureTypeRepository.php",
+                "src/Repository/SubscriptionPlanRepository.php",
+                "src/Repository/SubscriptionRepository.php",
+                "src/Repository/UserRepository.php",
+                "src/Security/CurrentStructureResolver.php",
+                "src/Security/Voter/AnimalVoter.php",
+                "src/Security/Voter/MembershipVoter.php",
+                "src/Security/Voter/UserVoter.php",
+                "src/Service/AnimalAttachmentService.php",
+                "src/Service/Api/AuthTokenService.php",
+                "src/Service/AppointmentScheduler.php",
+                "src/Service/Billing/CurrentSubscriptionResolver.php",
+                "src/Service/Billing/QuotaGuard.php",
+                "src/Service/Billing/SubscriptionCheckout.php",
+                "src/Service/Billing/SubscriptionManager.php",
+                "src/Service/Billing/SubscriptionStateResolver.php",
+                "src/Service/ContactDataExporter.php",
+                "src/Service/ContactRecorder.php",
+                "src/Service/CurrentStructureProvider.php",
+                "src/Service/EventAttachmentManager.php",
+                "src/Service/EventVisibility.php",
+                "src/Service/InvitationService.php",
+                "src/Service/PasswordResetService.php",
+                "src/Service/Payment/PaymentRequestRecorder.php",
+                "src/Service/Publication/AnimalPublicationManager.php",
+                "src/Service/Publication/GalleryManager.php",
+                "src/Service/Publication/StructureProfileManager.php",
+                "src/Service/StructureCreator.php",
+                "src/Service/Support/FeedbackRecorder.php",
+                "src/Service/WorkPlanProvider.php",
+                "src/Twig/CurrentStructureExtension.php",
+                "src/Validator/Constraints/AnimalContactConsistencyValidator.php",
+                "src/Validator/Constraints/AnimalPublicationConsistencyValidator.php",
+                "tests/Form/ActivityFilterTypeTest.php",
+                "tests/Form/AnimalFormTypeTest.php",
+                "tests/Form/StructureFormTypeTest.php",
+                "tests/Functional/Admin/AdminDirectoryTest.php",
+                "tests/Functional/Billing/GraceFeatureTest.php",
+                "tests/Functional/Billing/GraceQuotaTest.php",
+                "tests/Functional/Billing/QuotaMatrixTest.php",
+                "tests/Functional/Billing/ReadOnlyGuaranteesTest.php",
+                "tests/Functional/Billing/ReadOnlySubscriptionTest.php",
+                "tests/Functional/Billing/SubscriptionActionsTest.php",
+                "tests/Functional/Billing/SubscriptionBannerTest.php",
+                "tests/Functional/Billing/SubscriptionPageTest.php",
+                "tests/Functional/Controller/AnimalQuotaTest.php",
+                "tests/Functional/Controller/Api/CurrentStructureControllerTest.php",
+                "tests/Functional/Controller/Api/InvitationControllerTest.php",
+                "tests/Functional/Controller/Api/MembershipControllerTest.php",
+                "tests/Functional/Controller/Api/StructureControllerTest.php",
+                "tests/Functional/Controller/Api/UserControllerTest.php",
+                "tests/Functional/Controller/InvitationControllerTest.php",
+                "tests/Functional/Controller/InvitationFlowTest.php",
+                "tests/Functional/Controller/MembershipControllerTest.php",
+                "tests/Functional/Controller/PlanFeatureSurfacesTest.php",
+                "tests/Functional/Controller/StructureDeactivateControllerTest.php",
+                "tests/Functional/Controller/StructureEditControllerTest.php",
+                "tests/Integration/Billing/CurrentSubscriptionResolverTest.php",
+                "tests/Integration/Billing/FeatureGateTest.php",
+                "tests/Integration/Billing/PaidPeriodTest.php",
+                "tests/Integration/Billing/PaymentRequestRecorderTest.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Billing/QuotaGuardTest.php",
+                "tests/Integration/Billing/SubscriptionManagerTest.php",
+                "tests/Integration/Billing/SubscriptionNoticeSweepTest.php",
+                "tests/Integration/Billing/SubscriptionStateResolverTest.php",
+                "tests/Integration/Command/DispatchRemindersCommandTest.php",
+                "tests/Integration/Command/ExpireSubscriptionsCommandTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Doctrine/BlameableListenerTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/Form/AnimalContactTypeTest.php",
+                "tests/Integration/MessageHandler/NotifyFeedbackReceivedHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifyModerationDecisionHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifySubscriptionDeadlineHandlerTest.php",
+                "tests/Integration/MessageHandler/ProcessPaymentResponseHandlerTest.php",
+                "tests/Integration/MessageHandler/SendReminderHandlerTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/PublicDirectoryRepositoryTest.php",
+                "tests/Integration/Reminder/ReminderMatrixTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalPublicationRepositoryTest.php",
+                "tests/Integration/Repository/AnimalRepositoryTest.php",
+                "tests/Integration/Repository/AnimalSearchScopingTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentCalendarTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventContactReferenceTest.php",
+                "tests/Integration/Repository/EventSharingMatrixTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/EventTypeRepositoryTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/Phase4ReferenceRepositoriesTest.php",
+                "tests/Integration/Repository/ReminderRepositoryTest.php",
+                "tests/Integration/Repository/StructureRepositoryTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Security/AnimalVoterTest.php",
+                "tests/Integration/Security/EventVoterTest.php",
+                "tests/Integration/Service/AnimalAttachmentServiceTest.php",
+                "tests/Integration/Service/AppointmentSchedulerTest.php",
+                "tests/Integration/Service/ContactAnonymiserTest.php",
+                "tests/Integration/Service/ContactDataExporterTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/InvitationServiceTest.php",
+                "tests/Integration/Service/PersonalDataLoggerTest.php",
+                "tests/Integration/Service/StructureCreatorTest.php",
+                "tests/Integration/Service/WorkPlanProviderTest.php",
+                "tests/Integration/Support/FeedbackRecorderTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php",
+                "tests/Security/Voter/AnimalVoterTest.php",
+                "tests/Security/Voter/AppointmentVoterTest.php",
+                "tests/Security/Voter/ContactVoterTest.php",
+                "tests/Security/Voter/MembershipVoterTest.php",
+                "tests/Service/AnimalAttachmentServiceTest.php",
+                "tests/Service/EventVisibilityTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "__construct",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                    "declaring_package": "doctrine/doctrine-bundle",
+                    "match": "static"
+                },
+                {
+                    "name": "count",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                    "declaring_package": "doctrine/doctrine-bundle",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "createQueryBuilder",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                    "declaring_package": "doctrine/doctrine-bundle",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "find",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                    "declaring_package": "doctrine/doctrine-bundle",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "findBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                    "declaring_package": "doctrine/doctrine-bundle",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "findOneBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                    "declaring_package": "doctrine/doctrine-bundle",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getEntityManager",
+                    "visibility": "protected",
+                    "declaring_class": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                    "declaring_package": "doctrine/doctrine-bundle",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\Bundle\\FixturesBundle\\Fixture",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "usages": [
+                "code",
+                "extends",
+                "inherited"
+            ],
+            "files": [
+                "src/DataFixtures/ReferenceDataFixtures.php",
+                "tests/Form/ActivityFilterTypeTest.php",
+                "tests/Form/AnimalFormTypeTest.php",
+                "tests/Form/InvitationFormTypeTest.php",
+                "tests/Form/StructureFormTypeTest.php",
+                "tests/Functional/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Functional/FunctionalTestCase.php",
+                "tests/Integration/Billing/CurrentSubscriptionResolverTest.php",
+                "tests/Integration/Billing/FeatureGateTest.php",
+                "tests/Integration/Billing/PaidPeriodTest.php",
+                "tests/Integration/Billing/PaymentRequestRecorderTest.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Billing/QuotaGuardTest.php",
+                "tests/Integration/Billing/SubscriptionManagerTest.php",
+                "tests/Integration/Billing/SubscriptionNoticeSweepTest.php",
+                "tests/Integration/Billing/SubscriptionStateResolverTest.php",
+                "tests/Integration/Command/DispatchRemindersCommandTest.php",
+                "tests/Integration/Command/ExpireSubscriptionsCommandTest.php",
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Doctrine/BlameableListenerTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/Form/AnimalContactTypeTest.php",
+                "tests/Integration/MessageHandler/NotifyFeedbackReceivedHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifyModerationDecisionHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifySubscriptionDeadlineHandlerTest.php",
+                "tests/Integration/MessageHandler/ProcessPaymentResponseHandlerTest.php",
+                "tests/Integration/MessageHandler/SendReminderHandlerTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Reminder/ReminderMatrixTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalPublicationRepositoryTest.php",
+                "tests/Integration/Repository/AnimalRepositoryTest.php",
+                "tests/Integration/Repository/AnimalSearchScopingTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentCalendarTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventContactReferenceTest.php",
+                "tests/Integration/Repository/EventSharingMatrixTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/ReminderRepositoryTest.php",
+                "tests/Integration/Repository/StructureRepositoryTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Security/AnimalVoterTest.php",
+                "tests/Integration/Security/EventVoterTest.php",
+                "tests/Integration/Service/AnimalAttachmentServiceTest.php",
+                "tests/Integration/Service/AppointmentSchedulerTest.php",
+                "tests/Integration/Service/ContactAnonymiserTest.php",
+                "tests/Integration/Service/ContactDataExporterTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php",
+                "tests/Integration/Service/InvitationServiceTest.php",
+                "tests/Integration/Service/PersonalDataLoggerTest.php",
+                "tests/Integration/Service/StructureCreatorTest.php",
+                "tests/Integration/Service/WorkPlanProviderTest.php",
+                "tests/Integration/Support/FeedbackRecorderTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Bundle\\FixturesBundle\\FixtureGroupInterface",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "src/DataFixtures/ReferenceDataFixtures.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Common\\Collections\\ArrayCollection",
+            "kind": "class",
+            "package": "doctrine/collections",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Entity/Structure.php"
+            ],
+            "methods": [
+                {
+                    "name": "__construct",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Common\\Collections\\ArrayCollection",
+                    "declaring_package": "doctrine/collections",
+                    "match": "new"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\Common\\Collections\\Collection",
+            "kind": "interface",
+            "package": "doctrine/collections",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Entity/Structure.php"
+            ],
+            "methods": [
+                {
+                    "name": "add",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Common\\Collections\\Collection",
+                    "declaring_package": "doctrine/collections",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "contains",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Common\\Collections\\ReadableCollection",
+                    "declaring_package": "doctrine/collections",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "removeElement",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Common\\Collections\\Collection",
+                    "declaring_package": "doctrine/collections",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\Common\\DataFixtures\\Executor\\ORMExecutor",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "tests/Form/ActivityFilterTypeTest.php",
+                "tests/Form/AnimalFormTypeTest.php",
+                "tests/Form/InvitationFormTypeTest.php",
+                "tests/Form/StructureFormTypeTest.php",
+                "tests/Functional/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Functional/FunctionalTestCase.php",
+                "tests/Integration/Billing/CurrentSubscriptionResolverTest.php",
+                "tests/Integration/Billing/FeatureGateTest.php",
+                "tests/Integration/Billing/PaidPeriodTest.php",
+                "tests/Integration/Billing/PaymentRequestRecorderTest.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Billing/QuotaGuardTest.php",
+                "tests/Integration/Billing/SubscriptionManagerTest.php",
+                "tests/Integration/Billing/SubscriptionNoticeSweepTest.php",
+                "tests/Integration/Billing/SubscriptionStateResolverTest.php",
+                "tests/Integration/Command/DispatchRemindersCommandTest.php",
+                "tests/Integration/Command/ExpireSubscriptionsCommandTest.php",
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Doctrine/BlameableListenerTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/Form/AnimalContactTypeTest.php",
+                "tests/Integration/MessageHandler/NotifyFeedbackReceivedHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifyModerationDecisionHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifySubscriptionDeadlineHandlerTest.php",
+                "tests/Integration/MessageHandler/ProcessPaymentResponseHandlerTest.php",
+                "tests/Integration/MessageHandler/SendReminderHandlerTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Reminder/ReminderMatrixTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalPublicationRepositoryTest.php",
+                "tests/Integration/Repository/AnimalRepositoryTest.php",
+                "tests/Integration/Repository/AnimalSearchScopingTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentCalendarTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventContactReferenceTest.php",
+                "tests/Integration/Repository/EventSharingMatrixTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/ReminderRepositoryTest.php",
+                "tests/Integration/Repository/StructureRepositoryTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Security/AnimalVoterTest.php",
+                "tests/Integration/Security/EventVoterTest.php",
+                "tests/Integration/Service/AnimalAttachmentServiceTest.php",
+                "tests/Integration/Service/AppointmentSchedulerTest.php",
+                "tests/Integration/Service/ContactAnonymiserTest.php",
+                "tests/Integration/Service/ContactDataExporterTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php",
+                "tests/Integration/Service/InvitationServiceTest.php",
+                "tests/Integration/Service/PersonalDataLoggerTest.php",
+                "tests/Integration/Service/StructureCreatorTest.php",
+                "tests/Integration/Service/WorkPlanProviderTest.php",
+                "tests/Integration/Support/FeedbackRecorderTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Common\\DataFixtures\\Loader",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "tests/Form/ActivityFilterTypeTest.php",
+                "tests/Form/AnimalFormTypeTest.php",
+                "tests/Form/InvitationFormTypeTest.php",
+                "tests/Form/StructureFormTypeTest.php",
+                "tests/Functional/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Functional/FunctionalTestCase.php",
+                "tests/Integration/Billing/CurrentSubscriptionResolverTest.php",
+                "tests/Integration/Billing/FeatureGateTest.php",
+                "tests/Integration/Billing/PaidPeriodTest.php",
+                "tests/Integration/Billing/PaymentRequestRecorderTest.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Billing/QuotaGuardTest.php",
+                "tests/Integration/Billing/SubscriptionManagerTest.php",
+                "tests/Integration/Billing/SubscriptionNoticeSweepTest.php",
+                "tests/Integration/Billing/SubscriptionStateResolverTest.php",
+                "tests/Integration/Command/DispatchRemindersCommandTest.php",
+                "tests/Integration/Command/ExpireSubscriptionsCommandTest.php",
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Doctrine/BlameableListenerTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/Form/AnimalContactTypeTest.php",
+                "tests/Integration/MessageHandler/NotifyFeedbackReceivedHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifyModerationDecisionHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifySubscriptionDeadlineHandlerTest.php",
+                "tests/Integration/MessageHandler/ProcessPaymentResponseHandlerTest.php",
+                "tests/Integration/MessageHandler/SendReminderHandlerTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Reminder/ReminderMatrixTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalPublicationRepositoryTest.php",
+                "tests/Integration/Repository/AnimalRepositoryTest.php",
+                "tests/Integration/Repository/AnimalSearchScopingTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentCalendarTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventContactReferenceTest.php",
+                "tests/Integration/Repository/EventSharingMatrixTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/ReminderRepositoryTest.php",
+                "tests/Integration/Repository/StructureRepositoryTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Security/AnimalVoterTest.php",
+                "tests/Integration/Security/EventVoterTest.php",
+                "tests/Integration/Service/AnimalAttachmentServiceTest.php",
+                "tests/Integration/Service/AppointmentSchedulerTest.php",
+                "tests/Integration/Service/ContactAnonymiserTest.php",
+                "tests/Integration/Service/ContactDataExporterTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php",
+                "tests/Integration/Service/InvitationServiceTest.php",
+                "tests/Integration/Service/PersonalDataLoggerTest.php",
+                "tests/Integration/Service/StructureCreatorTest.php",
+                "tests/Integration/Service/WorkPlanProviderTest.php",
+                "tests/Integration/Support/FeedbackRecorderTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\ArrayParameterType",
+            "kind": "enum",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "migrations/Version20260627100000.php",
+                "src/Repository/AdminDirectoryRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/SubscriptionRepository.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Connection",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Controller/Admin/RelationTypeController.php",
+                "src/Controller/Api/Admin/RelationTypeController.php",
+                "src/Repository/AdminDirectoryRepository.php",
+                "src/Repository/AnimalContactRepository.php",
+                "src/Repository/AnimalStructureRepository.php",
+                "src/Repository/AppointmentRepository.php",
+                "src/Repository/ContactRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/PaymentEventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/SubscriptionRepository.php",
+                "src/Repository/UserRepository.php",
+                "src/Service/Publication/GalleryManager.php",
+                "tests/Functional/Admin/AdminDirectoryTest.php",
+                "tests/Functional/Billing/SubscriptionCheckoutPageTest.php",
+                "tests/Functional/Controller/ContactCrudTest.php",
+                "tests/Integration/Billing/CurrentSubscriptionResolverTest.php",
+                "tests/Integration/Billing/QuotaGuardTest.php",
+                "tests/Integration/Billing/SubscriptionManagerTest.php",
+                "tests/Integration/Command/ExpireSubscriptionsCommandTest.php",
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/MessageHandler/NotifySubscriptionDeadlineHandlerTest.php",
+                "tests/Integration/MessageHandler/ProcessPaymentResponseHandlerTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/Migration/SubscriptionPlanChecksTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventContactReferenceTest.php",
+                "tests/Integration/Repository/ReminderRepositoryTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Service/AppointmentSchedulerTest.php",
+                "tests/Integration/Service/ContactAnonymiserTest.php",
+                "tests/Integration/Service/ContactDataExporterTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php",
+                "tests/Integration/Service/PersonalDataLoggerTest.php",
+                "tests/Integration/Service/WorkPlanProviderTest.php",
+                "tests/Integration/Support/FeedbackRecorderTest.php",
+                "tests/Integration/Support/TestSchemaTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php",
+                "tests/Support/TestSchema.php"
+            ],
+            "methods": [
+                {
+                    "name": "createSchemaManager",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "executeStatement",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "fetchAllAssociative",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "fetchAllKeyValue",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "return_type"
+                },
+                {
+                    "name": "fetchAssociative",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "return_type"
+                },
+                {
+                    "name": "fetchFirstColumn",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "fetchOne",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getDatabase",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "isTransactionActive",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "return_type"
+                },
+                {
+                    "name": "update",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\Exception",
+            "kind": "interface",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/Migration/SubscriptionPlanChecksTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "getMessage",
+                    "visibility": "public",
+                    "declaring_class": "Throwable",
+                    "declaring_package": null,
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\Exception\\DriverException",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Exception\\UniqueConstraintViolationException",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Controller/GalleryController.php",
+                "src/Service/Payment/PaymentRequestRecorder.php",
+                "tests/Integration/Billing/SubscriptionManagerTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Repository/EventTypeRepositoryTest.php",
+                "tests/Integration/Repository/Phase4ReferenceRepositoriesTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "getCode",
+                    "visibility": "public",
+                    "declaring_class": "Exception",
+                    "declaring_package": null,
+                    "match": "by_name"
+                },
+                {
+                    "name": "getMessage",
+                    "visibility": "public",
+                    "declaring_class": "Exception",
+                    "declaring_package": null,
+                    "match": "by_name"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\ParameterType",
+            "kind": "enum",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "migrations/Version20260830103000.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/Migration/SubscriptionPlanChecksTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "introspectSchema",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "return_type"
+                },
+                {
+                    "name": "tableExists",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+                    "declaring_package": "doctrine/dbal",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\Schema\\Schema",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "migrations/Version20260503164607.php",
+                "migrations/Version20260508060504.php",
+                "migrations/Version20260512170110.php",
+                "migrations/Version20260528112721.php",
+                "migrations/Version20260529115342.php",
+                "migrations/Version20260529134309.php",
+                "migrations/Version20260530093525.php",
+                "migrations/Version20260531183935.php",
+                "migrations/Version20260604093000.php",
+                "migrations/Version20260606100000.php",
+                "migrations/Version20260621100000.php",
+                "migrations/Version20260623123528.php",
+                "migrations/Version20260624100000.php",
+                "migrations/Version20260625100000.php",
+                "migrations/Version20260625100046.php",
+                "migrations/Version20260626093959.php",
+                "migrations/Version20260626100736.php",
+                "migrations/Version20260626101229.php",
+                "migrations/Version20260627100000.php",
+                "migrations/Version20260702071501.php",
+                "migrations/Version20260702114231.php",
+                "migrations/Version20260712122225.php",
+                "migrations/Version20260830095111.php",
+                "migrations/Version20260830103000.php",
+                "migrations/Version20260903113703.php",
+                "migrations/Version20260903162850.php",
+                "migrations/Version20260904074519.php",
+                "migrations/Version20260904122929.php",
+                "migrations/Version20260907083000.php",
+                "migrations/Version20260907140000.php",
+                "migrations/Version20260907170000.php",
+                "migrations/Version20260907183000.php",
+                "migrations/Version20260908093000.php",
+                "migrations/Version20260908120000.php",
+                "migrations/Version20260909100000.php",
+                "migrations/Version20260910100000.php",
+                "migrations/Version20260910110000.php",
+                "migrations/Version20260911100000.php",
+                "migrations/Version20260911110000.php",
+                "migrations/Version20260912100000.php",
+                "migrations/Version20260914100000.php",
+                "migrations/Version20260917153151.php",
+                "migrations/Version20260917154801.php",
+                "migrations/Version20260918081927.php",
+                "migrations/Version20260919200221.php",
+                "migrations/Version20260920092226.php",
+                "migrations/Version20260920143000.php",
+                "migrations/Version20260921082037.php",
+                "migrations/Version20260921083809.php",
+                "migrations/Version20260922091956.php",
+                "migrations/Version20261030120000.php",
+                "migrations/Version20261116090000.php",
+                "migrations/Version20261117090000.php",
+                "migrations/Version20261119090000.php",
+                "migrations/Version20261130090000.php",
+                "migrations/Version20261201090000.php",
+                "migrations/Version20261203090000.php",
+                "migrations/Version20261203100000.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Types\\Types",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "status": "in_combination",
+            "usages": [
+                "attribute",
+                "code"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/Behavior/BlameableTrait.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/Subscription.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php",
+                "src/EventListener/StructureFilterConfigurator.php",
+                "src/Repository/PaymentEventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/UserRepository.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Migrations\\AbstractMigration",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "usages": [
+                "code",
+                "extends",
+                "inherited"
+            ],
+            "files": [
+                "migrations/Version20260503164607.php",
+                "migrations/Version20260508060504.php",
+                "migrations/Version20260512170110.php",
+                "migrations/Version20260528112721.php",
+                "migrations/Version20260529115342.php",
+                "migrations/Version20260529134309.php",
+                "migrations/Version20260530093525.php",
+                "migrations/Version20260531183935.php",
+                "migrations/Version20260604093000.php",
+                "migrations/Version20260606100000.php",
+                "migrations/Version20260621100000.php",
+                "migrations/Version20260623123528.php",
+                "migrations/Version20260624100000.php",
+                "migrations/Version20260625100000.php",
+                "migrations/Version20260625100046.php",
+                "migrations/Version20260626093959.php",
+                "migrations/Version20260626100736.php",
+                "migrations/Version20260626101229.php",
+                "migrations/Version20260627100000.php",
+                "migrations/Version20260702071501.php",
+                "migrations/Version20260702114231.php",
+                "migrations/Version20260712122225.php",
+                "migrations/Version20260830095111.php",
+                "migrations/Version20260830103000.php",
+                "migrations/Version20260903113703.php",
+                "migrations/Version20260903162850.php",
+                "migrations/Version20260904074519.php",
+                "migrations/Version20260904122929.php",
+                "migrations/Version20260907083000.php",
+                "migrations/Version20260907140000.php",
+                "migrations/Version20260907170000.php",
+                "migrations/Version20260907183000.php",
+                "migrations/Version20260908093000.php",
+                "migrations/Version20260908120000.php",
+                "migrations/Version20260909100000.php",
+                "migrations/Version20260910100000.php",
+                "migrations/Version20260910110000.php",
+                "migrations/Version20260911100000.php",
+                "migrations/Version20260911110000.php",
+                "migrations/Version20260912100000.php",
+                "migrations/Version20260914100000.php",
+                "migrations/Version20260917153151.php",
+                "migrations/Version20260917154801.php",
+                "migrations/Version20260918081927.php",
+                "migrations/Version20260919200221.php",
+                "migrations/Version20260920092226.php",
+                "migrations/Version20260920143000.php",
+                "migrations/Version20260921082037.php",
+                "migrations/Version20260921083809.php",
+                "migrations/Version20260922091956.php",
+                "migrations/Version20261030120000.php",
+                "migrations/Version20261116090000.php",
+                "migrations/Version20261117090000.php",
+                "migrations/Version20261119090000.php",
+                "migrations/Version20261130090000.php",
+                "migrations/Version20261201090000.php",
+                "migrations/Version20261203090000.php",
+                "migrations/Version20261203100000.php",
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/Migration/SubscriptionPlanChecksTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\AbstractQuery",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/Repository/AppointmentRepository.php",
+                "src/Repository/ContactRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/PublicGalleryRepository.php",
+                "src/Repository/ReminderRepository.php",
+                "src/Repository/SubscriptionRepository.php"
+            ],
+            "methods": [
+                {
+                    "name": "execute",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getOneOrNullResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getSingleScalarResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "by_name"
+                },
+                {
+                    "name": "setHint",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "setParameter",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\EntityManagerInterface",
+            "kind": "interface",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Command/GrantAdminCommand.php",
+                "src/Controller/Admin/AnimalContactRoleController.php",
+                "src/Controller/Admin/AppointmentTypeController.php",
+                "src/Controller/Admin/BreedController.php",
+                "src/Controller/Admin/EventCategoryController.php",
+                "src/Controller/Admin/EventTypeController.php",
+                "src/Controller/Admin/FeedbackAdminController.php",
+                "src/Controller/Admin/IdentifierTypeController.php",
+                "src/Controller/Admin/RelationTypeController.php",
+                "src/Controller/Admin/SpeciesController.php",
+                "src/Controller/Admin/StructureIdentifierTypeController.php",
+                "src/Controller/Admin/SubscriptionPlanController.php",
+                "src/Controller/AnimalContactController.php",
+                "src/Controller/AnimalController.php",
+                "src/Controller/AnimalPublicationController.php",
+                "src/Controller/Api/Admin/AnimalContactRoleController.php",
+                "src/Controller/Api/Admin/AppointmentTypeController.php",
+                "src/Controller/Api/Admin/BreedController.php",
+                "src/Controller/Api/Admin/EventCategoryController.php",
+                "src/Controller/Api/Admin/EventTypeController.php",
+                "src/Controller/Api/Admin/IdentifierTypeController.php",
+                "src/Controller/Api/Admin/RelationTypeController.php",
+                "src/Controller/Api/Admin/SpeciesController.php",
+                "src/Controller/Api/Admin/StructureIdentifierTypeController.php",
+                "src/Controller/Api/AnimalController.php",
+                "src/Controller/Api/AnimalLinkController.php",
+                "src/Controller/Api/AppointmentController.php",
+                "src/Controller/Api/AuthController.php",
+                "src/Controller/Api/ContactController.php",
+                "src/Controller/Api/EventAttachmentController.php",
+                "src/Controller/Api/EventController.php",
+                "src/Controller/Api/MembershipController.php",
+                "src/Controller/Api/ReminderController.php",
+                "src/Controller/Api/SubscriptionController.php",
+                "src/Controller/AppointmentController.php",
+                "src/Controller/ContactController.php",
+                "src/Controller/EventAttachmentController.php",
+                "src/Controller/EventController.php",
+                "src/Controller/GalleryController.php",
+                "src/Controller/MembershipController.php",
+                "src/Controller/ProfileController.php",
+                "src/Controller/RegistrationController.php",
+                "src/Controller/ShowcaseController.php",
+                "src/Controller/StructureController.php",
+                "src/Controller/SubscriptionController.php",
+                "src/EventListener/StructureFilterConfigurator.php",
+                "src/MessageHandler/ProcessPaymentResponseHandler.php",
+                "src/MessageHandler/SendReminderHandler.php",
+                "src/Repository/AdminDirectoryRepository.php",
+                "src/Repository/AnimalContactRepository.php",
+                "src/Repository/AnimalStructureRepository.php",
+                "src/Repository/AppointmentRepository.php",
+                "src/Repository/ContactRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/PaymentEventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/PublicGalleryRepository.php",
+                "src/Repository/ReminderRepository.php",
+                "src/Repository/SubscriptionRepository.php",
+                "src/Repository/UserRepository.php",
+                "src/Service/AnimalAttachmentService.php",
+                "src/Service/Api/AuthTokenService.php",
+                "src/Service/AppointmentScheduler.php",
+                "src/Service/Billing/SubscriptionManager.php",
+                "src/Service/ContactAnonymiser.php",
+                "src/Service/ContactRecorder.php",
+                "src/Service/EventAttachmentManager.php",
+                "src/Service/EventRecorder.php",
+                "src/Service/InvitationService.php",
+                "src/Service/Moderation/ContentReportRecorder.php",
+                "src/Service/PasswordResetService.php",
+                "src/Service/PersonalDataLogger.php",
+                "src/Service/Publication/AnimalPublicationManager.php",
+                "src/Service/Publication/GalleryManager.php",
+                "src/Service/Publication/PublicationModerator.php",
+                "src/Service/Publication/StructureProfileManager.php",
+                "src/Service/StructureCreator.php",
+                "src/Service/Support/FeedbackRecorder.php",
+                "tests/Form/ActivityFilterTypeTest.php",
+                "tests/Form/AnimalFormTypeTest.php",
+                "tests/Form/InvitationFormTypeTest.php",
+                "tests/Form/StructureFormTypeTest.php",
+                "tests/Functional/Controller/ContactCrudTest.php",
+                "tests/Functional/FunctionalTestCase.php",
+                "tests/Integration/Billing/CurrentSubscriptionResolverTest.php",
+                "tests/Integration/Billing/FeatureGateTest.php",
+                "tests/Integration/Billing/PaidPeriodTest.php",
+                "tests/Integration/Billing/PaymentRequestRecorderTest.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Billing/QuotaGuardTest.php",
+                "tests/Integration/Billing/SubscriptionManagerTest.php",
+                "tests/Integration/Billing/SubscriptionNoticeSweepTest.php",
+                "tests/Integration/Billing/SubscriptionStateResolverTest.php",
+                "tests/Integration/Command/DispatchRemindersCommandTest.php",
+                "tests/Integration/Command/ExpireSubscriptionsCommandTest.php",
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Doctrine/BlameableListenerTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/Form/AnimalContactTypeTest.php",
+                "tests/Integration/MessageHandler/NotifyFeedbackReceivedHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifyModerationDecisionHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifySubscriptionDeadlineHandlerTest.php",
+                "tests/Integration/MessageHandler/ProcessPaymentResponseHandlerTest.php",
+                "tests/Integration/MessageHandler/SendReminderHandlerTest.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/FeedbackChecksTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/ModerationLogChecksTest.php",
+                "tests/Integration/Migration/PersonalDataLogChecksTest.php",
+                "tests/Integration/Migration/ReminderChecksTest.php",
+                "tests/Integration/Migration/StructureProfileChecksTest.php",
+                "tests/Integration/Migration/SubscriptionBackfillGuardTest.php",
+                "tests/Integration/Migration/SubscriptionChecksTest.php",
+                "tests/Integration/Migration/SubscriptionPlanChecksTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Reminder/ReminderMatrixTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalPublicationRepositoryTest.php",
+                "tests/Integration/Repository/AnimalRepositoryTest.php",
+                "tests/Integration/Repository/AnimalSearchScopingTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentCalendarTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventContactReferenceTest.php",
+                "tests/Integration/Repository/EventSharingMatrixTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/EventTypeRepositoryTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/Phase4ReferenceRepositoriesTest.php",
+                "tests/Integration/Repository/ReminderRepositoryTest.php",
+                "tests/Integration/Repository/StructureRepositoryTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Security/AnimalVoterTest.php",
+                "tests/Integration/Security/EventVoterTest.php",
+                "tests/Integration/Service/AnimalAttachmentServiceTest.php",
+                "tests/Integration/Service/AppointmentSchedulerTest.php",
+                "tests/Integration/Service/ContactAnonymiserTest.php",
+                "tests/Integration/Service/ContactDataExporterTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php",
+                "tests/Integration/Service/InvitationServiceTest.php",
+                "tests/Integration/Service/PersonalDataLoggerTest.php",
+                "tests/Integration/Service/StructureCreatorTest.php",
+                "tests/Integration/Service/WorkPlanProviderTest.php",
+                "tests/Integration/Support/FeedbackRecorderTest.php",
+                "tests/Integration/Support/TestSchemaTest.php",
+                "tests/Integration/Validator/AnimalContactConsistencyTest.php",
+                "tests/Integration/Validator/AppointmentConsistencyTest.php",
+                "tests/Service/AnimalAttachmentServiceTest.php",
+                "tests/Service/EventRecorderTest.php",
+                "tests/Support/TestSchema.php"
+            ],
+            "methods": [
+                {
+                    "name": "clear",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "createNativeQuery",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "createQuery",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "find",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "flush",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getClassMetadata",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getConnection",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getFilters",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getMetadataFactory",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getRepository",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getUnitOfWork",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "persist",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "refresh",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "remove",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "wrapInTransaction",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\EntityNotFoundException",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "tests/Integration/Repository/EventTimelineFinderTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "getCode",
+                    "visibility": "public",
+                    "declaring_class": "Exception",
+                    "declaring_package": null,
+                    "match": "by_name"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\EntityRepository",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/Repository/AdminDirectoryRepository.php",
+                "tests/Functional/Controller/ContactCrudTest.php",
+                "tests/Functional/FunctionalTestCase.php",
+                "tests/Integration/Billing/CurrentSubscriptionResolverTest.php",
+                "tests/Integration/Billing/FeatureGateTest.php",
+                "tests/Integration/Billing/PaidPeriodTest.php",
+                "tests/Integration/Billing/QuotaGuardTest.php",
+                "tests/Integration/Billing/SubscriptionNoticeSweepTest.php",
+                "tests/Integration/Billing/SubscriptionStateResolverTest.php",
+                "tests/Integration/DataFixtures/ReferenceDataFixturesTest.php",
+                "tests/Integration/DataFixtures/SubscriptionPlanSeedTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/MessageHandler/NotifyFeedbackReceivedHandlerTest.php",
+                "tests/Integration/MessageHandler/NotifySubscriptionDeadlineHandlerTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php",
+                "tests/Integration/Migration/SubscriptionPlanChecksTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalSearchScopingTest.php",
+                "tests/Integration/Repository/AppointmentCalendarTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventContactReferenceTest.php",
+                "tests/Integration/Repository/EventSharingMatrixTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Security/AnimalVoterTest.php",
+                "tests/Integration/Service/ContactDataExporterTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php",
+                "tests/Integration/Service/InvitationServiceTest.php",
+                "tests/Integration/Service/StructureCreatorTest.php",
+                "tests/Integration/Support/FeedbackRecorderTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "count",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "find",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "findAll",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "findBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "findOneBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Event\\PostFlushEventArgs",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "src/Service/Publication/GalleryManager.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Event\\PrePersistEventArgs",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Doctrine/EventListener/BlameableListener.php"
+            ],
+            "methods": [
+                {
+                    "name": "getObject",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\Event\\LifecycleEventArgs",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Event\\PreUpdateEventArgs",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Doctrine/EventListener/BlameableListener.php"
+            ],
+            "methods": [
+                {
+                    "name": "getObject",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\Event\\LifecycleEventArgs",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getObjectManager",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\Event\\LifecycleEventArgs",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Events",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Doctrine/EventListener/BlameableListener.php",
+                "src/Service/Publication/GalleryManager.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Doctrine/Filter/StructureFilter.php",
+                "tests/Integration/Repository/Phase4ReferenceRepositoriesTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "getColumnNames",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getReflectionClass",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\ClassMetadataFactory",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "tests/Support/TestSchema.php"
+            ],
+            "methods": [
+                {
+                    "name": "getAllMetadata",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\Mapping\\AbstractClassMetadataFactory",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Column",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalContactRole.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/AnimalStructureRelationType.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/AppointmentType.php",
+                "src/Entity/Behavior/BlameableTrait.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/FeedbackCategory.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/IdentifierType.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/MembershipRole.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/ReportReason.php",
+                "src/Entity/Species.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureIdentifierType.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/StructureType.php",
+                "src/Entity/Subscription.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php",
+                "tests/Fixtures/Entity/ScopedThing.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Entity",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalContactRole.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/AnimalStructureRelationType.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/AppointmentType.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/FeedbackCategory.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/IdentifierType.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/MembershipRole.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/ReportReason.php",
+                "src/Entity/Species.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureIdentifierType.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/StructureType.php",
+                "src/Entity/Subscription.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php",
+                "tests/Fixtures/Entity/ScopedThing.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\GeneratedValue",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalContactRole.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/AnimalStructureRelationType.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/AppointmentType.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/FeedbackCategory.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/IdentifierType.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/MembershipRole.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/ReportReason.php",
+                "src/Entity/Species.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureIdentifierType.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/StructureType.php",
+                "src/Entity/Subscription.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php",
+                "tests/Fixtures/Entity/ScopedThing.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Id",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalContactRole.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/AnimalStructureRelationType.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/AppointmentType.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/FeedbackCategory.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/IdentifierType.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/MembershipRole.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/ReportReason.php",
+                "src/Entity/Species.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureIdentifierType.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/StructureType.php",
+                "src/Entity/Subscription.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php",
+                "tests/Fixtures/Entity/ScopedThing.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Index",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/Subscription.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\JoinColumn",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/Behavior/BlameableTrait.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/Subscription.php",
+                "tests/Fixtures/Entity/ScopedThing.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\ManyToOne",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/Behavior/BlameableTrait.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/Subscription.php",
+                "tests/Fixtures/Entity/ScopedThing.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\OneToMany",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Structure.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Table",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalContactRole.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/AnimalStructure.php",
+                "src/Entity/AnimalStructureRelationType.php",
+                "src/Entity/Appointment.php",
+                "src/Entity/AppointmentType.php",
+                "src/Entity/Breed.php",
+                "src/Entity/Contact.php",
+                "src/Entity/ContentReport.php",
+                "src/Entity/Event.php",
+                "src/Entity/EventAttachment.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/Feedback.php",
+                "src/Entity/FeedbackCategory.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/IdentifierType.php",
+                "src/Entity/Invitation.php",
+                "src/Entity/Membership.php",
+                "src/Entity/MembershipRole.php",
+                "src/Entity/ModerationLog.php",
+                "src/Entity/PasswordResetToken.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/PersonalDataLog.php",
+                "src/Entity/RefreshToken.php",
+                "src/Entity/Reminder.php",
+                "src/Entity/ReportReason.php",
+                "src/Entity/Species.php",
+                "src/Entity/Structure.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureIdentifierType.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/StructureType.php",
+                "src/Entity/Subscription.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php",
+                "tests/Fixtures/Entity/ScopedThing.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\UniqueConstraint",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalPublication.php",
+                "src/Entity/Breed.php",
+                "src/Entity/GalleryPhoto.php",
+                "src/Entity/Membership.php",
+                "src/Entity/Payment.php",
+                "src/Entity/PaymentEvent.php",
+                "src/Entity/PaymentRequest.php",
+                "src/Entity/StructureIdentification.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/Subscription.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\NativeQuery",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/Repository/ContactRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/PublicGalleryRepository.php",
+                "src/Repository/SubscriptionRepository.php"
+            ],
+            "methods": [
+                {
+                    "name": "getResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "by_name"
+                },
+                {
+                    "name": "getSingleScalarResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "by_name"
+                },
+                {
+                    "name": "setParameter",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "setParameters",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\NonUniqueResultException",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Repository/SubscriptionRepository.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "__construct",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\NonUniqueResultException",
+                    "declaring_package": "doctrine/orm",
+                    "match": "new"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Controller/Admin/BreedController.php",
+                "src/Controller/Api/AppointmentController.php",
+                "src/Controller/Api/ReminderController.php",
+                "src/Controller/AppointmentController.php",
+                "src/Repository/AnimalContactRepository.php",
+                "src/Repository/AnimalPublicationRepository.php",
+                "src/Repository/AnimalRepository.php",
+                "src/Repository/AnimalStructureRepository.php",
+                "src/Repository/AppointmentRepository.php",
+                "src/Repository/ContactRepository.php",
+                "src/Repository/ContentReportRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/EventTypeRepository.php",
+                "src/Repository/FeedbackRepository.php",
+                "src/Repository/GalleryPhotoRepository.php",
+                "src/Repository/InvitationRepository.php",
+                "src/Repository/MembershipRepository.php",
+                "src/Repository/ModerationLogRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/PersonalDataLogRepository.php",
+                "src/Repository/RefreshTokenRepository.php",
+                "src/Repository/ReminderRepository.php",
+                "src/Repository/StructureProfileRepository.php",
+                "src/Repository/StructureRepository.php",
+                "src/Repository/SubscriptionPlanRepository.php",
+                "src/Repository/SubscriptionRepository.php"
+            ],
+            "methods": [
+                {
+                    "name": "execute",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getArrayResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getOneOrNullResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getSingleColumnResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getSingleScalarResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "setFirstResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query",
+                    "declaring_package": "doctrine/orm",
+                    "match": "by_name"
+                },
+                {
+                    "name": "setMaxResults",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query",
+                    "declaring_package": "doctrine/orm",
+                    "match": "by_name"
+                },
+                {
+                    "name": "setParameter",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\QueryBuilder",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Controller/Admin/BreedController.php",
+                "src/Controller/Api/AppointmentController.php",
+                "src/Controller/Api/ReminderController.php",
+                "src/Controller/AppointmentController.php",
+                "src/Form/ActivityFilterType.php",
+                "src/Form/Admin/EventTypeFormType.php",
+                "src/Form/AnimalAttachType.php",
+                "src/Form/AnimalContactType.php",
+                "src/Form/AnimalEventType.php",
+                "src/Form/AnimalFormType.php",
+                "src/Form/AnimalLinkEditType.php",
+                "src/Form/AnimalLinkType.php",
+                "src/Form/AnimalListFilterType.php",
+                "src/Form/AppointmentFormType.php",
+                "src/Form/EventFormType.php",
+                "src/Form/FeedbackType.php",
+                "src/Form/InvitationFormType.php",
+                "src/Form/PublicReportType.php",
+                "src/Repository/AnimalContactRepository.php",
+                "src/Repository/AnimalPublicationRepository.php",
+                "src/Repository/AnimalRepository.php",
+                "src/Repository/AnimalStructureRepository.php",
+                "src/Repository/AppointmentRepository.php",
+                "src/Repository/ContactRepository.php",
+                "src/Repository/ContentReportRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/EventTypeRepository.php",
+                "src/Repository/FeedbackRepository.php",
+                "src/Repository/GalleryPhotoRepository.php",
+                "src/Repository/InvitationRepository.php",
+                "src/Repository/MembershipRepository.php",
+                "src/Repository/ModerationLogRepository.php",
+                "src/Repository/PersonalDataLogRepository.php",
+                "src/Repository/RefreshTokenRepository.php",
+                "src/Repository/ReminderRepository.php",
+                "src/Repository/StructureProfileRepository.php",
+                "src/Repository/StructureRepository.php",
+                "src/Repository/SubscriptionPlanRepository.php",
+                "src/Repository/SubscriptionRepository.php"
+            ],
+            "methods": [
+                {
+                    "name": "addGroupBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "addOrderBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "addSelect",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "andWhere",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "delete",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "distinct",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "expr",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getQuery",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "groupBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "innerJoin",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "join",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "leftJoin",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "orderBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "select",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "setFirstResult",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "setMaxResults",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "setParameter",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "where",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Expr",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/Repository/AnimalPublicationRepository.php"
+            ],
+            "methods": [
+                {
+                    "name": "andX",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "eq",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "orX",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Expr\\Join",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "src/Repository/AnimalPublicationRepository.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Expr\\Orx",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/Repository/AnimalPublicationRepository.php"
+            ],
+            "methods": [
+                {
+                    "name": "add",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr\\Base",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\FilterCollection",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/EventListener/StructureFilterConfigurator.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/Form/AnimalContactTypeTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "disable",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "enable",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getFilter",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                },
+                {
+                    "name": "isEnabled",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "extends",
+                "inferred",
+                "inherited"
+            ],
+            "files": [
+                "src/Doctrine/Filter/StructureFilter.php",
+                "src/EventListener/StructureFilterConfigurator.php",
+                "tests/Functional/Controller/Api/CurrentStructureControllerTest.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ContactScopingTest.php",
+                "tests/Integration/Doctrine/Filter/EventScopingTest.php",
+                "tests/Integration/Doctrine/Filter/ReminderScopingTest.php",
+                "tests/Integration/Doctrine/Filter/StructureFilterTest.php",
+                "tests/Integration/Doctrine/Filter/SubscriptionScopingTest.php",
+                "tests/Integration/Form/AnimalContactTypeTest.php",
+                "tests/Integration/MultiTenancy/AnimalDomainTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/EventTenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase4TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/Phase5TenantIsolationTest.php",
+                "tests/Integration/MultiTenancy/TenantIsolationTest.php",
+                "tests/Integration/Publication/AnimalPublicationTest.php",
+                "tests/Integration/Publication/GalleryPhotoTest.php",
+                "tests/Integration/Publication/StructureProfileTest.php",
+                "tests/Integration/Repository/AnimalContactRoleGuardTest.php",
+                "tests/Integration/Repository/AnimalStructureRepositoryTest.php",
+                "tests/Integration/Repository/AppointmentTypeGuardTest.php",
+                "tests/Integration/Repository/ContactSearchTest.php",
+                "tests/Integration/Repository/EventActivitySearchTest.php",
+                "tests/Integration/Repository/EventTimelineFinderTest.php",
+                "tests/Integration/Repository/GalleryProfilePhotoIsolationTest.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php",
+                "tests/Integration/Service/ContactRecorderTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php"
+            ],
+            "methods": [
+                {
+                    "name": "getParameter",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "setParameter",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/Repository/ContactRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/PublicGalleryRepository.php",
+                "src/Repository/SubscriptionRepository.php"
+            ],
+            "methods": [
+                {
+                    "name": "__construct",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "new"
+                },
+                {
+                    "name": "addJoinedEntityFromClassMetadata",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "addRootEntityFromClassMetadata",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "generateSelectClause",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "declaring_package": "doctrine/orm",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Tools\\SchemaTool",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "tests/Support/TestSchema.php"
+            ],
+            "methods": [
+                {
+                    "name": "__construct",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Tools\\SchemaTool",
+                    "declaring_package": "doctrine/orm",
+                    "match": "new"
+                },
+                {
+                    "name": "createSchema",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\Tools\\SchemaTool",
+                    "declaring_package": "doctrine/orm",
+                    "match": "by_name"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\UnitOfWork",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/Service/Publication/GalleryManager.php"
+            ],
+            "methods": [
+                {
+                    "name": "getIdentityMap",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\ORM\\UnitOfWork",
+                    "declaring_package": "doctrine/orm",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\Persistence\\ManagerRegistry",
+            "kind": "interface",
+            "package": "doctrine/persistence",
+            "status": "in_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "src/Repository/AnimalContactRepository.php",
+                "src/Repository/AnimalContactRoleRepository.php",
+                "src/Repository/AnimalPublicationRepository.php",
+                "src/Repository/AnimalRepository.php",
+                "src/Repository/AnimalStructureRelationTypeRepository.php",
+                "src/Repository/AnimalStructureRepository.php",
+                "src/Repository/AppointmentRepository.php",
+                "src/Repository/AppointmentTypeRepository.php",
+                "src/Repository/BreedRepository.php",
+                "src/Repository/ContactRepository.php",
+                "src/Repository/ContentReportRepository.php",
+                "src/Repository/EventAttachmentRepository.php",
+                "src/Repository/EventCategoryRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/EventTypeRepository.php",
+                "src/Repository/FeedbackCategoryRepository.php",
+                "src/Repository/FeedbackRepository.php",
+                "src/Repository/GalleryPhotoRepository.php",
+                "src/Repository/IdentifierTypeRepository.php",
+                "src/Repository/InvitationRepository.php",
+                "src/Repository/MembershipRepository.php",
+                "src/Repository/MembershipRoleRepository.php",
+                "src/Repository/ModerationLogRepository.php",
+                "src/Repository/PasswordResetTokenRepository.php",
+                "src/Repository/PaymentEventRepository.php",
+                "src/Repository/PaymentRepository.php",
+                "src/Repository/PaymentRequestRepository.php",
+                "src/Repository/PersonalDataLogRepository.php",
+                "src/Repository/RefreshTokenRepository.php",
+                "src/Repository/ReminderRepository.php",
+                "src/Repository/ReportReasonRepository.php",
+                "src/Repository/SpeciesRepository.php",
+                "src/Repository/StructureIdentificationRepository.php",
+                "src/Repository/StructureIdentifierTypeRepository.php",
+                "src/Repository/StructureProfileRepository.php",
+                "src/Repository/StructureRepository.php",
+                "src/Repository/StructureTypeRepository.php",
+                "src/Repository/SubscriptionPlanRepository.php",
+                "src/Repository/SubscriptionRepository.php",
+                "src/Repository/UserRepository.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Persistence\\ObjectManager",
+            "kind": "interface",
+            "package": "doctrine/persistence",
+            "status": "in_combination",
+            "usages": [
+                "code",
+                "inferred"
+            ],
+            "files": [
+                "src/DataFixtures/ReferenceDataFixtures.php",
+                "src/Doctrine/EventListener/BlameableListener.php"
+            ],
+            "methods": [
+                {
+                    "name": "flush",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "getClassMetadata",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "return_type"
+                },
+                {
+                    "name": "getRepository",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                },
+                {
+                    "name": "persist",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "typed_property"
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\Persistence\\ObjectRepository",
+            "kind": "interface",
+            "package": "doctrine/persistence",
+            "status": "in_combination",
+            "usages": [
+                "inferred"
+            ],
+            "files": [
+                "src/DataFixtures/ReferenceDataFixtures.php"
+            ],
+            "methods": [
+                {
+                    "name": "findOneBy",
+                    "visibility": "public",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectRepository",
+                    "declaring_package": "doctrine/persistence",
+                    "match": "return_type"
+                }
+            ]
+        },
+        {
+            "name": "Symfony\\Bridge\\Doctrine\\Form\\Type\\EntityType",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "usages": [
+                "code"
+            ],
+            "files": [
+                "src/Form/ActivityFilterType.php",
+                "src/Form/Admin/BreedType.php",
+                "src/Form/Admin/EventTypeFormType.php",
+                "src/Form/AnimalAttachType.php",
+                "src/Form/AnimalContactType.php",
+                "src/Form/AnimalEventType.php",
+                "src/Form/AnimalFormType.php",
+                "src/Form/AnimalLinkEditType.php",
+                "src/Form/AnimalLinkType.php",
+                "src/Form/AnimalListFilterType.php",
+                "src/Form/AppointmentFormType.php",
+                "src/Form/EventFormType.php",
+                "src/Form/FeedbackType.php",
+                "src/Form/InvitationFormType.php",
+                "src/Form/PublicDirectoryFilterType.php",
+                "src/Form/PublicReportType.php",
+                "src/Form/StructureFormType.php"
+            ],
+            "methods": []
+        },
+        {
+            "name": "Symfony\\Bridge\\Doctrine\\Validator\\Constraints\\UniqueEntity",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "usages": [
+                "attribute"
+            ],
+            "files": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContactRole.php",
+                "src/Entity/AnimalStructureRelationType.php",
+                "src/Entity/AppointmentType.php",
+                "src/Entity/Breed.php",
+                "src/Entity/EventCategory.php",
+                "src/Entity/EventType.php",
+                "src/Entity/FeedbackCategory.php",
+                "src/Entity/IdentifierType.php",
+                "src/Entity/ReportReason.php",
+                "src/Entity/Species.php",
+                "src/Entity/StructureIdentifierType.php",
+                "src/Entity/StructureProfile.php",
+                "src/Entity/SubscriptionPlan.php",
+                "src/Entity/User.php"
+            ],
+            "methods": []
+        }
+    ],
+    "gaps": [],
+    "scenarios": [
+        {
+            "id": "orm.attribute-mapping",
+            "title": "Entités mappées par attributs (Entity, Table, Id, GeneratedValue, Column, Index, UniqueConstraint), stratégie de nommage underscore, identité PostgreSQL",
+            "symbols": [
+                "Doctrine\\ORM\\Mapping\\Entity",
+                "Doctrine\\ORM\\Mapping\\Table",
+                "Doctrine\\ORM\\Mapping\\Id",
+                "Doctrine\\ORM\\Mapping\\GeneratedValue",
+                "Doctrine\\ORM\\Mapping\\Column",
+                "Doctrine\\ORM\\Mapping\\Index",
+                "Doctrine\\ORM\\Mapping\\UniqueConstraint",
+                "Doctrine\\DBAL\\Types\\Types"
+            ],
+            "methods": [],
+            "evidence": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/AnimalPublication.php"
+            ]
+        },
+        {
+            "id": "orm.associations",
+            "title": "Associations ManyToOne / OneToMany avec JoinColumn et collections",
+            "symbols": [
+                "Doctrine\\ORM\\Mapping\\ManyToOne",
+                "Doctrine\\ORM\\Mapping\\OneToMany",
+                "Doctrine\\ORM\\Mapping\\JoinColumn"
+            ],
+            "methods": [],
+            "evidence": [
+                "src/Entity/Animal.php",
+                "src/Entity/AnimalContact.php",
+                "src/Entity/Structure.php"
+            ]
+        },
+        {
+            "id": "orm.persist-flush-remove",
+            "title": "Persister, supprimer et vider le gestionnaire d'entités",
+            "symbols": [
+                "Doctrine\\ORM\\EntityManagerInterface"
+            ],
+            "methods": [
+                "Doctrine\\ORM\\EntityManagerInterface::persist",
+                "Doctrine\\ORM\\EntityManagerInterface::flush",
+                "Doctrine\\ORM\\EntityManagerInterface::remove",
+                "Doctrine\\ORM\\EntityManagerInterface::find"
+            ],
+            "evidence": [
+                "src/Command/GrantAdminCommand.php",
+                "src/Controller/Admin/AnimalContactRoleController.php",
+                "src/Controller/Admin/AppointmentTypeController.php",
+                "src/Controller/Admin/BreedController.php",
+                "src/MessageHandler/ProcessPaymentResponseHandler.php",
+                "tests/Functional/Controller/ContactCrudTest.php",
+                "tests/Integration/Service/GalleryManagerTest.php"
+            ]
+        },
+        {
+            "id": "orm.transaction",
+            "title": "Transaction applicative par wrapInTransaction et violation de contrainte d'unicité",
+            "symbols": [
+                "Doctrine\\ORM\\EntityManagerInterface",
+                "Doctrine\\DBAL\\Exception\\UniqueConstraintViolationException"
+            ],
+            "methods": [
+                "Doctrine\\ORM\\EntityManagerInterface::wrapInTransaction"
+            ],
+            "evidence": [
+                "src/Controller/AnimalController.php",
+                "src/Controller/GalleryController.php",
+                "src/MessageHandler/ProcessPaymentResponseHandler.php"
+            ]
+        },
+        {
+            "id": "orm.repository-query-builder",
+            "title": "Dépôts ServiceEntityRepository et requêtes QueryBuilder",
+            "symbols": [
+                "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+                "Doctrine\\ORM\\QueryBuilder",
+                "Doctrine\\ORM\\NonUniqueResultException"
+            ],
+            "methods": [],
+            "evidence": [
+                "src/Command/DispatchRemindersCommand.php",
+                "src/Command/ExpireSubscriptionsCommand.php",
+                "src/Controller/Admin/BreedController.php",
+                "src/Controller/Api/AppointmentController.php",
+                "src/Repository/SubscriptionRepository.php",
+                "tests/Integration/Repository/SubscriptionRepositoryTest.php"
+            ]
+        },
+        {
+            "id": "orm.native-query",
+            "title": "Requêtes SQL natives hydratées par ResultSetMappingBuilder",
+            "symbols": [
+                "Doctrine\\ORM\\EntityManagerInterface",
+                "Doctrine\\ORM\\Query\\ResultSetMappingBuilder"
+            ],
+            "methods": [
+                "Doctrine\\ORM\\EntityManagerInterface::createNativeQuery"
+            ],
+            "evidence": [
+                "src/Repository/ContactRepository.php",
+                "src/Repository/EventRepository.php",
+                "src/Repository/PublicGalleryRepository.php"
+            ]
+        },
+        {
+            "id": "dbal.connection-fetch",
+            "title": "Lectures DBAL directes et paramètres de liste",
+            "symbols": [
+                "Doctrine\\DBAL\\Connection",
+                "Doctrine\\DBAL\\ArrayParameterType"
+            ],
+            "methods": [
+                "Doctrine\\DBAL\\Connection::fetchAllAssociative",
+                "Doctrine\\DBAL\\Connection::fetchOne"
+            ],
+            "evidence": [
+                "src/Repository/AdminDirectoryRepository.php",
+                "tests/Integration/Migration/EventJournalDropGuardTest.php",
+                "tests/Integration/Migration/EventOccurredAtConversionTest.php",
+                "tests/Integration/Migration/GalleryPhotoShowcaseChecksTest.php"
+            ]
+        },
+        {
+            "id": "orm.sql-filter",
+            "title": "Filtre SQL déclaré inactif et activé par requête HTTP",
+            "symbols": [
+                "Doctrine\\ORM\\Query\\Filter\\SQLFilter"
+            ],
+            "methods": [
+                "Doctrine\\ORM\\EntityManagerInterface::getFilters"
+            ],
+            "evidence": [
+                "src/EventListener/StructureFilterConfigurator.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php"
+            ]
+        },
+        {
+            "id": "orm.lifecycle-events",
+            "title": "Écouteurs Doctrine prePersist, preUpdate et postFlush",
+            "symbols": [
+                "Doctrine\\Bundle\\DoctrineBundle\\Attribute\\AsDoctrineListener",
+                "Doctrine\\ORM\\Events",
+                "Doctrine\\ORM\\Event\\PrePersistEventArgs",
+                "Doctrine\\ORM\\Event\\PreUpdateEventArgs",
+                "Doctrine\\ORM\\Event\\PostFlushEventArgs"
+            ],
+            "methods": [],
+            "evidence": [
+                "src/Doctrine/EventListener/BlameableListener.php",
+                "src/Service/Publication/GalleryManager.php"
+            ]
+        }
+    ],
+    "special_usages": [
+        {
+            "id": "event.lifecycle",
+            "kind": "event",
+            "name": "prePersist, preUpdate, postFlush",
+            "reason": "Écouteurs Doctrine déclarés par AsDoctrineListener : la façade doit déclencher les mêmes événements dans le même ordre.",
+            "case": "lifecycle_events",
+            "symbols": [
+                "Doctrine\\ORM\\Events",
+                "Doctrine\\ORM\\Event\\PreUpdateEventArgs"
+            ],
+            "evidence": [
+                "src/Doctrine/EventListener/BlameableListener.php",
+                "src/Service/Publication/GalleryManager.php"
+            ]
+        },
+        {
+            "id": "internal.recompute-changeset",
+            "kind": "internal_api",
+            "name": "Doctrine\\ORM\\UnitOfWork::recomputeSingleEntityChangeSet",
+            "reason": "API interne appelée en preUpdate par BlameableListener ; redondante sur ORM 3.8, qui recalcule lui-même, mais doit rester acceptée.",
+            "case": "lifecycle_events",
+            "calls": [
+                "recomputeSingleEntityChangeSet"
+            ],
+            "evidence": [
+                "src/Doctrine/EventListener/BlameableListener.php"
+            ]
+        },
+        {
+            "id": "internal.identity-map",
+            "kind": "internal_api",
+            "name": "Doctrine\\ORM\\UnitOfWork::getIdentityMap",
+            "reason": "API interne lue par GalleryManager pour trouver des entités gérées sans requête.",
+            "case": "identity_map",
+            "calls": [
+                "getIdentityMap"
+            ],
+            "evidence": [
+                "src/Service/Publication/GalleryManager.php"
+            ]
+        },
+        {
+            "id": "filter.sql",
+            "kind": "filter",
+            "name": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+            "reason": "Filtre déclaré inactif, activé par requête, qui lit les attributs par ClassMetadata::getReflectionClass().",
+            "case": "sql_filter",
+            "symbols": [
+                "Doctrine\\ORM\\Query\\Filter\\SQLFilter"
+            ],
+            "methods": [
+                "Doctrine\\ORM\\EntityManagerInterface::getFilters"
+            ],
+            "evidence": [
+                "src/Doctrine/Filter/StructureFilter.php",
+                "src/EventListener/StructureFilterConfigurator.php",
+                "tests/Functional/Controller/Api/CurrentStructureControllerTest.php",
+                "tests/Integration/Billing/PlanDeletionGuardTest.php",
+                "tests/Integration/Doctrine/Filter/AnimalStructureScopingTest.php"
+            ]
+        },
+        {
+            "id": "extension.php",
+            "kind": "extension",
+            "name": "ctype, gd, iconv, pdo_pgsql",
+            "reason": "Extensions exigées par composer.json de Caracal et par son moteur PostgreSQL.",
+            "case": "extensions",
+            "evidence": []
+        }
+    ]
+}
