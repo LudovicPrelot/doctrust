@@ -1,5 +1,5 @@
 {
-    "schema_version": 1,
+    "schema_version": 2,
     "generator": "tools/compat/signatures.sh files",
     "php": "8.4",
     "statuses": {
@@ -7,6 +7,7 @@
         "ported": "cible Rust présente, parité non démontrée",
         "parity": "parité confirmée par des tests nommés dans tests"
     },
+    "tests": "liste de {rust: crates/<paquet>/{src,tests}/….rs::<test>, upstream: tests/….php::<méthode>} ; règles : tools/compat/file-map-rules.jq",
     "packages": [
         {
             "package": "doctrine/orm",
@@ -14720,6 +14721,21 @@
                     "kind": "class",
                     "name": "Doctrine\\DBAL\\Types\\VarDateTimeType"
                 }
+            ],
+            "status": "pending",
+            "tests": []
+        }
+    ],
+    "resources": [
+        {
+            "package": "doctrine/orm",
+            "commit": "243f25157055d553da52d7c4bbe73c4623dadc61",
+            "path": "doctrine-mapping.xsd",
+            "sha256": "e4c80aadb31b77b2844c28d6ec24a7d9d4f1c073b968c580246d514a50051bb1",
+            "rust_target": "crates/orm/doctrine-mapping.xsd",
+            "public_path": "http://doctrine-project.org/schemas/orm/doctrine-mapping",
+            "used_by": [
+                "src/Mapping/Driver/XmlDriver.php"
             ],
             "status": "pending",
             "tests": []

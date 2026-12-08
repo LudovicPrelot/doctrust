@@ -1,5 +1,6 @@
 #!/bin/sh
-# Tests de contracts/compat/php/file-map.json (docs/compatibilite-php.md § K1.1 points 2 et 3).
+# Tests de contracts/compat/php/file-map.json (docs/compatibilite-php.md § K1.1
+# points 2 et 3, § K1.2 points 1 et 3 : statuts, tests portés, ressources conservées).
 # Lancement depuis la racine du dépôt : sh tools/compat/tests/file_map_test.sh
 # Dépendances hôte : sh, git, jq, sha256sum ; docker pour la régénération
 # (images composer:<version> et php:8.4-cli, réseau pour Packagist).
@@ -10,6 +11,8 @@ ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd) || exit 2
 MAP="$ROOT_DIR/contracts/compat/php/file-map.json"
 SOURCES="$ROOT_DIR/sources.json"
 SCRIPT="$ROOT_DIR/tools/compat/signatures.sh"
+RULES="$ROOT_DIR/tools/compat/file-map-rules.jq"
+FIXTURES="$ROOT_DIR/tools/compat/tests/fixtures/file-map"
 
 passed=0
 failed=0
@@ -38,7 +41,11 @@ test_map_declares_the_reference_commits() {
     if [ "$other" = 0 ]; then ok "chaque fichier de $pkg porte la révision de sources.json"
     else ko "chaque fichier de $pkg porte la révision de sources.json" "$other entrées divergentes"; fi
   done
-  foreign=$(jq '[.files[] | select(.package | IN("doctrine/orm", "doctrine/dbal") | not)] | length' "$MAP")
+  other=$(jq --slurpfile s "$SOURCES" '[.resources[] | . as $r
+      | select($r.commit != ($s[0].repositories[] | select(.package == $r.package) | .revision))] | length' "$MAP")
+  if [ "$other" = 0 ]; then ok "chaque ressource conservée porte la révision de sources.json"
+  else ko "chaque ressource conservée porte la révision de sources.json" "$other entrées divergentes"; fi
+  foreign=$(jq '[.files[], .resources[] | select(.package | IN("doctrine/orm", "doctrine/dbal") | not)] | length' "$MAP")
   if [ "$foreign" = 0 ]; then ok "file-map.json ne couvre que doctrine/orm et doctrine/dbal"
   else ko "file-map.json ne couvre que doctrine/orm et doctrine/dbal" "$foreign entrées"; fi
 }
@@ -52,9 +59,41 @@ test_every_entry_has_the_required_fields() {
       or (.tests | type) != "array") | .path' "$MAP" | head -n 3)
   if [ -z "$bad" ]; then ok "chaque entrée porte paquet, commit, chemin, empreinte, cible, façade, symboles, statut et tests"
   else ko "chaque entrée porte tous les champs" "$bad"; fi
-  pending=$(jq '[.files[] | select(.status != "pending")] | length' "$MAP")
-  if [ "$pending" = 0 ]; then ok "aucun fichier n'est annoncé porté : statut pending partout"
-  else ko "aucun fichier n'est annoncé porté sans preuve" "$pending entrées hors pending"; fi
+  got=$(jq -c '[.schema_version, (.statuses | keys), (.resources | type)]' "$MAP")
+  if [ "$got" = '[2,["parity","pending","ported"],"array"]' ]; then
+    ok "schéma 2 : statuts pending, ported, parity et section resources"
+  else ko "schéma 2 : statuts pending, ported, parity et section resources" "$got"; fi
+}
+
+# --- K1.2.b : statuts, tests portés et ressources conservées ---------------------
+
+test_rules_accept_the_valid_fixture() {
+  got=$(jq -r -f "$RULES" "$FIXTURES/valid.json" 2>&1)
+  if [ -z "$got" ]; then ok "règles : pending, ported sans test, parity avec test relié à l'amont et ressource sont acceptés"
+  else ko "règles : la fixture valide est acceptée" "$got"; fi
+}
+
+test_rules_report_the_invalid_fixture() {
+  if jq -r -f "$RULES" "$FIXTURES/invalid.json" > "$TMP/violations" 2>&1 \
+    && cmp -s "$TMP/violations" "$FIXTURES/invalid.expected"; then
+    ok "règles : parity sans test, statut inconnu, références rust/upstream mal formées et ressource sans chemin public sont signalés"
+  else
+    ko "règles : la fixture invalide produit les violations attendues" "$(diff "$FIXTURES/invalid.expected" "$TMP/violations" | head -n 6 | tr '\n' ' ')"
+  fi
+}
+
+test_map_follows_the_rules() {
+  got=$(jq -r -f "$RULES" "$MAP" 2>&1 | head -n 3)
+  if [ -z "$got" ]; then
+    ok "file-map.json respecte les règles ($(jq -r '[.files[], .resources[] | .status] | group_by(.) | map("\(.[0]) \(length)") | join(", ")' "$MAP"))"
+  else ko "file-map.json respecte les règles de statut et de tests" "$got"; fi
+}
+
+test_resources_are_inventoried() {
+  got=$(jq -r '[.resources[] | "\(.package) \(.path) \(.rust_target) \(.public_path) \(.used_by | join(","))"] | join(" | ")' "$MAP")
+  want="doctrine/orm doctrine-mapping.xsd crates/orm/doctrine-mapping.xsd http://doctrine-project.org/schemas/orm/doctrine-mapping src/Mapping/Driver/XmlDriver.php"
+  if [ "$got" = "$want" ]; then ok "doctrine-mapping.xsd est relié à son espace de noms public et à XmlDriver.php"
+  else ko "doctrine-mapping.xsd est relié à son espace de noms public et à XmlDriver.php" "$got"; fi
 }
 
 test_rust_target_mirrors_the_php_path() {
@@ -124,6 +163,26 @@ test_map_matches_the_git_trees() {
     done < "$TMP/sums"
     if [ "$wrong" = 0 ]; then ok "$pkg : chaque empreinte est celle du blob Git à la révision"
     else ko "$pkg : chaque empreinte est celle du blob Git à la révision" "$wrong écarts"; fi
+    # Ressources conservées : schémas XSD à la racine et tout fichier non PHP de src/.
+    { git -C "$repo" ls-tree --name-only "$rev" | grep '\.xsd$'
+      git -C "$repo" ls-tree -r --name-only "$rev" src | grep -v '\.php$'; } | sort > "$TMP/git"
+    jq -r --arg p "$pkg" '.resources[] | select(.package == $p) | .path' "$MAP" | sort > "$TMP/map"
+    wrong=0
+    for path in $(jq -r --arg p "$pkg" '.resources[] | select(.package == $p) | "\(.sha256):\(.path)"' "$MAP"); do
+      [ "$(git -C "$repo" show "$rev:${path#*:}" | sha256sum | cut -d' ' -f1)" = "${path%%:*}" ] || wrong=$((wrong + 1))
+    done
+    if cmp -s "$TMP/git" "$TMP/map" && [ "$wrong" = 0 ]; then
+      ok "$pkg : les $(wc -l < "$TMP/map") ressources conservées sont inventoriées avec l'empreinte du blob Git"
+    else ko "$pkg : les ressources conservées sont inventoriées avec l'empreinte du blob Git" "$(diff "$TMP/git" "$TMP/map" | head -n 4 | tr '\n' ' ') ; $wrong écarts"; fi
+    # Chaque test porté désigne un test amont présent à la révision.
+    missing=0
+    count=0
+    for ref in $(jq -r --arg p "$pkg" '.files[], .resources[] | select(.package == $p) | .tests[] | .upstream' "$MAP"); do
+      count=$((count + 1))
+      git -C "$repo" show "$rev:${ref%%::*}" 2>/dev/null | grep -q "function ${ref##*::}(" || missing=$((missing + 1))
+    done
+    if [ "$missing" = 0 ]; then ok "$pkg : les $count tests portés désignent une méthode de test amont existante"
+    else ko "$pkg : chaque test porté désigne une méthode de test amont existante" "$missing références introuvables"; fi
   done
 }
 
@@ -141,18 +200,45 @@ test_map_is_regenerated_identically() {
   else ko "signatures.sh files régénère file-map.json à l'identique" "$(diff "$MAP" "$TMP/generated" | head -n 4 | tr '\n' ' ')"; fi
 }
 
+# La régénération reconduit statut, tests et façade d'une source inchangée ; une
+# empreinte différente ramène l'entrée à pending en gardant ses tests.
+test_regeneration_keeps_the_curated_fields() {
+  if [ "${DOCTRUST_COMPAT_STATIC:-0}" = 1 ]; then
+    skip "signatures.sh files reconduit statut, tests et façade du manifeste" "DOCTRUST_COMPAT_STATIC=1"
+    return
+  fi
+  ref='[{"rust": "crates/orm/tests/fixture.rs::kept", "upstream": "tests/Tests/ORM/FixtureTest.php::testKept"}]'
+  jq --argjson t "$ref" '.files[0] |= (.status = "parity" | .tests = $t | .php_facade = "php/src/AbstractQuery.php")
+      | .files[1] |= (.status = "ported" | .tests = $t | .sha256 = ("0" * 64))
+      | .resources[0] |= (.status = "ported")' "$MAP" > "$TMP/curated.json"
+  if ! sh "$SCRIPT" files "$TMP/curated.json" > "$TMP/regenerated" 2>"$TMP/stderr"; then
+    ko "signatures.sh files <manifeste> réussit" "$(tail -n 3 "$TMP/stderr")"
+    return
+  fi
+  got=$(jq -c --slurpfile m "$MAP" '[.files[0].status, .files[0].tests[0].upstream, .files[0].php_facade,
+      .files[1].status, .files[1].tests[0].rust, .files[1].sha256 == $m[0].files[1].sha256, .resources[0].status]' "$TMP/regenerated")
+  want='["parity","tests/Tests/ORM/FixtureTest.php::testKept","php/src/AbstractQuery.php","pending","crates/orm/tests/fixture.rs::kept",true,"ported"]'
+  if [ "$got" = "$want" ]; then ok "régénération : statut, tests et façade reconduits ; empreinte changée ramenée à pending, tests gardés"
+  else ko "régénération : champs curés reconduits, empreinte changée ramenée à pending" "$got"; fi
+}
+
 TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
 if test_map_exists_and_is_json; then
   test_map_declares_the_reference_commits
   test_every_entry_has_the_required_fields
+  test_map_follows_the_rules
+  test_resources_are_inventoried
   test_rust_target_mirrors_the_php_path
   test_known_symbols_are_declared
   test_symbol_extraction_edge_cases
   test_map_matches_the_git_trees
 fi
+test_rules_accept_the_valid_fixture
+test_rules_report_the_invalid_fixture
 test_map_is_regenerated_identically
+test_regeneration_keeps_the_curated_fields
 
 printf '\n%s passed, %s failed, %s skipped\n' "$passed" "$failed" "$skipped"
 [ "$failed" -eq 0 ]

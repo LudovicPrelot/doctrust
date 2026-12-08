@@ -1,0 +1,69 @@
+{
+    "schema_version": 2,
+    "statuses": {
+        "pending": "source inventoriée, pas encore portée",
+        "ported": "cible Rust présente, parité non démontrée",
+        "parity": "parité confirmée par des tests nommés dans tests"
+    },
+    "files": [
+        {
+            "package": "doctrine/orm",
+            "path": "src/ParityWithoutTest.php",
+            "rust_target": "crates/orm/src/ParityWithoutTest.rs",
+            "status": "parity",
+            "tests": []
+        },
+        {
+            "package": "doctrine/orm",
+            "path": "src/UnknownStatus.php",
+            "rust_target": "crates/orm/src/UnknownStatus.rs",
+            "status": "done",
+            "tests": []
+        },
+        {
+            "package": "doctrine/orm",
+            "path": "src/TestWithoutUpstream.php",
+            "rust_target": "crates/orm/src/TestWithoutUpstream.rs",
+            "status": "ported",
+            "tests": [
+                {
+                    "rust": "crates/orm/tests/flush.rs::flush_twice"
+                }
+            ]
+        },
+        {
+            "package": "doctrine/dbal",
+            "path": "src/MalformedReferences.php",
+            "rust_target": "crates/dbal/src/MalformedReferences.rs",
+            "status": "parity",
+            "tests": [
+                {
+                    "rust": "tests/parity.rs",
+                    "upstream": "src/Connection.php::testFind"
+                }
+            ]
+        },
+        {
+            "package": "doctrine/dbal",
+            "path": "src/StringTest.php",
+            "rust_target": "crates/dbal/src/StringTest.rs",
+            "status": "ported",
+            "tests": [
+                "crates/dbal/tests/parity.rs::fetch"
+            ]
+        }
+    ],
+    "resources": [
+        {
+            "package": "doctrine/orm",
+            "commit": "0000000000000000000000000000000000000000",
+            "path": "doctrine-mapping.xsd",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "rust_target": "crates/orm/schemas/doctrine-mapping.xsd",
+            "public_path": "",
+            "used_by": [],
+            "status": "parity",
+            "tests": []
+        }
+    ]
+}

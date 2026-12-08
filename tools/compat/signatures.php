@@ -99,19 +99,41 @@ function declaredSymbols(string $code): array
     return $symbols;
 }
 
-/** @return list<string> chemins relatifs au paquet, triés octet par octet */
-function phpFiles(string $root): array
+/**
+ * Fichiers de src/ : sources PHP, ou (resources) ressources conservées, c'est-à-dire
+ * tout fichier non PHP de src/ et les schémas XSD à la racine du paquet.
+ *
+ * @return list<string> chemins relatifs au paquet, triés octet par octet
+ */
+function phpFiles(string $root, bool $resources = false): array
 {
     $files = [];
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/src', FilesystemIterator::SKIP_DOTS));
     foreach ($iterator as $file) {
-        if ($file->isFile() && str_ends_with($file->getFilename(), '.php')) {
+        if ($file->isFile() && str_ends_with($file->getFilename(), '.php') !== $resources) {
             $files[] = substr($file->getPathname(), strlen($root) + 1);
+        }
+    }
+    if ($resources) {
+        foreach (glob($root . '/*.xsd') ?: [] as $file) {
+            $files[] = basename($file);
         }
     }
     sort($files, SORT_STRING);
 
     return $files;
+}
+
+/**
+ * Chemin public d'une ressource conservée : l'espace de noms cible d'un schéma XSD,
+ * que les fichiers de mapping des applications référencent.
+ */
+function publicPath(string $path, string $content): string
+{
+    if (str_ends_with($path, '.xsd') && preg_match('/\btargetNamespace="([^"]+)"/', $content, $match) === 1) {
+        return $match[1];
+    }
+    fail("$path : ressource sans chemin public connu, à déclarer dans signatures.php", 1);
 }
 
 // symbols : symboles déclarés par des fichiers donnés, sans vendor (tests de l'extraction).
@@ -281,8 +303,8 @@ if ($argc === 4 && $argv[1] === 'reflect') {
 }
 
 $mode = $argv[1] ?? '';
-if (!(($mode === 'files' && $argc === 3) || ($mode === 'surface' && $argc === 4)) || !is_file($argv[2])) {
-    fail('usage : php signatures.php files <sources.json> | surface <sources.json> <file-map.json> | symbols <fichier.php>...', 2);
+if (!(($mode === 'files' && ($argc === 3 || $argc === 4)) || ($mode === 'surface' && $argc === 4)) || !is_file($argv[2])) {
+    fail('usage : php signatures.php files <sources.json> [<file-map.json>] | surface <sources.json> <file-map.json> | symbols <fichier.php>...', 2);
 }
 
 require __DIR__ . '/vendor/autoload.php';
@@ -307,12 +329,39 @@ foreach (PACKAGES as $package) {
 $json = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 
 if ($mode === 'files') {
+    // Statut, tests et façade sont tenus à la main dans le manifeste versionné : ils
+    // sont reconduits pour une source inchangée. Une empreinte différente ramène
+    // l'entrée à pending (la parité d'une autre source n'est pas acquise) en
+    // gardant ses tests, qui restent à rejouer.
+    $previous = [];
+    if ($argc === 4) {
+        is_file($argv[3]) || fail("$argv[3] introuvable", 2);
+        $old = json_decode((string) file_get_contents($argv[3]), true, flags: JSON_THROW_ON_ERROR);
+        foreach ([...$old['files'] ?? [], ...$old['resources'] ?? []] as $entry) {
+            $previous[$entry['package'] . ' ' . $entry['path']] = $entry;
+        }
+    }
+    $curated = static function (array $entry) use ($previous): array {
+        $old = $previous[$entry['package'] . ' ' . $entry['path']] ?? null;
+        if ($old !== null) {
+            if (array_key_exists('php_facade', $entry)) {
+                $entry['php_facade'] = $old['php_facade'] ?? null;
+            }
+            $entry['status'] = $old['sha256'] === $entry['sha256'] ? $old['status'] : 'pending';
+            $entry['tests'] = $old['tests'] ?? [];
+        }
+
+        return $entry;
+    };
+
     $entries = [];
+    $resources = [];
     foreach ($packages as ['package' => $package, 'commit' => $commit]) {
         $crate = substr($package, strlen('doctrine/'));
+        $codes = [];
         foreach (phpFiles($roots[$package]) as $path) {
-            $code = (string) file_get_contents($roots[$package] . '/' . $path);
-            $entries[] = [
+            $code = $codes[$path] = (string) file_get_contents($roots[$package] . '/' . $path);
+            $entries[] = $curated([
                 'package' => $package,
                 'commit' => $commit,
                 'path' => $path,
@@ -322,12 +371,26 @@ if ($mode === 'files') {
                 'symbols' => declaredSymbols($code),
                 'status' => 'pending',
                 'tests' => [],
-            ];
+            ]);
+        }
+        foreach (phpFiles($roots[$package], resources: true) as $path) {
+            $content = (string) file_get_contents($roots[$package] . '/' . $path);
+            $resources[] = $curated([
+                'package' => $package,
+                'commit' => $commit,
+                'path' => $path,
+                'sha256' => hash('sha256', $content),
+                'rust_target' => 'crates/' . $crate . '/' . $path,
+                'public_path' => publicPath($path, $content),
+                'used_by' => array_keys(array_filter($codes, static fn (string $code): bool => str_contains($code, basename($path)))),
+                'status' => 'pending',
+                'tests' => [],
+            ]);
         }
     }
 
     echo json_encode([
-        'schema_version' => 1,
+        'schema_version' => 2,
         'generator' => 'tools/compat/signatures.sh files',
         'php' => $expectedPhp,
         'statuses' => [
@@ -335,8 +398,10 @@ if ($mode === 'files') {
             'ported' => 'cible Rust présente, parité non démontrée',
             'parity' => 'parité confirmée par des tests nommés dans tests',
         ],
+        'tests' => 'liste de {rust: crates/<paquet>/{src,tests}/….rs::<test>, upstream: tests/….php::<méthode>} ; règles : tools/compat/file-map-rules.jq',
         'packages' => $packages,
         'files' => $entries,
+        'resources' => $resources,
     ], $json), "\n";
     exit(0);
 }
