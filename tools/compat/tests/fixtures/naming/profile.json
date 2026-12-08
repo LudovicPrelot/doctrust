@@ -1,0 +1,43 @@
+{
+    "schema_version": 1,
+    "application": {"name": "fixture", "commit": "0000000000000000000000000000000000000000"},
+    "symbols": [
+        {
+            "name": "Doctrine\\ORM\\Fake\\Builder",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "methods": [
+                {"name": "__construct", "visibility": "public", "declaring_class": "Doctrine\\ORM\\Fake\\Builder", "declaring_package": "doctrine/orm", "match": "new"},
+                {"name": "new", "visibility": "public", "declaring_class": "Doctrine\\ORM\\Fake\\Builder", "declaring_package": "doctrine/orm", "match": "by_name"},
+                {"name": "where", "visibility": "public", "declaring_class": "Doctrine\\ORM\\Fake\\Builder", "declaring_package": "doctrine/orm", "match": "return_type"},
+                {"name": "wrapInTransaction", "visibility": "public", "declaring_class": "Doctrine\\ORM\\Fake\\Builder", "declaring_package": "doctrine/orm", "match": "typed_property"},
+                {"name": "getMessage", "visibility": "public", "declaring_class": "Exception", "declaring_package": null, "match": "by_name"}
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Fake\\ManagerInterface",
+            "kind": "interface",
+            "package": "doctrine/orm",
+            "status": "in_combination",
+            "methods": [
+                {"name": "clear", "visibility": "public", "declaring_class": "Doctrine\\Persistence\\ObjectManager", "declaring_package": "doctrine/persistence", "match": "typed_property"},
+                {"name": "getObject", "visibility": "public", "declaring_class": "Doctrine\\Persistence\\Event\\LifecycleEventArgs", "declaring_package": "doctrine/persistence", "match": "typed_property"}
+            ]
+        },
+        {
+            "name": "Doctrine\\Persistence\\ObjectManager",
+            "kind": "interface",
+            "package": "doctrine/persistence",
+            "status": "in_combination",
+            "methods": []
+        },
+        {
+            "name": "Symfony\\Bridge\\Doctrine\\Fake",
+            "kind": null,
+            "package": null,
+            "status": "absent_from_combination",
+            "methods": []
+        }
+    ]
+}

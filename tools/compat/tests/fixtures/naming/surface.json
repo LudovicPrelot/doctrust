@@ -1,0 +1,53 @@
+{
+    "schema_version": 1,
+    "classes": [
+        {
+            "name": "Doctrine\\ORM\\Fake\\Builder",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "abstract": false,
+            "interfaces": [],
+            "methods": [
+                {"name": "__construct", "visibility": "public", "static": false, "abstract": false, "final": false, "by_ref_return": false, "return_type": null, "parameters": []},
+                {"name": "new", "visibility": "public", "static": true, "abstract": false, "final": false, "by_ref_return": false, "return_type": "static", "parameters": []},
+                {"name": "where", "visibility": "public", "static": false, "abstract": false, "final": false, "by_ref_return": false, "return_type": "static", "parameters": [
+                    {"name": "predicates", "type": "mixed", "optional": true, "default": null, "default_constant": null, "by_ref": false, "variadic": true, "promoted": false}
+                ]},
+                {"name": "wrapInTransaction", "visibility": "public", "static": false, "abstract": false, "final": false, "by_ref_return": false, "return_type": "mixed", "parameters": [
+                    {"name": "func", "type": "callable", "optional": false, "default": null, "default_constant": null, "by_ref": false, "variadic": false, "promoted": false}
+                ]}
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Fake\\AbstractManager",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "abstract": true,
+            "interfaces": ["Doctrine\\ORM\\Fake\\ManagerInterface", "Doctrine\\Persistence\\ObjectManager"],
+            "methods": [
+                {"name": "clear", "visibility": "public", "static": false, "abstract": true, "final": false, "by_ref_return": false, "return_type": "void", "parameters": []}
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Fake\\Manager",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "abstract": false,
+            "interfaces": ["Doctrine\\ORM\\Fake\\ManagerInterface", "Doctrine\\Persistence\\ObjectManager"],
+            "methods": [
+                {"name": "clear", "visibility": "public", "static": false, "abstract": false, "final": false, "by_ref_return": false, "return_type": "void", "parameters": [
+                    {"name": "lockMode", "type": "Doctrine\\DBAL\\LockMode|int|null", "optional": true, "default": "null", "default_constant": null, "by_ref": false, "variadic": false, "promoted": false},
+                    {"name": "out", "type": "array", "optional": true, "default": "[]", "default_constant": null, "by_ref": true, "variadic": false, "promoted": false}
+                ]}
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Fake\\ManagerInterface",
+            "kind": "interface",
+            "package": "doctrine/orm",
+            "abstract": false,
+            "interfaces": ["Doctrine\\Persistence\\ObjectManager"],
+            "methods": []
+        }
+    ]
+}
