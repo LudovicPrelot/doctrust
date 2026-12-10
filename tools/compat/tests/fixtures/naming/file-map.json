@@ -1,0 +1,22 @@
+{
+    "schema_version": 2,
+    "files": [
+        {
+            "package": "doctrine/orm",
+            "path": "src/Fake/Builder.php",
+            "rust_target": "crates/orm/src/Fake/Builder.rs",
+            "symbols": [{"kind": "class", "name": "Doctrine\\ORM\\Fake\\Builder"}],
+            "status": "pending",
+            "tests": []
+        },
+        {
+            "package": "doctrine/orm",
+            "path": "src/Fake/ManagerInterface.php",
+            "rust_target": "crates/orm/src/Fake/ManagerInterface.rs",
+            "symbols": [{"kind": "interface", "name": "Doctrine\\ORM\\Fake\\ManagerInterface"}],
+            "status": "pending",
+            "tests": []
+        }
+    ],
+    "resources": []
+}

@@ -1,0 +1,49 @@
+{
+    "schema_version": 2,
+    "statuses": {
+        "pending": "source inventoriée, pas encore portée",
+        "ported": "cible Rust présente, parité non démontrée",
+        "parity": "parité confirmée par des tests nommés dans tests"
+    },
+    "files": [
+        {
+            "package": "doctrine/orm",
+            "path": "src/Pending.php",
+            "rust_target": "crates/orm/src/Pending.rs",
+            "status": "pending",
+            "tests": []
+        },
+        {
+            "package": "doctrine/orm",
+            "path": "src/Ported.php",
+            "rust_target": "crates/orm/src/Ported.rs",
+            "status": "ported",
+            "tests": []
+        },
+        {
+            "package": "doctrine/dbal",
+            "path": "src/Parity.php",
+            "rust_target": "crates/dbal/src/Parity.rs",
+            "status": "parity",
+            "tests": [
+                {
+                    "rust": "crates/dbal/tests/parity.rs::fetch_all_keeps_column_order",
+                    "upstream": "tests/Functional/ParityTest.php::testFetchAllKeepsColumnOrder"
+                }
+            ]
+        }
+    ],
+    "resources": [
+        {
+            "package": "doctrine/orm",
+            "commit": "0000000000000000000000000000000000000000",
+            "path": "doctrine-mapping.xsd",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "rust_target": "crates/orm/doctrine-mapping.xsd",
+            "public_path": "http://doctrine-project.org/schemas/orm/doctrine-mapping",
+            "used_by": ["src/Mapping/Driver/XmlDriver.php"],
+            "status": "pending",
+            "tests": []
+        }
+    ]
+}

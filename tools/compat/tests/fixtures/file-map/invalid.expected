@@ -1,0 +1,9 @@
+doctrine/orm src/ParityWithoutTest.php : parity sans test référencé
+doctrine/orm src/UnknownStatus.php : statut inconnu « done »
+doctrine/orm src/TestWithoutUpstream.php : test 1 : upstream absent ou mal formé (tests/….php::<méthode>)
+doctrine/dbal src/MalformedReferences.php : test 1 : rust absent ou mal formé (crates/<paquet>/{src,tests}/….rs::<test>)
+doctrine/dbal src/MalformedReferences.php : test 1 : upstream absent ou mal formé (tests/….php::<méthode>)
+doctrine/dbal src/StringTest.php : test 1 : objet {rust, upstream} attendu
+doctrine/orm doctrine-mapping.xsd : rust_target attendue crates/orm/doctrine-mapping.xsd
+doctrine/orm doctrine-mapping.xsd : public_path absent ou vide
+doctrine/orm doctrine-mapping.xsd : parity sans test référencé

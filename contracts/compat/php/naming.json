@@ -1,0 +1,4023 @@
+{
+    "schema_version": 1,
+    "generator": "tools/compat/naming.sh",
+    "profile": {
+        "name": "caracal",
+        "commit": "198cab89985f5d6841ed146918f493a21c9687cf"
+    },
+    "rules": {
+        "symbols": {
+            "mirrored": "type calqué de doctrine/orm ou doctrine/dbal : même nom de type dans le fichier miroir de file-map.json (rust_target), module déclaré par #[path]",
+            "php_dependency": "paquet Doctrine de la combinaison non porté (collections, persistence, bundle) : fourni tel quel côté PHP, la façade s'appuie dessus",
+            "outside_combination": "symbole hors combinaison de référence (fixtures, migrations, pont Symfony) : hors du port"
+        },
+        "methods": {
+            "kept": "identifiant PHP conservé ; #[allow(non_snake_case)] posé sur la seule méthode calquée quand il contient une majuscule",
+            "raw_identifier": "mot réservé Rust : identifiant brut r#nom, nom PHP inchangé à la frontière",
+            "runtime": "méthode magique ou héritée du runtime PHP : nom observable gardé par la façade, implémentation Rust dans rust (null : portée par la façade seule)"
+        },
+        "representation": {
+            "optional": "paramètre facultatif : Option<T> côté Rust ; la valeur par défaut PHP reste dans signature et la façade l'applique",
+            "nullable": "type ?T ou union avec null : Option<T>",
+            "union": "union de types : enum Rust dédiée, une variante par type",
+            "dynamic": "mixed ou non typé : valeur dynamique du moteur (modèle des valeurs, R2.1)",
+            "variadic": "paramètre variadique : Vec<T> en dernière position",
+            "by_ref": "passage ou retour par référence : &mut T, la façade recopie la valeur",
+            "static_return": "retour fluide static ou self : Self ou &mut Self"
+        },
+        "boundary": {
+            "named_arguments": "noms et ordre des paramètres conservés dans signature ; la façade résout un appel nommé vers la position Rust",
+            "case_insensitive_calls": "PHP résout méthodes et classes sans tenir compte de la casse ; la façade ramène l'appel à l'identifiant canonique",
+            "inherited_from_dependency": "méthode héritée d'un paquet php_dependency (persistence) sans classe concrète du port qui la redéclare : signature_from null, la signature fait foi dans ce paquet",
+            "collisions": "deux méthodes d'un symbole vers le même identifiant Rust sont listées dans collisions et doivent être résolues avant le portage"
+        }
+    },
+    "examples": [
+        {
+            "symbol": "Doctrine\\DBAL\\Connection",
+            "method": "executeQuery"
+        }
+    ],
+    "symbols": [
+        {
+            "name": "Doctrine\\Bundle\\DoctrineBundle\\Attribute\\AsDoctrineListener",
+            "kind": "class",
+            "package": "doctrine/doctrine-bundle",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Bundle\\DoctrineBundle\\DataCollector\\DoctrineDataCollector",
+            "kind": "class",
+            "package": "doctrine/doctrine-bundle",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Bundle\\DoctrineBundle\\Repository\\ServiceEntityRepository",
+            "kind": "class",
+            "package": "doctrine/doctrine-bundle",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Bundle\\FixturesBundle\\Fixture",
+            "kind": null,
+            "package": null,
+            "rule": "outside_combination",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Bundle\\FixturesBundle\\FixtureGroupInterface",
+            "kind": null,
+            "package": null,
+            "rule": "outside_combination",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Common\\Collections\\ArrayCollection",
+            "kind": "class",
+            "package": "doctrine/collections",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Common\\Collections\\Collection",
+            "kind": "interface",
+            "package": "doctrine/collections",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Common\\DataFixtures\\Executor\\ORMExecutor",
+            "kind": null,
+            "package": null,
+            "rule": "outside_combination",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Common\\DataFixtures\\Loader",
+            "kind": null,
+            "package": null,
+            "rule": "outside_combination",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\ArrayParameterType",
+            "kind": "enum",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/ArrayParameterType.rs",
+            "rust_path": "doctrust_dbal::ArrayParameterType::ArrayParameterType",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Connection",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/Connection.rs",
+            "rust_path": "doctrust_dbal::Connection::Connection",
+            "methods": [
+                {
+                    "php": "createSchemaManager",
+                    "rust": "createSchemaManager",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "createSchemaManager",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "executeQuery",
+                    "rust": "executeQuery",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "executeQuery",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\DBAL\\Result",
+                        "parameters": [
+                            {
+                                "name": "sql",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "params",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "qcp",
+                                "type": "?Doctrine\\DBAL\\Cache\\QueryCacheProfile",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "executeStatement",
+                    "rust": "executeStatement",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "executeStatement",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "string|int",
+                        "parameters": [
+                            {
+                                "name": "sql",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "params",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "fetchAllAssociative",
+                    "rust": "fetchAllAssociative",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "fetchAllAssociative",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": [
+                            {
+                                "name": "query",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "params",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "fetchAllKeyValue",
+                    "rust": "fetchAllKeyValue",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "fetchAllKeyValue",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": [
+                            {
+                                "name": "query",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "params",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "fetchAssociative",
+                    "rust": "fetchAssociative",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "fetchAssociative",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array|false",
+                        "parameters": [
+                            {
+                                "name": "query",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "params",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "fetchFirstColumn",
+                    "rust": "fetchFirstColumn",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "fetchFirstColumn",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": [
+                            {
+                                "name": "query",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "params",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "fetchOne",
+                    "rust": "fetchOne",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "fetchOne",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "query",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "params",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getDatabase",
+                    "rust": "getDatabase",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "getDatabase",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "?string",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "isTransactionActive",
+                    "rust": "isTransactionActive",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "isTransactionActive",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "bool",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "update",
+                    "rust": "update",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Connection",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\DBAL\\Connection",
+                    "signature": {
+                        "name": "update",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "string|int",
+                        "parameters": [
+                            {
+                                "name": "table",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "data",
+                                "type": "array",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "criteria",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "types",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\Exception",
+            "kind": "interface",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/Exception.rs",
+            "rust_path": "doctrust_dbal::Exception::Exception",
+            "methods": [
+                {
+                    "php": "getMessage",
+                    "rust": null,
+                    "rule": "runtime",
+                    "declaring_class": "Throwable",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\Exception\\DriverException",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/Exception/DriverException.rs",
+            "rust_path": "doctrust_dbal::Exception::DriverException::DriverException",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Exception\\UniqueConstraintViolationException",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/Exception/UniqueConstraintViolationException.rs",
+            "rust_path": "doctrust_dbal::Exception::UniqueConstraintViolationException::UniqueConstraintViolationException",
+            "methods": [
+                {
+                    "php": "getCode",
+                    "rust": null,
+                    "rule": "runtime",
+                    "declaring_class": "Exception",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                },
+                {
+                    "php": "getMessage",
+                    "rust": null,
+                    "rule": "runtime",
+                    "declaring_class": "Exception",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\ParameterType",
+            "kind": "enum",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/ParameterType.rs",
+            "rust_path": "doctrust_dbal::ParameterType::ParameterType",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/Schema/AbstractSchemaManager.rs",
+            "rust_path": "doctrust_dbal::Schema::AbstractSchemaManager::AbstractSchemaManager",
+            "methods": [
+                {
+                    "php": "introspectSchema",
+                    "rust": "introspectSchema",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+                    "signature": {
+                        "name": "introspectSchema",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\DBAL\\Schema\\Schema",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "tableExists",
+                    "rust": "tableExists",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\DBAL\\Schema\\AbstractSchemaManager",
+                    "signature": {
+                        "name": "tableExists",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "bool",
+                        "parameters": [
+                            {
+                                "name": "tableName",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\DBAL\\Schema\\Schema",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/Schema/Schema.rs",
+            "rust_path": "doctrust_dbal::Schema::Schema::Schema",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\DBAL\\Types\\Types",
+            "kind": "class",
+            "package": "doctrine/dbal",
+            "rule": "mirrored",
+            "rust_target": "crates/dbal/src/Types/Types.rs",
+            "rust_path": "doctrust_dbal::Types::Types::Types",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Migrations\\AbstractMigration",
+            "kind": null,
+            "package": null,
+            "rule": "outside_combination",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\AbstractQuery",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/AbstractQuery.rs",
+            "rust_path": "doctrust_orm::AbstractQuery::AbstractQuery",
+            "methods": [
+                {
+                    "php": "execute",
+                    "rust": "execute",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "execute",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "parameters",
+                                "type": "Doctrine\\Common\\Collections\\ArrayCollection|array|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "hydrationMode",
+                                "type": "string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getOneOrNullResult",
+                    "rust": "getOneOrNullResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getOneOrNullResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "hydrationMode",
+                                "type": "string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getResult",
+                    "rust": "getResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "hydrationMode",
+                                "type": "string|int",
+                                "optional": true,
+                                "default": "1",
+                                "default_constant": "self::HYDRATE_OBJECT",
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getSingleScalarResult",
+                    "rust": "getSingleScalarResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getSingleScalarResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "setHint",
+                    "rust": "setHint",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "setHint",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "name",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "value",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setParameter",
+                    "rust": "setParameter",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "setParameter",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "key",
+                                "type": "string|int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "value",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "type",
+                                "type": "Doctrine\\DBAL\\ParameterType|Doctrine\\DBAL\\ArrayParameterType|string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\EntityManagerInterface",
+            "kind": "interface",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/EntityManagerInterface.rs",
+            "rust_path": "doctrust_orm::EntityManagerInterface::EntityManagerInterface",
+            "methods": [
+                {
+                    "php": "clear",
+                    "rust": "clear",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManager",
+                    "signature": {
+                        "name": "clear",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "createNativeQuery",
+                    "rust": "createNativeQuery",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "createNativeQuery",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\NativeQuery",
+                        "parameters": [
+                            {
+                                "name": "sql",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "rsm",
+                                "type": "Doctrine\\ORM\\Query\\ResultSetMapping",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "createQuery",
+                    "rust": "createQuery",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "createQuery",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query",
+                        "parameters": [
+                            {
+                                "name": "dql",
+                                "type": "string",
+                                "optional": true,
+                                "default": "''",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "find",
+                    "rust": "find",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "find",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "?object",
+                        "parameters": [
+                            {
+                                "name": "className",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "id",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "lockMode",
+                                "type": "Doctrine\\DBAL\\LockMode|int|null",
+                                "optional": true,
+                                "default": "Doctrine\\DBAL\\LockMode::NONE",
+                                "default_constant": "Doctrine\\DBAL\\LockMode::NONE",
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "lockVersion",
+                                "type": "?int",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "flush",
+                    "rust": "flush",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManager",
+                    "signature": {
+                        "name": "flush",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "getClassMetadata",
+                    "rust": "getClassMetadata",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "getClassMetadata",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+                        "parameters": [
+                            {
+                                "name": "className",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getConnection",
+                    "rust": "getConnection",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "getConnection",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\DBAL\\Connection",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "getFilters",
+                    "rust": "getFilters",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "getFilters",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\FilterCollection",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "getMetadataFactory",
+                    "rust": "getMetadataFactory",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "getMetadataFactory",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Mapping\\ClassMetadataFactory",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "getRepository",
+                    "rust": "getRepository",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "getRepository",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\EntityRepository",
+                        "parameters": [
+                            {
+                                "name": "className",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getUnitOfWork",
+                    "rust": "getUnitOfWork",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "getUnitOfWork",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\UnitOfWork",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "persist",
+                    "rust": "persist",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManager",
+                    "signature": {
+                        "name": "persist",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": [
+                            {
+                                "name": "object",
+                                "type": "object",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "refresh",
+                    "rust": "refresh",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "nullable",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "refresh",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": [
+                            {
+                                "name": "object",
+                                "type": "object",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "lockMode",
+                                "type": "Doctrine\\DBAL\\LockMode|int|null",
+                                "optional": true,
+                                "default": "Doctrine\\DBAL\\LockMode::NONE",
+                                "default_constant": "Doctrine\\DBAL\\LockMode::NONE",
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "remove",
+                    "rust": "remove",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\ObjectManager",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityManager",
+                    "signature": {
+                        "name": "remove",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": [
+                            {
+                                "name": "object",
+                                "type": "object",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "wrapInTransaction",
+                    "rust": "wrapInTransaction",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityManagerInterface",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityManagerInterface",
+                    "signature": {
+                        "name": "wrapInTransaction",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": true,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "func",
+                                "type": "callable",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\EntityNotFoundException",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/EntityNotFoundException.rs",
+            "rust_path": "doctrust_orm::EntityNotFoundException::EntityNotFoundException",
+            "methods": [
+                {
+                    "php": "getCode",
+                    "rust": null,
+                    "rule": "runtime",
+                    "declaring_class": "Exception",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\EntityRepository",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/EntityRepository.rs",
+            "rust_path": "doctrust_orm::EntityRepository::EntityRepository",
+            "methods": [
+                {
+                    "php": "count",
+                    "rust": "count",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityRepository",
+                    "signature": {
+                        "name": "count",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "int",
+                        "parameters": [
+                            {
+                                "name": "criteria",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "find",
+                    "rust": "find",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityRepository",
+                    "signature": {
+                        "name": "find",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "?object",
+                        "parameters": [
+                            {
+                                "name": "id",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "lockMode",
+                                "type": "Doctrine\\DBAL\\LockMode|int|null",
+                                "optional": true,
+                                "default": "Doctrine\\DBAL\\LockMode::NONE",
+                                "default_constant": "Doctrine\\DBAL\\LockMode::NONE",
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "lockVersion",
+                                "type": "?int",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "findAll",
+                    "rust": "findAll",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\EntityRepository",
+                    "signature": {
+                        "name": "findAll",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "findBy",
+                    "rust": "findBy",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityRepository",
+                    "signature": {
+                        "name": "findBy",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": [
+                            {
+                                "name": "criteria",
+                                "type": "array",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "orderBy",
+                                "type": "?array",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "limit",
+                                "type": "?int",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "offset",
+                                "type": "?int",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "findOneBy",
+                    "rust": "findOneBy",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\EntityRepository",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\EntityRepository",
+                    "signature": {
+                        "name": "findOneBy",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "?object",
+                        "parameters": [
+                            {
+                                "name": "criteria",
+                                "type": "array",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "orderBy",
+                                "type": "?array",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Event\\PostFlushEventArgs",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Event/PostFlushEventArgs.rs",
+            "rust_path": "doctrust_orm::Event::PostFlushEventArgs::PostFlushEventArgs",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Event\\PrePersistEventArgs",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Event/PrePersistEventArgs.rs",
+            "rust_path": "doctrust_orm::Event::PrePersistEventArgs::PrePersistEventArgs",
+            "methods": [
+                {
+                    "php": "getObject",
+                    "rust": "getObject",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\Event\\LifecycleEventArgs",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Event\\PreUpdateEventArgs",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Event/PreUpdateEventArgs.rs",
+            "rust_path": "doctrust_orm::Event::PreUpdateEventArgs::PreUpdateEventArgs",
+            "methods": [
+                {
+                    "php": "getObject",
+                    "rust": "getObject",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\Event\\LifecycleEventArgs",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                },
+                {
+                    "php": "getObjectManager",
+                    "rust": "getObjectManager",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\Event\\LifecycleEventArgs",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Events",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Events.rs",
+            "rust_path": "doctrust_orm::Events::Events",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/ClassMetadata.rs",
+            "rust_path": "doctrust_orm::Mapping::ClassMetadata::ClassMetadata",
+            "methods": [
+                {
+                    "php": "getColumnNames",
+                    "rust": "getColumnNames",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+                    "signature": {
+                        "name": "getColumnNames",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": [
+                            {
+                                "name": "fieldNames",
+                                "type": "?array",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getReflectionClass",
+                    "rust": "getReflectionClass",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Mapping\\ClassMetadata",
+                    "signature": {
+                        "name": "getReflectionClass",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "ReflectionClass",
+                        "parameters": []
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\ClassMetadataFactory",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/ClassMetadataFactory.rs",
+            "rust_path": "doctrust_orm::Mapping::ClassMetadataFactory::ClassMetadataFactory",
+            "methods": [
+                {
+                    "php": "getAllMetadata",
+                    "rust": "getAllMetadata",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\Persistence\\Mapping\\AbstractClassMetadataFactory",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": null,
+                    "signature": null
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Column",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/Column.rs",
+            "rust_path": "doctrust_orm::Mapping::Column::Column",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Entity",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/Entity.rs",
+            "rust_path": "doctrust_orm::Mapping::Entity::Entity",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\GeneratedValue",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/GeneratedValue.rs",
+            "rust_path": "doctrust_orm::Mapping::GeneratedValue::GeneratedValue",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Id",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/Id.rs",
+            "rust_path": "doctrust_orm::Mapping::Id::Id",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Index",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/Index.rs",
+            "rust_path": "doctrust_orm::Mapping::Index::Index",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\JoinColumn",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/JoinColumn.rs",
+            "rust_path": "doctrust_orm::Mapping::JoinColumn::JoinColumn",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\ManyToOne",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/ManyToOne.rs",
+            "rust_path": "doctrust_orm::Mapping::ManyToOne::ManyToOne",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\OneToMany",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/OneToMany.rs",
+            "rust_path": "doctrust_orm::Mapping::OneToMany::OneToMany",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\Table",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/Table.rs",
+            "rust_path": "doctrust_orm::Mapping::Table::Table",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Mapping\\UniqueConstraint",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Mapping/UniqueConstraint.rs",
+            "rust_path": "doctrust_orm::Mapping::UniqueConstraint::UniqueConstraint",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\NativeQuery",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/NativeQuery.rs",
+            "rust_path": "doctrust_orm::NativeQuery::NativeQuery",
+            "methods": [
+                {
+                    "php": "getResult",
+                    "rust": "getResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "hydrationMode",
+                                "type": "string|int",
+                                "optional": true,
+                                "default": "1",
+                                "default_constant": "self::HYDRATE_OBJECT",
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getSingleScalarResult",
+                    "rust": "getSingleScalarResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getSingleScalarResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "setParameter",
+                    "rust": "setParameter",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "setParameter",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "key",
+                                "type": "string|int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "value",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "type",
+                                "type": "Doctrine\\DBAL\\ParameterType|Doctrine\\DBAL\\ArrayParameterType|string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setParameters",
+                    "rust": "setParameters",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "setParameters",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "parameters",
+                                "type": "Doctrine\\Common\\Collections\\ArrayCollection|array",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\NonUniqueResultException",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/NonUniqueResultException.rs",
+            "rust_path": "doctrust_orm::NonUniqueResultException::NonUniqueResultException",
+            "methods": [
+                {
+                    "php": "__construct",
+                    "rust": "new",
+                    "rule": "runtime",
+                    "declaring_class": "Doctrine\\ORM\\NonUniqueResultException",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "nullable",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\NonUniqueResultException",
+                    "signature": {
+                        "name": "__construct",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": null,
+                        "parameters": [
+                            {
+                                "name": "message",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Query.rs",
+            "rust_path": "doctrust_orm::Query::Query",
+            "methods": [
+                {
+                    "php": "execute",
+                    "rust": "execute",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "execute",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "parameters",
+                                "type": "Doctrine\\Common\\Collections\\ArrayCollection|array|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "hydrationMode",
+                                "type": "string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getArrayResult",
+                    "rust": "getArrayResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getArrayResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "getOneOrNullResult",
+                    "rust": "getOneOrNullResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getOneOrNullResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "hydrationMode",
+                                "type": "string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getResult",
+                    "rust": "getResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "optional",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": [
+                            {
+                                "name": "hydrationMode",
+                                "type": "string|int",
+                                "optional": true,
+                                "default": "1",
+                                "default_constant": "self::HYDRATE_OBJECT",
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getSingleColumnResult",
+                    "rust": "getSingleColumnResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getSingleColumnResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "getSingleScalarResult",
+                    "rust": "getSingleScalarResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "getSingleScalarResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "mixed",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "setFirstResult",
+                    "rust": "setFirstResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query",
+                    "signature": {
+                        "name": "setFirstResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "self",
+                        "parameters": [
+                            {
+                                "name": "firstResult",
+                                "type": "int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setMaxResults",
+                    "rust": "setMaxResults",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query",
+                    "signature": {
+                        "name": "setMaxResults",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "self",
+                        "parameters": [
+                            {
+                                "name": "maxResults",
+                                "type": "?int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setParameter",
+                    "rust": "setParameter",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\AbstractQuery",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\AbstractQuery",
+                    "signature": {
+                        "name": "setParameter",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "key",
+                                "type": "string|int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "value",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "type",
+                                "type": "Doctrine\\DBAL\\ParameterType|Doctrine\\DBAL\\ArrayParameterType|string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\QueryBuilder",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/QueryBuilder.rs",
+            "rust_path": "doctrust_orm::QueryBuilder::QueryBuilder",
+            "methods": [
+                {
+                    "php": "addGroupBy",
+                    "rust": "addGroupBy",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional",
+                        "static_return",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "addGroupBy",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "groupBy",
+                                "type": "string",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "addOrderBy",
+                    "rust": "addOrderBy",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "addOrderBy",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "sort",
+                                "type": "Doctrine\\ORM\\Query\\Expr\\OrderBy|string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "order",
+                                "type": "SortDirection|string|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "addSelect",
+                    "rust": "addSelect",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "optional",
+                        "static_return",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "addSelect",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "select",
+                                "type": "mixed",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "andWhere",
+                    "rust": "andWhere",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "optional",
+                        "static_return",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "andWhere",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "where",
+                                "type": "mixed",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "delete",
+                    "rust": "delete",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "nullable",
+                        "optional",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "delete",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "delete",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "alias",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "distinct",
+                    "rust": "distinct",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "optional",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "distinct",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "flag",
+                                "type": "bool",
+                                "optional": true,
+                                "default": "true",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "expr",
+                    "rust": "expr",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "expr",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\Expr",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "getQuery",
+                    "rust": "getQuery",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "getQuery",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query",
+                        "parameters": []
+                    }
+                },
+                {
+                    "php": "groupBy",
+                    "rust": "groupBy",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional",
+                        "static_return",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "groupBy",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "groupBy",
+                                "type": "string",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "innerJoin",
+                    "rust": "innerJoin",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "innerJoin",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "join",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "alias",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "conditionType",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "condition",
+                                "type": "Doctrine\\ORM\\Query\\Expr\\Composite|Doctrine\\ORM\\Query\\Expr\\Comparison|Doctrine\\ORM\\Query\\Expr\\Func|string|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "indexBy",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "join",
+                    "rust": "join",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "join",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "join",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "alias",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "conditionType",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "condition",
+                                "type": "Doctrine\\ORM\\Query\\Expr\\Composite|Doctrine\\ORM\\Query\\Expr\\Comparison|Doctrine\\ORM\\Query\\Expr\\Func|string|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "indexBy",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "leftJoin",
+                    "rust": "leftJoin",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "leftJoin",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "join",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "alias",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "conditionType",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "condition",
+                                "type": "Doctrine\\ORM\\Query\\Expr\\Composite|Doctrine\\ORM\\Query\\Expr\\Comparison|Doctrine\\ORM\\Query\\Expr\\Func|string|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "indexBy",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "orderBy",
+                    "rust": "orderBy",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "orderBy",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "sort",
+                                "type": "Doctrine\\ORM\\Query\\Expr\\OrderBy|string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "order",
+                                "type": "SortDirection|string|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "select",
+                    "rust": "select",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic",
+                        "optional",
+                        "static_return",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "select",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "select",
+                                "type": "mixed",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setFirstResult",
+                    "rust": "setFirstResult",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "setFirstResult",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "firstResult",
+                                "type": "?int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setMaxResults",
+                    "rust": "setMaxResults",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "setMaxResults",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "maxResults",
+                                "type": "?int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setParameter",
+                    "rust": "setParameter",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "static_return",
+                        "union"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "setParameter",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "key",
+                                "type": "string|int",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "value",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "type",
+                                "type": "Doctrine\\DBAL\\ParameterType|Doctrine\\DBAL\\ArrayParameterType|string|int|null",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "where",
+                    "rust": "r#where",
+                    "rule": "raw_identifier",
+                    "declaring_class": "Doctrine\\ORM\\QueryBuilder",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic",
+                        "optional",
+                        "static_return",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\QueryBuilder",
+                    "signature": {
+                        "name": "where",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "predicates",
+                                "type": "mixed",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Expr",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Query/Expr.rs",
+            "rust_path": "doctrust_orm::Query::Expr::Expr",
+            "methods": [
+                {
+                    "php": "andX",
+                    "rust": "andX",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional",
+                        "union",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\Expr",
+                    "signature": {
+                        "name": "andX",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\Expr\\Andx",
+                        "parameters": [
+                            {
+                                "name": "x",
+                                "type": "Doctrine\\ORM\\Query\\Expr\\Comparison|Doctrine\\ORM\\Query\\Expr\\Func|Doctrine\\ORM\\Query\\Expr\\Andx|Doctrine\\ORM\\Query\\Expr\\Orx|string",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "eq",
+                    "rust": "eq",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\Expr",
+                    "signature": {
+                        "name": "eq",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\Expr\\Comparison",
+                        "parameters": [
+                            {
+                                "name": "x",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "y",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "orX",
+                    "rust": "orX",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional",
+                        "union",
+                        "variadic"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\Expr",
+                    "signature": {
+                        "name": "orX",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\Expr\\Orx",
+                        "parameters": [
+                            {
+                                "name": "x",
+                                "type": "Doctrine\\ORM\\Query\\Expr\\Comparison|Doctrine\\ORM\\Query\\Expr\\Func|Doctrine\\ORM\\Query\\Expr\\Andx|Doctrine\\ORM\\Query\\Expr\\Orx|string",
+                                "optional": true,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": true,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Expr\\Join",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Query/Expr/Join.rs",
+            "rust_path": "doctrust_orm::Query::Expr::Join::Join",
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Expr\\Orx",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Query/Expr/Orx.rs",
+            "rust_path": "doctrust_orm::Query::Expr::Orx::Orx",
+            "methods": [
+                {
+                    "php": "add",
+                    "rust": "add",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Expr\\Base",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "dynamic",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\Expr\\Base",
+                    "signature": {
+                        "name": "add",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "arg",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\FilterCollection",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Query/FilterCollection.rs",
+            "rust_path": "doctrust_orm::Query::FilterCollection::FilterCollection",
+            "methods": [
+                {
+                    "php": "disable",
+                    "rust": "disable",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "signature": {
+                        "name": "disable",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                        "parameters": [
+                            {
+                                "name": "name",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "enable",
+                    "rust": "enable",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "signature": {
+                        "name": "enable",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                        "parameters": [
+                            {
+                                "name": "name",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "getFilter",
+                    "rust": "getFilter",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "signature": {
+                        "name": "getFilter",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                        "parameters": [
+                            {
+                                "name": "name",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "isEnabled",
+                    "rust": "isEnabled",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Query\\FilterCollection",
+                    "signature": {
+                        "name": "isEnabled",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "bool",
+                        "parameters": [
+                            {
+                                "name": "name",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Query/Filter/SQLFilter.rs",
+            "rust_path": "doctrust_orm::Query::Filter::SQLFilter::SQLFilter",
+            "methods": [
+                {
+                    "php": "getParameter",
+                    "rust": "getParameter",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                    "signature": {
+                        "name": "getParameter",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": true,
+                        "by_ref_return": false,
+                        "return_type": "string",
+                        "parameters": [
+                            {
+                                "name": "name",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "setParameter",
+                    "rust": "setParameter",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "dynamic",
+                        "nullable",
+                        "optional",
+                        "static_return"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\Filter\\SQLFilter",
+                    "signature": {
+                        "name": "setParameter",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": true,
+                        "by_ref_return": false,
+                        "return_type": "static",
+                        "parameters": [
+                            {
+                                "name": "name",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "value",
+                                "type": "mixed",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "type",
+                                "type": "?string",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Query/ResultSetMappingBuilder.rs",
+            "rust_path": "doctrust_orm::Query::ResultSetMappingBuilder::ResultSetMappingBuilder",
+            "methods": [
+                {
+                    "php": "__construct",
+                    "rust": "new",
+                    "rule": "runtime",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "allow_non_snake_case": false,
+                    "representation": [
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "signature": {
+                        "name": "__construct",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": null,
+                        "parameters": [
+                            {
+                                "name": "em",
+                                "type": "Doctrine\\ORM\\EntityManagerInterface",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": true
+                            },
+                            {
+                                "name": "defaultRenameMode",
+                                "type": "int",
+                                "optional": true,
+                                "default": "1",
+                                "default_constant": "self::COLUMN_RENAMING_NONE",
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": true
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "addJoinedEntityFromClassMetadata",
+                    "rust": "addJoinedEntityFromClassMetadata",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "signature": {
+                        "name": "addJoinedEntityFromClassMetadata",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": [
+                            {
+                                "name": "class",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "alias",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "parentAlias",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "relation",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "renamedColumns",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "renameMode",
+                                "type": "?int",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "addRootEntityFromClassMetadata",
+                    "rust": "addRootEntityFromClassMetadata",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "nullable",
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "signature": {
+                        "name": "addRootEntityFromClassMetadata",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": [
+                            {
+                                "name": "class",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "alias",
+                                "type": "string",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "renamedColumns",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            },
+                            {
+                                "name": "renameMode",
+                                "type": "?int",
+                                "optional": true,
+                                "default": "null",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "generateSelectClause",
+                    "rust": "generateSelectClause",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "allow_non_snake_case": true,
+                    "representation": [
+                        "optional"
+                    ],
+                    "signature_from": "Doctrine\\ORM\\Query\\ResultSetMappingBuilder",
+                    "signature": {
+                        "name": "generateSelectClause",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "string",
+                        "parameters": [
+                            {
+                                "name": "tableAliases",
+                                "type": "array",
+                                "optional": true,
+                                "default": "[]",
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\Tools\\SchemaTool",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/Tools/SchemaTool.rs",
+            "rust_path": "doctrust_orm::Tools::SchemaTool::SchemaTool",
+            "methods": [
+                {
+                    "php": "__construct",
+                    "rust": "new",
+                    "rule": "runtime",
+                    "declaring_class": "Doctrine\\ORM\\Tools\\SchemaTool",
+                    "allow_non_snake_case": false,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Tools\\SchemaTool",
+                    "signature": {
+                        "name": "__construct",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": null,
+                        "parameters": [
+                            {
+                                "name": "em",
+                                "type": "Doctrine\\ORM\\EntityManagerInterface",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": true
+                            }
+                        ]
+                    }
+                },
+                {
+                    "php": "createSchema",
+                    "rust": "createSchema",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\Tools\\SchemaTool",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\Tools\\SchemaTool",
+                    "signature": {
+                        "name": "createSchema",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "void",
+                        "parameters": [
+                            {
+                                "name": "classes",
+                                "type": "array",
+                                "optional": false,
+                                "default": null,
+                                "default_constant": null,
+                                "by_ref": false,
+                                "variadic": false,
+                                "promoted": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\ORM\\UnitOfWork",
+            "kind": "class",
+            "package": "doctrine/orm",
+            "rule": "mirrored",
+            "rust_target": "crates/orm/src/UnitOfWork.rs",
+            "rust_path": "doctrust_orm::UnitOfWork::UnitOfWork",
+            "methods": [
+                {
+                    "php": "getIdentityMap",
+                    "rust": "getIdentityMap",
+                    "rule": "kept",
+                    "declaring_class": "Doctrine\\ORM\\UnitOfWork",
+                    "allow_non_snake_case": true,
+                    "representation": [],
+                    "signature_from": "Doctrine\\ORM\\UnitOfWork",
+                    "signature": {
+                        "name": "getIdentityMap",
+                        "visibility": "public",
+                        "static": false,
+                        "abstract": false,
+                        "final": false,
+                        "by_ref_return": false,
+                        "return_type": "array",
+                        "parameters": []
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Doctrine\\Persistence\\ManagerRegistry",
+            "kind": "interface",
+            "package": "doctrine/persistence",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Persistence\\ObjectManager",
+            "kind": "interface",
+            "package": "doctrine/persistence",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Doctrine\\Persistence\\ObjectRepository",
+            "kind": "interface",
+            "package": "doctrine/persistence",
+            "rule": "php_dependency",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Symfony\\Bridge\\Doctrine\\Form\\Type\\EntityType",
+            "kind": null,
+            "package": null,
+            "rule": "outside_combination",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        },
+        {
+            "name": "Symfony\\Bridge\\Doctrine\\Validator\\Constraints\\UniqueEntity",
+            "kind": null,
+            "package": null,
+            "rule": "outside_combination",
+            "rust_target": null,
+            "rust_path": null,
+            "methods": []
+        }
+    ],
+    "collisions": []
+}
