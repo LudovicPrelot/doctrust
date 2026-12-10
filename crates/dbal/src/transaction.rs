@@ -154,6 +154,16 @@ impl<'c, S: Recover> Transaction<'c, S> {
         self.finished = true;
         Ok(())
     }
+
+    /// Chemin d'erreur : annule l'unité, attend la réponse du moteur et rend
+    /// l'erreur d'origine, à laquelle l'échec éventuel du rollback est joint
+    /// ([`DbError::cleanup`]). Un rollback non confirmé laisse la session à vérifier.
+    pub async fn rollback_after(self, error: DbError) -> DbError {
+        match self.rollback().await {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        }
+    }
 }
 
 impl<S: Recover> Drop for Transaction<'_, S> {

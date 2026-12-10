@@ -15,6 +15,8 @@
 //! du minuteur ; l'annulation est l'abandon du futur perdant.
 
 use crate::error::{DbError, DbErrorKind, Operation};
+use crate::transaction::Transaction;
+use crate::value::Platform;
 use crate::Driver::Connection::Connection as DriverConnection;
 use crate::Query::Query;
 use crate::Result::Result as DbalResult;
@@ -207,6 +209,19 @@ impl<C: Connector, T: Timer> Lease<'_, C, T> {
             }
             None => Err(DbError::new(Operation::Query, DbErrorKind::Timeout)),
         }
+    }
+}
+
+impl<C: Connector, T: Timer> Lease<'_, C, T> {
+    /// Ouvre une transaction sur la session empruntée. Lâchée sans finalisation,
+    /// elle signale la session ([`Recover::invalidate`]) : le pool l'annule par
+    /// [`Recover::reset`] avant tout nouvel emprunt, ou l'écarte.
+    pub async fn begin(
+        &mut self,
+        platform: Platform,
+    ) -> Result<Transaction<'_, C::Session>, DbError> {
+        let session = self.session.as_mut().expect("bail sans session");
+        Transaction::begin(session, platform).await
     }
 }
 
