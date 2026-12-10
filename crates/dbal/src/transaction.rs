@@ -54,7 +54,7 @@
 //! rollback ; elle signale sa session à remettre en état ([`Recover::invalidate`]) et
 //! le pool la vérifie avant tout nouvel emprunt.
 
-use crate::error::{DbError, DbErrorKind, Operation};
+use crate::error::{CommitOutcome, DbError, DbErrorKind, Operation};
 use crate::pool::Recover;
 use crate::value::Platform;
 use crate::Driver::Connection::Connection as DriverConnection;
@@ -122,6 +122,12 @@ impl<'c, S: Recover> Transaction<'c, S> {
     /// les écritures restent sous le contrôle de l'unité englobante. Refusé
     /// ([`DbErrorKind::TransactionState`]) si une unité imbriquée a été lâchée sans
     /// finalisation.
+    ///
+    /// `Ok` : validé. Un `COMMIT` de la transaction en échec porte son issue
+    /// ([`DbError::commit_outcome`]) : refusé par le moteur, la transaction est
+    /// annulée avec certitude et la session reste utilisable ; connexion perdue ou
+    /// délai dépassé, l'issue est inconnue et la session est invalidée. Aucun
+    /// `COMMIT` ni aucune écriture n'est relancé implicitement.
     pub async fn commit(mut self) -> Result<(), DbError> {
         if self.poisoned {
             return Err(DbError::new(
@@ -133,9 +139,23 @@ impl<'c, S: Recover> Transaction<'c, S> {
             0 => "COMMIT".to_owned(),
             depth => format!("RELEASE SAVEPOINT sp{depth}"),
         };
-        control(self.session, self.platform, Operation::Commit, &sql).await?;
-        self.finished = true;
-        Ok(())
+        match control(self.session, self.platform, Operation::Commit, &sql).await {
+            Ok(()) => {
+                self.finished = true;
+                Ok(())
+            }
+            Err(error) if self.depth == 0 => {
+                let outcome = match error.kind() {
+                    DbErrorKind::ConnectionLost | DbErrorKind::Timeout => CommitOutcome::Unknown,
+                    _ => CommitOutcome::RolledBack,
+                };
+                // Annulée avec certitude : plus de transaction ouverte. Issue
+                // inconnue : la garde invalide la session.
+                self.finished = outcome == CommitOutcome::RolledBack;
+                Err(error.with_commit_outcome(outcome))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Annule la transaction (`ROLLBACK`) ou les seules écritures du savepoint

@@ -1,8 +1,11 @@
 //! Faux pilote étroit du contrat DBAL (docs/moteur-rust.md § R2.2 et R2.4).
 //!
 //! Une session répond à chaque SQL par un script : nombre de lignes affectées, suite
-//! d'étapes de flux (ligne, lecture lente, échec) ou échec. Un flux abandonné avant sa
-//! fin marque sa session à remettre en état.
+//! d'étapes de flux (ligne, lecture lente, échec), échec ou exécution bloquée. Un flux
+//! abandonné avant sa fin marque sa session à remettre en état. Les instructions de
+//! transaction et de savepoint sont intégrées et les écritures `INSERT` suivies par
+//! cadre ; un script les remplace pour injecter un échec (connexion perdue comprise).
+//! Le connecteur et le minuteur synthétiques servent le pool.
 
 #![allow(dead_code)]
 
@@ -101,6 +104,8 @@ impl FakeSession {
         };
         match &script {
             Script::Fail(DbErrorKind::ConnectionLost) => self.broken = true,
+            // Un COMMIT refusé par le moteur annule la transaction (PostgreSQL).
+            Script::Fail(_) if sql == "COMMIT" => self.frames.clear(),
             Script::Affected(_) if sql.starts_with("INSERT") => match self.frames.last_mut() {
                 Some((_, writes)) => writes.push(sql),
                 None => self.committed.push(sql),

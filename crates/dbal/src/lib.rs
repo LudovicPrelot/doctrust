@@ -41,7 +41,8 @@ pub mod value;
 
 pub use decimal::Decimal;
 pub use error::{
-    ColumnError, ConversionError, ConversionErrorKind, DbError, DbErrorKind, Operation, QueryError,
+    ColumnError, CommitOutcome, ConversionError, ConversionErrorKind, DbError, DbErrorKind,
+    Operation, QueryError,
 };
 pub use row::{Column, Row};
 pub use value::{Platform, Typed, Value, ValueType};

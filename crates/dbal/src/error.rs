@@ -204,6 +204,28 @@ pub enum DbErrorKind {
     TransactionState,
 }
 
+impl DbErrorKind {
+    /// Erreur transitoire : une nouvelle tentative de la transaction entière peut
+    /// réussir. Le contrat ne relance jamais implicitement une écriture ; le retry
+    /// documenté porte sur une transaction entière dont l'échec est établi et dont
+    /// les effets externes sont rejouables. Une connexion perdue n'est pas
+    /// transitoire : l'effet de l'opération n'est pas établi.
+    pub fn is_transient(self) -> bool {
+        matches!(self, Self::SerializationFailure | Self::Deadlock)
+    }
+}
+
+/// Issue d'un `COMMIT` en échec ; un `commit` qui rend `Ok` est validé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommitOutcome {
+    /// Le moteur a refusé la validation : la transaction est annulée avec certitude.
+    RolledBack,
+    /// La connexion est tombée pendant le `COMMIT` : la transaction a pu être
+    /// validée ou non. La session est invalidée ; l'état se vérifie dans une
+    /// nouvelle connexion.
+    Unknown,
+}
+
 /// Erreur d'une opération du contrat DBAL.
 ///
 /// Elle porte l'opération, une catégorie portable, le code moteur éventuel, la
@@ -217,6 +239,7 @@ pub struct DbError {
     code: Option<String>,
     source: Option<Box<dyn std::error::Error + Send + Sync>>,
     cleanup: Option<Box<DbError>>,
+    commit_outcome: Option<CommitOutcome>,
 }
 
 impl DbError {
@@ -227,7 +250,25 @@ impl DbError {
             code: None,
             source: None,
             cleanup: None,
+            commit_outcome: None,
         }
+    }
+
+    /// Même erreur, avec l'issue du `COMMIT` qui l'a produite.
+    pub fn with_commit_outcome(mut self, outcome: CommitOutcome) -> Self {
+        self.commit_outcome = Some(outcome);
+        self
+    }
+
+    /// Issue d'un `COMMIT` envoyé puis en échec ; `None` si aucun `COMMIT` n'a été
+    /// envoyé (refus préalable, autre opération).
+    pub fn commit_outcome(&self) -> Option<CommitOutcome> {
+        self.commit_outcome
+    }
+
+    /// Voir [`DbErrorKind::is_transient`].
+    pub fn is_transient(&self) -> bool {
+        self.kind.is_transient()
     }
 
     /// Même erreur, causée par `source`.
@@ -276,6 +317,9 @@ impl fmt::Display for DbError {
         write!(f, "échec de {:?} ({:?})", self.operation, self.kind)?;
         if let Some(code) = &self.code {
             write!(f, ", code {code}")?;
+        }
+        if let Some(outcome) = self.commit_outcome {
+            write!(f, ", issue du commit : {outcome:?}")?;
         }
         if let Some(cleanup) = &self.cleanup {
             write!(f, " ; nettoyage : {cleanup}")?;
