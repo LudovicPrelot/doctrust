@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doctrust.invalid/contracts/fixtures/dataset.schema.json",
+  "title": "Jeu de données synthétique Doctrust (docs/reference-php-et-memoire.md § X1.1)",
+  "description": "Schéma SQL par dialecte, état initial explicite et généré de façon déterministe, modèle d'entités pour l'ORM. Les valeurs suivent les conventions de case.schema.json.",
+  "type": "object",
+  "required": ["schema_version", "id", "description", "dialects", "tables", "initial_state"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z]+(-[a-z0-9]+)*-v[0-9]+$"},
+    "description": {"type": "string", "minLength": 10},
+    "dialects": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "sqlite": {"$ref": "#/$defs/dialect"},
+        "postgres": {"$ref": "#/$defs/dialect"}
+      }
+    },
+    "tables": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "case.schema.json#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/table"}
+    },
+    "initial_state": {
+      "type": "object",
+      "propertyNames": {"$ref": "case.schema.json#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/table_rows"}
+    },
+    "generate": {"type": "array", "items": {"$ref": "#/$defs/generator"}},
+    "entities": {
+      "type": "object",
+      "propertyNames": {"$ref": "case.schema.json#/$defs/entity_name"},
+      "additionalProperties": {"$ref": "#/$defs/entity"}
+    }
+  },
+  "$defs": {
+    "dialect": {
+      "type": "object",
+      "required": ["schema"],
+      "additionalProperties": false,
+      "properties": {
+        "connection_setup": {"description": "Instructions jouées à l'ouverture de chaque connexion.", "type": "array", "items": {"type": "string", "minLength": 1}},
+        "schema": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "after_initial_state": {"description": "Instructions jouées après le chargement de l'état initial (séquences).", "type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": ["columns", "primary_key"],
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "case.schema.json#/$defs/name"},
+          "additionalProperties": {
+            "type": "object",
+            "required": ["type", "nullable"],
+            "additionalProperties": false,
+            "properties": {
+              "type": {"$ref": "case.schema.json#/$defs/value_type"},
+              "nullable": {"type": "boolean"},
+              "generated": {"type": "boolean"},
+              "references": {"type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"}
+            }
+          }
+        },
+        "primary_key": {"type": "array", "minItems": 1, "items": {"$ref": "case.schema.json#/$defs/name"}},
+        "indexes": {"type": "array", "items": {"type": "array", "minItems": 1, "items": {"$ref": "case.schema.json#/$defs/name"}}}
+      }
+    },
+    "table_rows": {
+      "type": "object",
+      "required": ["columns", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "columns": {"type": "array", "minItems": 1, "items": {"$ref": "case.schema.json#/$defs/name"}},
+        "values": {"type": "array", "items": {"type": "array", "items": {"$ref": "case.schema.json#/$defs/value"}}}
+      }
+    },
+    "generator": {
+      "description": "Lignes générées sans hasard : la ligne i (à partir de 0) prend value, from + i × step, ou cycle[i mod n].",
+      "type": "object",
+      "required": ["table", "count", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "table": {"$ref": "case.schema.json#/$defs/name"},
+        "count": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "columns": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "oneOf": [
+              {"type": "object", "required": ["value"], "additionalProperties": false, "properties": {"value": {"$ref": "case.schema.json#/$defs/value"}}},
+              {"type": "object", "required": ["from"], "additionalProperties": false, "properties": {"from": {"type": "integer"}, "step": {"type": "integer"}}},
+              {"type": "object", "required": ["cycle"], "additionalProperties": false, "properties": {"cycle": {"type": "array", "minItems": 1, "items": {"$ref": "case.schema.json#/$defs/value"}}}},
+              {"type": "object", "required": ["format"], "additionalProperties": false, "properties": {"format": {"type": "string", "pattern": "\\{i\\}"}}}
+            ]
+          }
+        }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "required": ["table", "id", "fields"],
+      "additionalProperties": false,
+      "properties": {
+        "table": {"$ref": "case.schema.json#/$defs/name"},
+        "id": {"$ref": "case.schema.json#/$defs/name"},
+        "fields": {"type": "object", "additionalProperties": {"$ref": "case.schema.json#/$defs/name"}},
+        "to_one": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["entity", "column", "optional"],
+            "additionalProperties": false,
+            "properties": {
+              "entity": {"$ref": "case.schema.json#/$defs/entity_name"},
+              "column": {"$ref": "case.schema.json#/$defs/name"},
+              "optional": {"type": "boolean"}
+            }
+          }
+        },
+        "to_many": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["entity", "mapped_by", "order_by"],
+            "additionalProperties": false,
+            "properties": {
+              "entity": {"$ref": "case.schema.json#/$defs/entity_name"},
+              "mapped_by": {"$ref": "case.schema.json#/$defs/name"},
+              "order_by": {"type": "array", "minItems": 1, "items": {"$ref": "case.schema.json#/$defs/name"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

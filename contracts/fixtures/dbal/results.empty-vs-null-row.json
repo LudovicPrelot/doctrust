@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "dbal.results.empty-vs-null-row",
+  "layer": "dbal",
+  "title": "Un résultat vide n'a aucune ligne alors qu'une ligne de champs nuls en a une",
+  "covers": ["empty-result"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, {"null": "text"}], "expect": {"affected": 1}},
+    {"op": "query", "sql": "SELECT label FROM ledger_entry WHERE id = ? ORDER BY id", "params": [2], "expect": {"rows": {"order": "sequence", "columns": ["label"], "values": []}}},
+    {"op": "query", "sql": "SELECT label FROM ledger_entry WHERE id = ? ORDER BY id", "params": [1], "expect": {"rows": {"order": "sequence", "columns": ["label"], "values": [[{"null": "text"}]]}}}
+  ]
+}

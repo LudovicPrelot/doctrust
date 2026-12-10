@@ -1,0 +1,16 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.unit-of-work.flush-error-partial",
+  "title": "Un flush qui échoue après une première écriture ne laisse rien de visible hors de la transaction",
+  "covers": ["flush-error-partial"],
+  "requires": ["orm", "transactions"],
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "persist", "entity": "Customer", "values": {"id": 4, "name": "Dora Nouvelle"}, "save_as": "dora"},
+    {"op": "persist", "entity": "Customer", "values": {"id": 1, "name": "Alice Doublon"}, "save_as": "duplicate"},
+    {"op": "flush", "note": "Insertion de 4 réussie, puis doublon de 1.", "expect": {"writes": 1, "error": {"category": "constraint_violation", "constraint": "unique", "phase": "flush", "sql_state": {"postgres": "23505"}, "engine_code": {"sqlite": "SQLITE_CONSTRAINT_PRIMARYKEY"}}}},
+    {"op": "query", "connection": "observer", "sql": "SELECT id FROM customer ORDER BY id", "note": "Hors de la transaction : aucune validation partielle.", "expect": {"rows": {"order": "sequence", "columns": ["id"], "values": [[1], [2], [3]]}}},
+    {"op": "rollback", "expect": {"depth": 0}},
+    {"op": "state", "expect": {"state": {"customer": {"order": "sequence", "columns": ["id", "name"], "values": [[1, "Alice Synthétique"], [2, "Bruno Sans-Commande"], [3, "Chloé Volume"]]}}}}
+  ]
+}

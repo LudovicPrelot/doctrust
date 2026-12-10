@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "dbal.savepoint.two-levels",
+  "layer": "dbal",
+  "title": "Un savepoint libéré rejoint son parent et part avec lui quand le parent est annulé",
+  "covers": ["nested-savepoints"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": ["transactions", "savepoints"],
+  "seed": 1,
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "un"], "expect": {"affected": 1}},
+    {"op": "savepoint", "name": "outer", "expect": {"depth": 2}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [2, "deux"], "expect": {"affected": 1}},
+    {"op": "savepoint", "name": "inner", "expect": {"depth": 3}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [3, "trois"], "expect": {"affected": 1}},
+    {"op": "release_savepoint", "name": "inner", "expect": {"depth": 2}},
+    {"op": "rollback_savepoint", "name": "outer", "expect": {"depth": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [4, "quatre"], "expect": {"affected": 1}},
+    {"op": "commit", "expect": {"depth": 0, "commit_outcome": "committed"}},
+    {"op": "state", "expect": {"state": {"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": [[1, "un"], [4, "quatre"]]}}}}
+  ]
+}

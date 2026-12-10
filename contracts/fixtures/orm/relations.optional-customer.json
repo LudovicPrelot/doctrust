@@ -1,0 +1,11 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.relations.optional-customer",
+  "title": "Une clé étrangère facultative nulle se lit comme absence de lien",
+  "covers": ["optional-foreign-key"],
+  "requires": ["orm"],
+  "operations": [
+    {"op": "find", "entity": "SalesOrder", "id": 12, "expect": {"entity": {"type": "SalesOrder", "fields": {"id": 12, "amount_minor": 990, "customer": null}}}},
+    {"op": "find", "entity": "SalesOrder", "id": 10, "expect": {"entity": {"type": "SalesOrder", "fields": {"id": 10, "customer": {"id": 1}}}}}
+  ]
+}

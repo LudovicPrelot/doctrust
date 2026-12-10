@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "ledger-v1",
+  "description": "Journal synthétique à clé primaire explicite, vide au départ : chaque cas y écrit ses propres lignes.",
+  "dialects": {
+    "sqlite": {
+      "schema": [
+        "CREATE TABLE ledger_entry (id INTEGER PRIMARY KEY, label TEXT NULL)"
+      ]
+    },
+    "postgres": {
+      "schema": [
+        "CREATE TABLE ledger_entry (id BIGINT PRIMARY KEY, label TEXT NULL)"
+      ]
+    }
+  },
+  "tables": {
+    "ledger_entry": {
+      "columns": {
+        "id": {"type": "integer", "nullable": false},
+        "label": {"type": "text", "nullable": true}
+      },
+      "primary_key": ["id"]
+    }
+  },
+  "initial_state": {}
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.unit-of-work.modified-values",
+  "title": "Seules les valeurs réellement modifiées sont écrites au flush",
+  "covers": ["modified-values"],
+  "requires": ["orm", "transactions"],
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "find", "entity": "Customer", "id": 2, "save_as": "bruno"},
+    {"op": "modify", "ref": "bruno", "values": {"name": "Bruno Modifié"}},
+    {"op": "find", "entity": "Customer", "id": 1, "save_as": "alice"},
+    {"op": "modify", "ref": "alice", "values": {"name": "Alice Synthétique"}, "note": "Même valeur : pas d'écriture."},
+    {"op": "flush", "expect": {"writes": 1}},
+    {"op": "commit", "expect": {"depth": 0, "commit_outcome": "committed"}},
+    {"op": "state", "expect": {"state": {"customer": {"order": "sequence", "columns": ["id", "name"], "values": [[1, "Alice Synthétique"], [2, "Bruno Modifié"], [3, "Chloé Volume"]]}}}}
+  ]
+}

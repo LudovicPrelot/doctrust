@@ -89,3 +89,9 @@ jobs:
         run: cargo test --locked --workspace
       - name: check-map
         run: ${{ matrix.python }} -I tools/compat/check-map.py --root .
+      # X1.1 (docs/reference-php-et-memoire.md) : le corpus de conformité est validé
+      # avant toute exécution, sous Linux et sous Windows (fins de ligne, chemins).
+      - name: Tests du validateur de fixtures
+        run: ${{ matrix.python }} -I tools/fixtures/tests/test_validate.py
+      - name: Validation des fixtures
+        run: ${{ matrix.python }} -I tools/fixtures/validate.py --root .

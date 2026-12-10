@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doctrust.invalid/contracts/fixtures/case.schema.json",
+  "title": "Cas de conformité Doctrust (docs/reference-php-et-memoire.md § X1.1)",
+  "description": "Un cas fixe la sémantique du produit et son résultat attendu : jeu de données, moteurs, capacités, graine, opérations et attentes à chaque point d'observation. « integer » désigne un entier JSON écrit sans partie fractionnaire ; « number » seul désigne un flottant. Conventions de valeurs : contracts/fixtures/README.md.",
+  "type": "object",
+  "required": ["schema_version", "id", "layer", "title", "covers", "fixture", "engines", "requires", "seed", "operations"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^(dbal|orm)(\\.[a-z0-9]+(-[a-z0-9]+)*){2,}$"},
+    "layer": {"enum": ["dbal", "orm"]},
+    "title": {"type": "string", "minLength": 10},
+    "covers": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/tag"}},
+    "fixture": {"type": "string", "pattern": "^[a-z]+(-[a-z0-9]+)*-v[0-9]+$"},
+    "engines": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/engine"}},
+    "requires": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/capability"}},
+    "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "initial_state": {"$ref": "#/$defs/state"},
+    "operations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/operation"}}
+  },
+  "$defs": {
+    "tag": {"type": "string", "pattern": "^[a-z]+(-[a-z0-9]+)*$"},
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "entity_name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+    "engine": {"enum": ["sqlite", "postgres"]},
+    "capability": {"enum": ["transactions", "savepoints", "returning", "deferred-constraints", "fault-injection", "orm"]},
+    "value_type": {"enum": ["boolean", "integer", "float", "text", "bytes", "decimal", "date", "uuid"]},
+    "safe_integer": {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
+    "value": {
+      "description": "Valeur canonique : booléen, texte, entier sûr, flottant, ou objet typé à une seule clé.",
+      "oneOf": [
+        {"type": "boolean"},
+        {"type": "string"},
+        {"$ref": "#/$defs/safe_integer"},
+        {"type": "number", "not": {"type": "integer"}},
+        {"type": "object", "required": ["null"], "additionalProperties": false, "properties": {"null": {"$ref": "#/$defs/value_type"}}},
+        {"type": "object", "required": ["integer"], "additionalProperties": false, "properties": {"integer": {"type": "string", "pattern": "^-?[1-9][0-9]*$"}}},
+        {"type": "object", "required": ["decimal"], "additionalProperties": false, "properties": {"decimal": {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$"}}},
+        {"type": "object", "required": ["bytes"], "additionalProperties": false, "properties": {"bytes": {"type": "string", "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"}}},
+        {"type": "object", "required": ["date"], "additionalProperties": false, "properties": {"date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}}},
+        {"type": "object", "required": ["float"], "additionalProperties": false, "properties": {"float": {"enum": ["NaN", "Infinity", "-Infinity", "-0"]}}}
+      ]
+    },
+    "param": {
+      "oneOf": [
+        {"$ref": "#/$defs/value"},
+        {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"$ref": "#/$defs/name"}}}
+      ]
+    },
+    "sql": {
+      "description": "SQL portable à marqueurs positionnels « ? » (le lanceur les traduit en $n pour PostgreSQL), ou un texte par moteur du cas.",
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {"type": "object", "minProperties": 1, "additionalProperties": false, "properties": {"sqlite": {"type": "string", "minLength": 1}, "postgres": {"type": "string", "minLength": 1}}}
+      ]
+    },
+    "rows": {
+      "description": "Lignes attendues : « sequence » compare l'ordre (ORDER BY contractuel), « multiset » compare sans ordre en gardant les doublons.",
+      "type": "object",
+      "required": ["order", "columns", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "order": {"enum": ["sequence", "multiset"]},
+        "columns": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "values": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/value"}}}
+      }
+    },
+    "state": {
+      "description": "État des tables, lu depuis une connexion neuve hors de toute transaction.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/rows"}
+    },
+    "error": {
+      "type": "object",
+      "required": ["category", "phase"],
+      "additionalProperties": false,
+      "properties": {
+        "category": {"enum": ["timeout", "driver", "bound_exceeded", "connection_lost", "constraint_violation", "serialization_failure", "deadlock", "transaction_state", "stale_handle", "not_found"]},
+        "constraint": {"enum": ["unique", "foreign_key", "not_null", "check"]},
+        "phase": {"enum": ["acquire", "execute", "query", "fetch", "reset", "begin", "commit", "rollback", "savepoint", "flush", "access"]},
+        "sql_state": {"type": "object", "minProperties": 1, "additionalProperties": false, "properties": {"postgres": {"type": "string", "pattern": "^[0-9A-Z]{5}$"}}},
+        "engine_code": {"type": "object", "minProperties": 1, "additionalProperties": false, "properties": {"sqlite": {"type": "string", "pattern": "^SQLITE_[A-Z_]+$"}}},
+        "transient": {"type": "boolean"}
+      }
+    },
+    "related": {
+      "description": "Entité liée par sa clé, ou absence de lien (null).",
+      "oneOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"$ref": "#/$defs/name"}}},
+        {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": {"$ref": "#/$defs/value"}}}
+      ]
+    },
+    "field_observation": {
+      "description": "Valeur chargée, lien observé, ou champ non chargé. Un champ absent de l'observation n'est pas observé.",
+      "oneOf": [
+        {"$ref": "#/$defs/value"},
+        {"$ref": "#/$defs/related"},
+        {"type": "object", "required": ["unloaded"], "additionalProperties": false, "properties": {"unloaded": {"enum": ["relation", "collection"]}}}
+      ]
+    },
+    "entity": {
+      "type": "object",
+      "required": ["type", "fields"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"$ref": "#/$defs/entity_name"},
+        "fields": {"type": "object", "additionalProperties": {"$ref": "#/$defs/field_observation"}}
+      }
+    },
+    "ids": {
+      "type": "object",
+      "required": ["order", "ids"],
+      "additionalProperties": false,
+      "properties": {
+        "order": {"enum": ["sequence", "multiset"]},
+        "ids": {"type": "array", "items": {"$ref": "#/$defs/value"}},
+        "loaded": {"type": "boolean"}
+      }
+    },
+    "expect": {
+      "description": "Attentes au point d'observation qui suit l'opération.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "affected": {"type": "integer", "minimum": 0},
+        "rows": {"$ref": "#/$defs/rows"},
+        "error": {"$ref": "#/$defs/error"},
+        "depth": {"type": "integer", "minimum": 0},
+        "connection": {"enum": ["available", "replaced"]},
+        "state": {"$ref": "#/$defs/state"},
+        "state_one_of": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/state"}},
+        "key": {"$ref": "#/$defs/value"},
+        "commit_outcome": {"enum": ["committed", "rolled_back", "unknown"]},
+        "entity": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/entity"}]},
+        "same_as": {"$ref": "#/$defs/name"},
+        "not_same_as": {"$ref": "#/$defs/name"},
+        "managed": {"type": "integer", "minimum": 0},
+        "collection": {"$ref": "#/$defs/ids"},
+        "entities": {"$ref": "#/$defs/ids"},
+        "writes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "operation": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": {"enum": ["exec", "query", "begin", "commit", "rollback", "savepoint", "release_savepoint", "rollback_savepoint", "acquire", "close", "state", "fault", "find", "persist", "modify", "remove", "flush", "clear", "access", "load_collection", "list", "join"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"op": {"const": "exec"}}}, "then": {"$ref": "#/$defs/op_exec"}},
+        {"if": {"properties": {"op": {"const": "query"}}}, "then": {"$ref": "#/$defs/op_query"}},
+        {"if": {"properties": {"op": {"enum": ["begin", "commit", "rollback", "acquire", "close", "flush", "clear"]}}}, "then": {"$ref": "#/$defs/op_plain"}},
+        {"if": {"properties": {"op": {"enum": ["savepoint", "release_savepoint", "rollback_savepoint"]}}}, "then": {"$ref": "#/$defs/op_savepoint"}},
+        {"if": {"properties": {"op": {"const": "state"}}}, "then": {"$ref": "#/$defs/op_state"}},
+        {"if": {"properties": {"op": {"const": "fault"}}}, "then": {"$ref": "#/$defs/op_fault"}},
+        {"if": {"properties": {"op": {"const": "find"}}}, "then": {"$ref": "#/$defs/op_find"}},
+        {"if": {"properties": {"op": {"const": "persist"}}}, "then": {"$ref": "#/$defs/op_persist"}},
+        {"if": {"properties": {"op": {"const": "modify"}}}, "then": {"$ref": "#/$defs/op_modify"}},
+        {"if": {"properties": {"op": {"enum": ["remove", "access"]}}}, "then": {"$ref": "#/$defs/op_handle"}},
+        {"if": {"properties": {"op": {"const": "load_collection"}}}, "then": {"$ref": "#/$defs/op_load_collection"}},
+        {"if": {"properties": {"op": {"enum": ["list", "join"]}}}, "then": {"$ref": "#/$defs/op_list"}}
+      ]
+    },
+    "op_exec": {
+      "type": "object",
+      "required": ["sql"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "save_as": {"$ref": "#/$defs/name"}, "note": {"type": "string"},
+        "sql": {"$ref": "#/$defs/sql"},
+        "params": {"type": "array", "items": {"$ref": "#/$defs/param"}}
+      }
+    },
+    "op_query": {
+      "type": "object",
+      "required": ["sql"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "save_as": {"$ref": "#/$defs/name"}, "note": {"type": "string"},
+        "sql": {"$ref": "#/$defs/sql"},
+        "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
+        "read": {"description": "Lit ce nombre de lignes puis abandonne le flux (consommateur interrompu).", "type": "integer", "minimum": 0}
+      }
+    },
+    "op_plain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "note": {"type": "string"}
+      }
+    },
+    "op_savepoint": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "note": {"type": "string"},
+        "name": {"$ref": "#/$defs/name"}
+      }
+    },
+    "op_state": {
+      "type": "object",
+      "required": ["expect"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "expect": {"$ref": "#/$defs/expect"}, "note": {"type": "string"}
+      }
+    },
+    "op_fault": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "note": {"type": "string"},
+        "kind": {"enum": ["connection_lost_on_next_commit"]}
+      }
+    },
+    "op_find": {
+      "type": "object",
+      "required": ["entity", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "save_as": {"$ref": "#/$defs/name"}, "note": {"type": "string"},
+        "entity": {"$ref": "#/$defs/entity_name"},
+        "id": {"$ref": "#/$defs/value"}
+      }
+    },
+    "op_persist": {
+      "type": "object",
+      "required": ["entity", "values", "save_as"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "save_as": {"$ref": "#/$defs/name"}, "note": {"type": "string"},
+        "entity": {"$ref": "#/$defs/entity_name"},
+        "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/value"}},
+        "relations": {"type": "object", "additionalProperties": {"$ref": "#/$defs/related"}}
+      }
+    },
+    "op_modify": {
+      "type": "object",
+      "required": ["ref", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "note": {"type": "string"},
+        "ref": {"$ref": "#/$defs/name"},
+        "values": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/value"}}
+      }
+    },
+    "op_handle": {
+      "type": "object",
+      "required": ["ref"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "note": {"type": "string"},
+        "ref": {"$ref": "#/$defs/name"}
+      }
+    },
+    "op_load_collection": {
+      "type": "object",
+      "required": ["ref", "field"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "note": {"type": "string"},
+        "ref": {"$ref": "#/$defs/name"},
+        "field": {"$ref": "#/$defs/name"}
+      }
+    },
+    "op_list": {
+      "type": "object",
+      "required": ["entity", "order_by"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {}, "connection": {"$ref": "#/$defs/name"}, "expect": {"$ref": "#/$defs/expect"}, "note": {"type": "string"},
+        "entity": {"$ref": "#/$defs/entity_name"},
+        "where": {"type": "object", "additionalProperties": {"$ref": "#/$defs/value"}},
+        "order_by": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*( desc)?$"}},
+        "limit": {"type": "integer", "minimum": 1},
+        "offset": {"type": "integer", "minimum": 0},
+        "fetch": {"$ref": "#/$defs/name"}
+      }
+    }
+  }
+}

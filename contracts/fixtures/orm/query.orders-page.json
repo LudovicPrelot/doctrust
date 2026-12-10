@@ -1,0 +1,14 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.query.orders-page",
+  "title": "Une pagination sur montants égaux reste déterministe grâce au tri secondaire par clé",
+  "covers": ["deterministic-order", "page-size"],
+  "requires": ["orm"],
+  "operations": [
+    {"op": "list", "entity": "SalesOrder", "where": {"customer": 3}, "order_by": ["amount_minor", "id"], "limit": 5, "offset": 0, "expect": {"entities": {"order": "sequence", "ids": [1000, 1003, 1006, 1009, 1012]}}},
+    {"op": "list", "entity": "SalesOrder", "where": {"customer": 3}, "order_by": ["amount_minor", "id"], "limit": 5, "offset": 5, "expect": {"entities": {"order": "sequence", "ids": [1015, 1018, 1021, 1024, 1027]}}},
+    {"op": "list", "entity": "SalesOrder", "where": {"customer": 3}, "order_by": ["amount_minor desc", "id"], "limit": 3, "expect": {"entities": {"order": "sequence", "ids": [1002, 1005, 1008]}}},
+    {"op": "list", "entity": "SalesOrder", "where": {"customer": 3}, "order_by": ["id"], "limit": 5, "offset": 198, "note": "Dernière page incomplète.", "expect": {"entities": {"order": "sequence", "ids": [1198, 1199]}}},
+    {"op": "list", "entity": "SalesOrder", "where": {"customer": 1}, "order_by": ["amount_minor", "id"], "note": "Montants égaux départagés par la clé.", "expect": {"entities": {"order": "sequence", "ids": [10, 11]}}}
+  ]
+}

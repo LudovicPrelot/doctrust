@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "dbal.results.duplicate-column-names",
+  "layer": "dbal",
+  "title": "Deux colonnes du même nom restent distinctes par position",
+  "covers": ["duplicate-column-names"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [7, "sept"], "expect": {"affected": 1}},
+    {"op": "query", "sql": "SELECT id AS entry, label AS entry FROM ledger_entry ORDER BY id", "note": "Les deux valeurs sont livrées par position ; la lecture par le nom « entry » est ambiguë et refusée par l'API (R2.1).", "expect": {"rows": {"order": "sequence", "columns": ["entry", "entry"], "values": [[7, "sept"]]}}}
+  ]
+}

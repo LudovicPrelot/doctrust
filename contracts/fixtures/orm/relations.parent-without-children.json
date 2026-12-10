@@ -1,0 +1,13 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.relations.parent-without-children",
+  "title": "Un parent sans enfant charge une collection vide, distincte d'une collection non chargée",
+  "covers": ["parent-without-children", "collections"],
+  "requires": ["orm"],
+  "operations": [
+    {"op": "find", "entity": "Customer", "id": 2, "save_as": "customer", "expect": {"entity": {"type": "Customer", "fields": {"id": 2, "orders": {"unloaded": "collection"}}}}},
+    {"op": "load_collection", "ref": "customer", "field": "orders", "expect": {"collection": {"order": "sequence", "ids": [], "loaded": true}}},
+    {"op": "find", "entity": "SalesOrder", "id": 11, "save_as": "order"},
+    {"op": "load_collection", "ref": "order", "field": "lines", "expect": {"collection": {"order": "sequence", "ids": [], "loaded": true}}}
+  ]
+}

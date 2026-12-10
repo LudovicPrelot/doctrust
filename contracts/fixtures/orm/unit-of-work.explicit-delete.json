@@ -1,0 +1,16 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.unit-of-work.explicit-delete",
+  "title": "Une suppression explicite efface l'entité au flush et ne la rend plus à la lecture",
+  "covers": ["explicit-delete"],
+  "requires": ["orm", "transactions"],
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "find", "entity": "SalesOrder", "id": 11, "save_as": "order"},
+    {"op": "remove", "ref": "order"},
+    {"op": "flush", "expect": {"writes": 1}},
+    {"op": "commit", "expect": {"depth": 0, "commit_outcome": "committed"}},
+    {"op": "query", "connection": "observer", "sql": "SELECT id FROM sales_order WHERE customer_id = ? ORDER BY id", "params": [1], "expect": {"rows": {"order": "sequence", "columns": ["id"], "values": [[10]]}}},
+    {"op": "find", "entity": "SalesOrder", "id": 11, "expect": {"entity": null}}
+  ]
+}

@@ -190,10 +190,12 @@
         "E0.2",
         "R2.1"
       ],
-      "status": "todo",
+      "status": "done",
       "completion": "Fixtures synthétiques validées, attentes stables, conventions de canonicalisation et états SQL attendus.",
-      "evidence": [],
-      "note": null
+      "evidence": [
+        "X1.1 (DOCT-19) contracts/fixtures/ : case.schema.json et dataset.schema.json (JSON Schema 2020-12 : valeurs canoniques, 22 opérations DBAL et ORM, attentes rows/state/state_one_of/error/depth/connection/key/commit_outcome/entity/same_as/collection/entities/writes) ; README.md (canonicalisation : entier hors ±(2^53−1) en {\"integer\": \"…\"} et seulement lui, décimal et date en chaînes typées, octets en Base64, NULL toujours typé, null JSON = lien absent, {\"unloaded\"} = champ non chargé, champ omis = non observé ; comparaison sequence/multiset avec doublons ; identité par handle) ; datasets/ledger-v1.json (ledger_entry(id, label), clé explicite, vide) et datasets/commerce-v1.json (customer, sales_order, order_line, clés étrangères actives et différables à la demande, index de relation, client sans commande, commande sans ligne, commande sans client, montants égaux, client de 200 commandes générées sans hasard, clé générée) ; 14 cas dbal/ et 11 cas orm/ couvrant les 27 thèmes de coverage.json ; tools/fixtures/validate.py (Python standard : schémas, canonicalisation, cohérence chemin/couche/jeu/moteurs/SQL par moteur/tables/capacités/imbrication et profondeurs/références/entités, couverture, données synthétiques, chargement SQLite des jeux) et validate.sh ; tests tools/fixtures/tests/test_validate.py (32) rouges avant validate.py (ModuleNotFoundError) puis verts ; CI : validateur et ses tests sous Linux et Windows (job paths) ; oracle rejoué sur SQLite 3.46.1 par script jetable hors dépôt : 13 cas DBAL conformes, commit.connection-lost non rejoué (injection de panne) ; constat : SQLite laisse la transaction ouverte après un COMMIT refusé par une clé étrangère différée, l'adaptateur R3 la clôt par ROLLBACK ; vérification : sh tools/fixtures/tests/validate_test.sh (32 ok), sh tools/fixtures/validate.sh (ok, 25 cas, 2 jeux), sh tools/ci/tests/workflow_test.sh (27 ok), run artifacts/X1.1/20261210T204821Z-a5e3d2d ; sh tools/ci/check.sh (fmt, clippy, test ok, 145 tests), sh tools/compat/check-map.sh (ok), run artifacts/X1.1/20261210T204826Z-a5e3d2d"
+      ],
+      "note": "Cas exécutés par le lanceur de X1.2 ; les cas ORM attendent R4 et le cas de coupure au COMMIT une injection de panne (R3.3)."
     },
     {
       "id": "R2.4",
@@ -210,7 +212,7 @@
       "evidence": [
         "R2.4 (DOCT-20) tests/contracts/dbal.rs : contrat indépendant du moteur, trait Engine (connecteur sur base isolée portant ledger_entry(id, label) de ledger-v1, minuteur, exécuteur, flux de faute failing_stream et slow_stream, cut_next_commit, opened) et 13 scénarios déclarés en tests par la macro dbal_contract! : colonne par position, noms ambigus, NULL typés, entiers aux bornes i64::MIN/MAX, résultat vide contre ligne de champs nuls, propriétaire de la connexion (le flux la retient, second emprunteur en Acquire/Timeout), lecture lente, erreur après 3 lignes terminale et lecture complète refusée, consommateur interrompu puis remise en état sur la même connexion, commit/rollback vus d'une seconde connexion, rollback de savepoint, échec SQL (clé en double) suivi de rollback_after sans valeur liée ni SQL dans Display/Debug, commit d'issue inconnue (ConnectionLost, CommitOutcome::Unknown, cause jointe, non transitoire, nouvelle connexion pour vérifier) ; crates/dbal/tests/dbal_contract.rs l'exécute sur le faux pilote pour SQLite et PostgreSQL (26 tests) ; crates/dbal/tests/support/fake.rs : table ledger_entry partagée par connecteur (écritures validées seulement, cadres de transaction avec leurs lignes, clé primaire unique) et coupure au COMMIT de la prochaine connexion ; test de mutation (ROLLBACK sans effet) : 4 échecs (rollback et échec SQL, deux dialectes) puis fichier restauré ; vérification : sh tools/ci/check.sh (fmt, clippy, test ok, 145 tests), sh tools/compat/check-map.sh (ok), run artifacts/R2.4/20261210T154307Z-723f310 (run précédent 20261210T154218Z-723f310 en échec fmt et clippy, corrigés)"
       ],
-      "note": "Démarrée à la demande du propriétaire avant X1.1 (todo) : le schéma de ledger_entry est décrit dans le contrat en attendant les fixtures versionnées de X1.1. Commande « Fini » : cargo test --locked -p doctrust -p doctrust-dbal (paquet renommé par DOCT-55)."
+      "note": "Démarrée à la demande du propriétaire avant X1.1 ; le schéma de ledger_entry est depuis celui de contracts/fixtures/datasets/ledger-v1.json (DOCT-19). Commande « Fini » : cargo test --locked -p doctrust -p doctrust-dbal (paquet renommé par DOCT-55)."
     },
     {
       "id": "R3.1",

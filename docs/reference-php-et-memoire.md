@@ -78,6 +78,16 @@ Exemple de scénario minimal à intégrer au schéma qui sera versionné en `X1.
 
 Pour ce scénario qui exige une deuxième connexion SQLite, utiliser un fichier temporaire ouvert sur les deux connexions. Le contrat `rollback_savepoint` doit rétablir le niveau 1 après rollback et libération du savepoint en SQL, compte tenu des règles du pilote. Un niveau d’imbrication instrumenté est une observation du moteur, tandis que les écritures visibles après rollback constituent l’oracle SQL.
 
+Livré par DOCT-19 dans `contracts/fixtures/`. Les règles de canonicalisation, de comparaison et d’exécution sont dans son `README.md`. `case.schema.json` et `dataset.schema.json` décrivent un cas et un jeu. Les jeux sont `datasets/ledger-v1.json` et `datasets/commerce-v1.json` :
+- `ledger-v1` est vide au départ ;
+- `commerce-v1` contient un client sans commande, une commande sans ligne, une commande sans client (clé étrangère facultative), deux commandes de montant égal et un client de 200 commandes générées sans hasard. Ses clés étrangères sont différables à la demande et les lignes de commande ont une clé générée.
+
+Le corpus compte 14 cas DBAL et 11 cas ORM. Ensemble, ils couvrent les 27 thèmes de `coverage.json`, qui reprennent les points 3 et 4. L’exemple ci-dessus est versionné sous `dbal/savepoint.rollback-child.json` dans le vocabulaire générique (`exec`, `query`, `state`, `depth`).
+
+`tools/fixtures/validate.py`, en Python standard, valide le corpus avant toute exécution. Il contrôle les schémas, les valeurs canoniques, la cohérence des cas, la couverture et les données synthétiques, et charge les jeux dans SQLite. Il tourne via `sh tools/fixtures/validate.sh`. Ses tests sont dans `tools/fixtures/tests/` et la CI les rejoue sous Linux et Windows.
+
+Les cas DBAL ont été rejoués sur SQLite 3.46.1 par un script jetable. Les 13 cas exécutables sans injection de panne y sont conformes. Un constat en ressort : après un `COMMIT` refusé par une clé étrangère différée, SQLite laisse la transaction ouverte. L’adaptateur de R3 doit alors la clore par `ROLLBACK` pour tenir l’issue « annulée avec certitude » de R2.3.
+
 ### X1.2 Construire le lanceur de conformité
 
 1. Créer le runner `tools/bench/run.py` en Python standard, avec commandes `contract`, `endurance` et `compare`. Les programmes sous test prennent une fixture et un moteur, puis produisent JSONL sur `stdout`. Les diagnostics vont sur `stderr`. Conserver les événements `result`, `db_state`, `tx_state`, `lifecycle` et `error`, avec phase et ID du cas. Tester le découpage de lignes, le JSON invalide, le processus tué, le dépassement de délai et les sorties partielles. Lire les flux progressivement.

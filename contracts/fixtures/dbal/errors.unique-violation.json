@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "dbal.errors.unique-violation",
+  "layer": "dbal",
+  "title": "Une clé primaire en double échoue en contrainte unique sans rendre la connexion inutilisable",
+  "covers": ["constraint", "next-connection"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "un"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "doublon"], "expect": {"error": {"category": "constraint_violation", "constraint": "unique", "phase": "execute", "sql_state": {"postgres": "23505"}, "engine_code": {"sqlite": "SQLITE_CONSTRAINT_PRIMARYKEY"}, "transient": false}}},
+    {"op": "close"},
+    {"op": "acquire", "expect": {"connection": "available"}},
+    {"op": "state", "expect": {"state": {"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": [[1, "un"]]}}}}
+  ]
+}

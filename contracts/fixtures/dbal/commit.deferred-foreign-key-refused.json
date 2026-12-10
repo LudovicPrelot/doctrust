@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "dbal.commit.deferred-foreign-key-refused",
+  "layer": "dbal",
+  "title": "Un COMMIT refusé par une clé étrangère différée annule la transaction avec certitude",
+  "covers": ["commit-error", "next-connection"],
+  "fixture": "commerce-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": ["transactions", "deferred-constraints"],
+  "seed": 1,
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "exec", "sql": {"sqlite": "PRAGMA defer_foreign_keys = ON", "postgres": "SET CONSTRAINTS ALL DEFERRED"}},
+    {"op": "exec", "sql": "INSERT INTO order_line (id, order_id, sku, quantity) VALUES (?, ?, ?, ?)", "params": [200, 9999, "SKU-X", 1], "note": "Contrôle différé : l'insertion réussit.", "expect": {"affected": 1}},
+    {"op": "commit", "note": "SQLite laisse la transaction ouverte après ce refus : l'adaptateur la clôt par ROLLBACK pour tenir le contrat R2.3 (annulée avec certitude).", "expect": {"depth": 0, "commit_outcome": "rolled_back", "error": {"category": "constraint_violation", "constraint": "foreign_key", "phase": "commit", "sql_state": {"postgres": "23503"}, "engine_code": {"sqlite": "SQLITE_CONSTRAINT_FOREIGNKEY"}, "transient": false}}},
+    {"op": "query", "sql": "SELECT id FROM order_line WHERE id = ? ORDER BY id", "params": [200], "note": "Même connexion, réutilisable.", "expect": {"rows": {"order": "sequence", "columns": ["id"], "values": []}}},
+    {"op": "state", "expect": {"state": {"order_line": {"order": "sequence", "columns": ["id", "order_id", "sku", "quantity"], "values": [[100, 10, "SKU-A", 2], [101, 10, "SKU-B", 1], [102, 12, "SKU-C", 5]]}}}}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "dbal.values.utf8-and-quotes",
+  "layer": "dbal",
+  "title": "Un texte UTF-8 avec quotes, guillemets et emoji se lie et se relit intact",
+  "covers": ["encoding"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "l'été « 東京 » \"q\" ; -- 🚀"], "expect": {"affected": 1}},
+    {"op": "query", "sql": "SELECT id FROM ledger_entry WHERE label = ? ORDER BY id", "params": ["l'été « 東京 » \"q\" ; -- 🚀"], "expect": {"rows": {"order": "sequence", "columns": ["id"], "values": [[1]]}}},
+    {"op": "query", "sql": "SELECT label FROM ledger_entry ORDER BY id", "expect": {"rows": {"order": "sequence", "columns": ["label"], "values": [["l'été « 東京 » \"q\" ; -- 🚀"]]}}}
+  ]
+}

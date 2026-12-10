@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "dbal.prepared.reused-statement",
+  "layer": "dbal",
+  "title": "Une requête préparée se réexécute avec d'autres paramètres et compte les lignes affectées",
+  "covers": ["prepared-statement", "affected-rows"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "un"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [2, "deux"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "UPDATE ledger_entry SET label = ? WHERE id >= ?", "params": ["mis à jour", 1], "expect": {"affected": 2}},
+    {"op": "exec", "sql": "DELETE FROM ledger_entry WHERE id = ?", "params": [99], "expect": {"affected": 0}},
+    {"op": "query", "sql": "SELECT label FROM ledger_entry WHERE id = ? ORDER BY id", "params": [2], "expect": {"rows": {"order": "sequence", "columns": ["label"], "values": [["mis à jour"]]}}}
+  ]
+}

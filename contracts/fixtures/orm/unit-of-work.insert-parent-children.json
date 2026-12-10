@@ -1,0 +1,18 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.unit-of-work.insert-parent-children",
+  "title": "Un parent et ses enfants persistés ensemble sont insérés parent d'abord, dans l'ordre",
+  "covers": ["insert-parent-children"],
+  "requires": ["orm", "transactions"],
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "find", "entity": "Customer", "id": 2, "save_as": "customer"},
+    {"op": "persist", "entity": "SalesOrder", "values": {"id": 20, "amount_minor": 4200}, "relations": {"customer": {"ref": "customer"}}, "save_as": "order"},
+    {"op": "persist", "entity": "OrderLine", "values": {"sku": "SKU-P", "quantity": 1}, "relations": {"order": {"ref": "order"}}, "save_as": "first_line"},
+    {"op": "persist", "entity": "OrderLine", "values": {"sku": "SKU-Q", "quantity": 4}, "relations": {"order": {"ref": "order"}}, "save_as": "second_line"},
+    {"op": "flush", "expect": {"writes": 3}},
+    {"op": "commit", "expect": {"depth": 0, "commit_outcome": "committed"}},
+    {"op": "query", "connection": "observer", "sql": "SELECT id, customer_id, amount_minor FROM sales_order WHERE id = ? ORDER BY id", "params": [20], "expect": {"rows": {"order": "sequence", "columns": ["id", "customer_id", "amount_minor"], "values": [[20, 2, 4200]]}}},
+    {"op": "query", "connection": "observer", "sql": "SELECT id, order_id, sku, quantity FROM order_line WHERE order_id = ? ORDER BY id", "params": [20], "note": "Clés générées dans l'ordre de persistance.", "expect": {"rows": {"order": "sequence", "columns": ["id", "order_id", "sku", "quantity"], "values": [[103, 20, "SKU-P", 1], [104, 20, "SKU-Q", 4]]}}}
+  ]
+}
