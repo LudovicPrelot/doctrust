@@ -6,14 +6,17 @@
 
 #![allow(dead_code)]
 
+use doctrust_dbal::pool::{Connector, Recover, Timer};
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Driver::Result::Result as DriverResult;
 use doctrust_dbal::Query::Query;
 use doctrust_dbal::{Column, DbError, DbErrorKind, Operation, Row, Value, ValueType};
 use std::collections::{HashMap, VecDeque};
 use std::future::{poll_fn, ready, Future};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::Poll;
+use std::time::Duration;
 
 /// Étape d'un flux scripté.
 #[derive(Debug, Clone)]
@@ -30,6 +33,8 @@ pub enum Script {
     Affected(u64),
     Rows(Vec<Step>),
     Fail(DbErrorKind),
+    /// Exécution qui ne rend jamais la main (dépassement de la limite d'exécution).
+    Hang,
 }
 
 /// Lignes `(id)` de 1 à `count`, en étapes de flux.
@@ -40,9 +45,13 @@ pub fn id_rows(count: i64) -> Vec<Step> {
         .collect()
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FakeSession {
     scripts: HashMap<String, Script>,
+    /// Numéro de la connexion physique attribué par le connecteur.
+    pub id: usize,
+    /// La remise en état échoue.
+    pub fail_reset: bool,
     /// SQL reçus, dans l'ordre.
     pub received: Vec<String>,
     /// Session à remettre en état (flux abandonné, dépassement).
@@ -127,10 +136,21 @@ impl DriverConnection for FakeSession {
         &mut self,
         query: Query,
     ) -> impl Future<Output = std::result::Result<u64, DbError>> + Send {
-        ready(match self.take(&query) {
-            Script::Affected(count) => Ok(count),
-            Script::Rows(_) => Err(DbError::new(Operation::Execute, DbErrorKind::Driver)),
-            Script::Fail(kind) => Err(DbError::new(Operation::Execute, kind)),
+        let (hang, mut outcome) = match self.take(&query) {
+            Script::Affected(count) => (false, Some(Ok(count))),
+            Script::Rows(_) => (
+                false,
+                Some(Err(DbError::new(Operation::Execute, DbErrorKind::Driver))),
+            ),
+            Script::Fail(kind) => (false, Some(Err(DbError::new(Operation::Execute, kind)))),
+            Script::Hang => (true, None),
+        };
+        poll_fn(move |context| {
+            if hang {
+                context.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            Poll::Ready(outcome.take().expect("futur sondé après achèvement"))
         })
     }
 
@@ -144,8 +164,83 @@ impl DriverConnection for FakeSession {
                 steps: steps.into(),
                 done: false,
             }),
-            Script::Affected(_) => Err(DbError::new(Operation::Query, DbErrorKind::Driver)),
+            Script::Affected(_) | Script::Hang => {
+                Err(DbError::new(Operation::Query, DbErrorKind::Driver))
+            }
             Script::Fail(kind) => Err(DbError::new(Operation::Query, kind)),
+        })
+    }
+}
+
+impl Recover for FakeSession {
+    fn needs_reset(&self) -> bool {
+        self.dirty
+    }
+
+    fn reset(&mut self) -> impl Future<Output = std::result::Result<(), DbError>> + Send {
+        ready(if self.fail_reset {
+            Err(DbError::new(Operation::Reset, DbErrorKind::Driver))
+        } else {
+            self.dirty = false;
+            self.resets += 1;
+            Ok(())
+        })
+    }
+}
+
+/// Connecteur scripté : chaque connexion est une copie numérotée du modèle.
+#[derive(Debug)]
+pub struct FakeConnector {
+    template: FakeSession,
+    /// Connexions physiques ouvertes.
+    pub opened: AtomicUsize,
+    /// La prochaine ouverture échoue.
+    pub refuse: AtomicBool,
+}
+
+impl FakeConnector {
+    pub fn new(template: FakeSession) -> Self {
+        Self {
+            template,
+            opened: AtomicUsize::new(0),
+            refuse: AtomicBool::new(false),
+        }
+    }
+
+    pub fn opened(&self) -> usize {
+        self.opened.load(Ordering::SeqCst)
+    }
+}
+
+impl Connector for FakeConnector {
+    type Session = FakeSession;
+
+    fn connect(&self) -> impl Future<Output = std::result::Result<FakeSession, DbError>> + Send {
+        ready(if self.refuse.swap(false, Ordering::SeqCst) {
+            Err(DbError::new(Operation::Acquire, DbErrorKind::Driver))
+        } else {
+            let mut session = self.template.clone();
+            session.id = self.opened.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(session)
+        })
+    }
+}
+
+/// Minuteur synthétique : un délai de `n` ms expire au `n + 1`-ième sondage.
+#[derive(Debug, Default)]
+pub struct FakeTimer;
+
+impl Timer for FakeTimer {
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Send {
+        let mut remaining = duration.as_millis();
+        poll_fn(move |context| {
+            if remaining == 0 {
+                Poll::Ready(())
+            } else {
+                remaining -= 1;
+                context.waker().wake_by_ref();
+                Poll::Pending
+            }
         })
     }
 }

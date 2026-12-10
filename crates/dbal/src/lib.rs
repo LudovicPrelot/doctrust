@@ -34,6 +34,7 @@ pub mod Statement;
 pub mod conversion;
 pub mod decimal;
 pub mod error;
+pub mod pool;
 pub mod row;
 pub mod value;
 
