@@ -11,7 +11,10 @@
 #   {"rust": "crates/<paquet>/{src,tests}/….rs::<test>", "upstream": "tests/….php::<méthode>"}
 # Une ressource conservée (schéma, configuration) garde son chemin relatif sous
 # crates/<paquet>/ et nomme son chemin public (public_path) et ses usages (used_by).
-# L'existence des cibles et des tests amont relève de check-map et des tests.
+# Un fichier propre au projet (docs/moteur-rust.md § R2.1), qui n'est le miroir
+# d'aucune source, est déclaré dans project_files : {"rust_target", "reason"}.
+# L'existence des cibles et des tests amont, la forme et l'existence des fichiers
+# propres relèvent de check-map et des tests.
 
 def rust_ref: test("^crates/[a-z][a-z0-9_-]*/(src|tests)/.+\\.rs::[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$");
 def upstream_ref: test("^tests/.+\\.php::[A-Za-z_][A-Za-z0-9_]*$");
@@ -46,4 +49,10 @@ def resource_violations:
    else "manifeste : statuts pending, ported et parity attendus" end),
   (if (.resources | type) == "array" then empty else "manifeste : section resources attendue" end),
   (.files[]? | "\(.package) \(.path) : " + status_violations($statuses)),
-  (.resources[]? | "\(.package) \(.path) : " + (resource_violations, status_violations($statuses)))
+  (.resources[]? | "\(.package) \(.path) : " + (resource_violations, status_violations($statuses))),
+  (if (.project_files | type) != "array" then "manifeste : section project_files attendue"
+   else .project_files | to_entries[] | (.key + 1) as $n | .value
+     | if type != "object" or (.rust_target | type) != "string" then "project_files \($n) : objet {rust_target, reason} attendu"
+       elif (.reason | type) == "string" and .reason != "" then empty
+       else "project_files \(.rust_target) : reason absente ou vide" end
+   end)

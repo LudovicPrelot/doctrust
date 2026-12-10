@@ -7,3 +7,5 @@ doctrine/dbal src/StringTest.php : test 1 : objet {rust, upstream} attendu
 doctrine/orm doctrine-mapping.xsd : rust_target attendue crates/orm/doctrine-mapping.xsd
 doctrine/orm doctrine-mapping.xsd : public_path absent ou vide
 doctrine/orm doctrine-mapping.xsd : parity sans test référencé
+project_files crates/dbal/src/value.rs : reason absente ou vide
+project_files 2 : objet {rust_target, reason} attendu

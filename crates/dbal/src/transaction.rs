@@ -1,0 +1,225 @@
+//! Transactions du contrat DBAL (docs/moteur-rust.md § R2.3). Fichier propre au
+//! projet : Doctrine gère les transactions dans `Connection.php`, sans type dédié.
+//!
+//! Une [`Transaction`] possède l'emprunt exclusif de sa session depuis `begin` jusqu'à
+//! `commit` ou `rollback`. Le flux ouvert par [`Transaction::query`] emprunte la
+//! transaction : il doit être fermé avant la finalisation.
+//!
+//! ```compile_fail
+//! use doctrust_dbal::pool::Recover;
+//! use doctrust_dbal::transaction::Transaction;
+//! use doctrust_dbal::Query::Query;
+//!
+//! async fn commit_while_reading<S: Recover>(mut transaction: Transaction<'_, S>, query: Query) {
+//!     let rows = transaction.query(query).await;
+//!     let _ = transaction.commit().await; // flux toujours ouvert
+//!     drop(rows);
+//! }
+//! ```
+//!
+//! Une fois le flux fermé, la transaction se finalise :
+//!
+//! ```
+//! use doctrust_dbal::pool::Recover;
+//! use doctrust_dbal::transaction::Transaction;
+//! use doctrust_dbal::Query::Query;
+//!
+//! async fn commit_after_reading<S: Recover>(mut transaction: Transaction<'_, S>, query: Query) {
+//!     let rows = transaction.query(query).await;
+//!     drop(rows);
+//!     let _ = transaction.commit().await;
+//! }
+//! ```
+//!
+//! Une unité imbriquée est un savepoint qui emprunte la transaction : la finaliser
+//! hors ordre, avant son savepoint, ne compile pas.
+//!
+//! ```compile_fail
+//! use doctrust_dbal::pool::Recover;
+//! use doctrust_dbal::transaction::Transaction;
+//!
+//! async fn outer_first<S: Recover>(mut outer: Transaction<'_, S>) {
+//!     let inner = outer.savepoint().await.unwrap();
+//!     let _ = outer.commit().await; // savepoint toujours ouvert
+//!     let _ = inner.commit().await;
+//! }
+//! ```
+//!
+//! Un savepoint lâché sans finalisation laisse un état inconnu : la transaction
+//! englobante refuse alors son `commit` ([`DbErrorKind::TransactionState`]) mais
+//! accepte son `rollback`.
+//!
+//! Garde de durée de vie : une transaction lâchée sans finalisation (fermeture
+//! anticipée, futur abandonné pendant `commit` ou `rollback`) ne peut pas attendre un
+//! rollback ; elle signale sa session à remettre en état ([`Recover::invalidate`]) et
+//! le pool la vérifie avant tout nouvel emprunt.
+
+use crate::error::{CommitOutcome, DbError, DbErrorKind, Operation};
+use crate::pool::Recover;
+use crate::value::Platform;
+use crate::Driver::Connection::Connection as DriverConnection;
+use crate::Query::Query;
+use crate::Result::Result as DbalResult;
+
+/// Transaction ouverte sur une session exclusive, ou savepoint d'une transaction
+/// ouverte (unité imbriquée).
+pub struct Transaction<'c, S: Recover> {
+    session: &'c mut S,
+    platform: Platform,
+    /// 0 pour la transaction, n pour le savepoint `spn`.
+    depth: usize,
+    finished: bool,
+    /// Une unité imbriquée a été lâchée sans finalisation : son état est inconnu.
+    poisoned: bool,
+    /// Drapeau `poisoned` de l'unité englobante (savepoint uniquement).
+    parent: Option<&'c mut bool>,
+}
+
+impl<'c, S: Recover> Transaction<'c, S> {
+    /// Ouvre la transaction (`BEGIN`) sur la session empruntée.
+    pub async fn begin(session: &'c mut S, platform: Platform) -> Result<Self, DbError> {
+        control(session, platform, Operation::Begin, "BEGIN").await?;
+        Ok(Self {
+            session,
+            platform,
+            depth: 0,
+            finished: false,
+            poisoned: false,
+            parent: None,
+        })
+    }
+
+    /// Ouvre une unité imbriquée (`SAVEPOINT`). Elle emprunte cette unité jusqu'à sa
+    /// finalisation : l'unité englobante ne se finalise pas avant elle.
+    pub async fn savepoint(&mut self) -> Result<Transaction<'_, S>, DbError> {
+        let depth = self.depth + 1;
+        let sql = format!("SAVEPOINT sp{depth}");
+        control(self.session, self.platform, Operation::Savepoint, &sql).await?;
+        Ok(Transaction {
+            session: &mut *self.session,
+            platform: self.platform,
+            depth,
+            finished: false,
+            poisoned: false,
+            parent: Some(&mut self.poisoned),
+        })
+    }
+
+    /// Exécute la requête dans la transaction et rend les lignes affectées.
+    pub async fn exec(&mut self, query: Query) -> Result<u64, DbError> {
+        self.session.exec(query).await
+    }
+
+    /// Ouvre un flux dans la transaction ; il l'emprunte jusqu'à sa fermeture.
+    pub async fn query(
+        &mut self,
+        query: Query,
+    ) -> Result<DbalResult<<S as DriverConnection>::Result<'_>>, DbError> {
+        self.session.query(query).await.map(DbalResult::new)
+    }
+
+    /// Valide la transaction (`COMMIT`) ou le savepoint (`RELEASE SAVEPOINT`), dont
+    /// les écritures restent sous le contrôle de l'unité englobante. Refusé
+    /// ([`DbErrorKind::TransactionState`]) si une unité imbriquée a été lâchée sans
+    /// finalisation.
+    ///
+    /// `Ok` : validé. Un `COMMIT` de la transaction en échec porte son issue
+    /// ([`DbError::commit_outcome`]) : refusé par le moteur, la transaction est
+    /// annulée avec certitude et la session reste utilisable ; connexion perdue ou
+    /// délai dépassé, l'issue est inconnue et la session est invalidée. Aucun
+    /// `COMMIT` ni aucune écriture n'est relancé implicitement.
+    pub async fn commit(mut self) -> Result<(), DbError> {
+        if self.poisoned {
+            return Err(DbError::new(
+                Operation::Commit,
+                DbErrorKind::TransactionState,
+            ));
+        }
+        let sql = match self.depth {
+            0 => "COMMIT".to_owned(),
+            depth => format!("RELEASE SAVEPOINT sp{depth}"),
+        };
+        match control(self.session, self.platform, Operation::Commit, &sql).await {
+            Ok(()) => {
+                self.finished = true;
+                Ok(())
+            }
+            Err(error) if self.depth == 0 => {
+                let outcome = match error.kind() {
+                    DbErrorKind::ConnectionLost | DbErrorKind::Timeout => CommitOutcome::Unknown,
+                    _ => CommitOutcome::RolledBack,
+                };
+                // Annulée avec certitude : plus de transaction ouverte. Issue
+                // inconnue : la garde invalide la session.
+                self.finished = outcome == CommitOutcome::RolledBack;
+                Err(error.with_commit_outcome(outcome))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Annule la transaction (`ROLLBACK`) ou les seules écritures du savepoint
+    /// (`ROLLBACK TO SAVEPOINT` puis `RELEASE SAVEPOINT`, l'état antérieur est
+    /// préservé), et attend la réponse du moteur.
+    pub async fn rollback(mut self) -> Result<(), DbError> {
+        match self.depth {
+            0 => control(self.session, self.platform, Operation::Rollback, "ROLLBACK").await?,
+            depth => {
+                let to = format!("ROLLBACK TO SAVEPOINT sp{depth}");
+                control(self.session, self.platform, Operation::Rollback, &to).await?;
+                let release = format!("RELEASE SAVEPOINT sp{depth}");
+                control(self.session, self.platform, Operation::Rollback, &release).await?;
+            }
+        }
+        self.finished = true;
+        Ok(())
+    }
+
+    /// Chemin d'erreur : annule l'unité, attend la réponse du moteur et rend
+    /// l'erreur d'origine, à laquelle l'échec éventuel du rollback est joint
+    /// ([`DbError::cleanup`]). Un rollback non confirmé laisse la session à vérifier.
+    pub async fn rollback_after(self, error: DbError) -> DbError {
+        match self.rollback().await {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        }
+    }
+}
+
+impl<S: Recover> Drop for Transaction<'_, S> {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        match self.parent.as_deref_mut() {
+            // Savepoint : l'unité englobante ne peut plus être validée, mais son
+            // rollback reste possible.
+            Some(parent) => *parent = true,
+            None => self.session.invalidate(),
+        }
+    }
+}
+
+/// Instruction de contrôle de transaction, commune à SQLite et PostgreSQL ; un échec
+/// est rapporté sous l'opération de transaction, l'erreur du pilote en cause.
+async fn control<S: Recover>(
+    session: &mut S,
+    platform: Platform,
+    operation: Operation,
+    sql: &str,
+) -> Result<(), DbError> {
+    session
+        .exec(Query::new(platform, sql))
+        .await
+        .map(|_| ())
+        .map_err(|error| during(operation, error))
+}
+
+/// Même catégorie et même code, sous `operation`, avec l'erreur d'origine en cause.
+fn during(operation: Operation, error: DbError) -> DbError {
+    let mut wrapped = DbError::new(operation, error.kind());
+    if let Some(code) = error.code() {
+        wrapped = wrapped.with_code(code.to_owned());
+    }
+    wrapped.with_source(error)
+}

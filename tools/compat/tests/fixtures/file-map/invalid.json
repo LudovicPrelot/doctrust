@@ -65,5 +65,12 @@
             "status": "parity",
             "tests": []
         }
+    ],
+    "project_files": [
+        {
+            "rust_target": "crates/dbal/src/value.rs",
+            "reason": ""
+        },
+        "crates/dbal/src/row.rs"
     ]
 }

@@ -333,13 +333,17 @@ if ($mode === 'files') {
     // sont reconduits pour une source inchangée. Une empreinte différente ramène
     // l'entrée à pending (la parité d'une autre source n'est pas acquise) en
     // gardant ses tests, qui restent à rejouer.
+    // Les fichiers propres au projet (project_files) ne viennent d'aucune source : ils
+    // sont reconduits tels quels.
     $previous = [];
+    $projectFiles = [];
     if ($argc === 4) {
         is_file($argv[3]) || fail("$argv[3] introuvable", 2);
         $old = json_decode((string) file_get_contents($argv[3]), true, flags: JSON_THROW_ON_ERROR);
         foreach ([...$old['files'] ?? [], ...$old['resources'] ?? []] as $entry) {
             $previous[$entry['package'] . ' ' . $entry['path']] = $entry;
         }
+        $projectFiles = $old['project_files'] ?? [];
     }
     $curated = static function (array $entry) use ($previous): array {
         $old = $previous[$entry['package'] . ' ' . $entry['path']] ?? null;
@@ -402,6 +406,7 @@ if ($mode === 'files') {
         'packages' => $packages,
         'files' => $entries,
         'resources' => $resources,
+        'project_files' => $projectFiles,
     ], $json), "\n";
     exit(0);
 }

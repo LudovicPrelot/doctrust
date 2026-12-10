@@ -11250,7 +11250,7 @@
                     "name": "Doctrine\\DBAL\\Query"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -14739,6 +14739,36 @@
             ],
             "status": "pending",
             "tests": []
+        }
+    ],
+    "project_files": [
+        {
+            "rust_target": "crates/dbal/src/conversion.rs",
+            "reason": "matrice des conversions par pilote, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
+            "rust_target": "crates/dbal/src/decimal.rs",
+            "reason": "décimal exact borné, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
+            "rust_target": "crates/dbal/src/error.rs",
+            "reason": "erreurs du modèle des valeurs, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
+            "rust_target": "crates/dbal/src/pool.rs",
+            "reason": "Pool de sessions (délai d acquisition, limite d exécution, remise en état) : doctrine/dbal n a pas de pool."
+        },
+        {
+            "rust_target": "crates/dbal/src/row.rs",
+            "reason": "ligne de résultat par position, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
+            "rust_target": "crates/dbal/src/transaction.rs",
+            "reason": "Transaction et savepoints du contrat DBAL : Doctrine les gère dans Connection.php, sans type dédié."
+        },
+        {
+            "rust_target": "crates/dbal/src/value.rs",
+            "reason": "modèle des valeurs du moteur, sans source Doctrine (docs/moteur-rust.md § R2.1)"
         }
     ]
 }

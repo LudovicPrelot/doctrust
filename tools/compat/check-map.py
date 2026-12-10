@@ -6,8 +6,11 @@ Lancé par tools/compat/check-map.sh dans un conteneur jetable. Contrôle
 contracts/compat/php/file-map.json contre l'arbre :
 
 - ligne manquante : fichier Rust de crates/<paquet>/src/ (hors lib.rs, infrastructure
-  de build) cible d'aucune entrée ; avec --php-src, source PHP de <dossier>/src/
-  absente du manifeste, ou entrée dont la source a disparu ;
+  de build) cible d'aucune entrée ni déclaré dans project_files ; avec --php-src,
+  source PHP de <dossier>/src/ absente du manifeste, ou entrée dont la source a disparu ;
+- fichier propre au projet (project_files, docs/moteur-rust.md § R2.1) : mal formé
+  (hors crates/<paquet du manifeste>/src/….rs en snake_case), déclaré plusieurs fois,
+  en collision de casse avec une cible miroir, absent ou présent sous une autre casse ;
 - collision de casse : deux cibles égales sans tenir compte de la casse ;
 - différence de casse : cible qui ne reprend pas le chemin source à la casse près ;
 - cible absente : entrée ported ou parity dont la cible n'existe pas, casse comprise ;
@@ -25,11 +28,14 @@ Rend 0 si l'arbre est conforme, 1 avec une ligne par écart, 2 en usage invalide
 
 import json
 import os
+import re
 import sys
 from typing import Any, NoReturn
 
 IMPLEMENTED = ("ported", "parity")
 INFRASTRUCTURE = ("lib.rs",)
+# Fichier propre au projet : crates/<paquet>/src/<dossiers>/<nom>.rs, chaque segment en snake_case.
+PROJECT_FILE = re.compile(r"crates/([a-z][a-z0-9_-]*)/src/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.rs")
 
 
 def usage(message: str) -> NoReturn:
@@ -136,7 +142,31 @@ def revision_violations(root: str, manifest: dict[str, Any]) -> list[str]:
     return violations
 
 
-def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int]:
+def project_file_violations(root: str, declared: list[str], crates: list[str],
+                            targets: set[str]) -> list[str]:
+    """Écarts des fichiers propres au projet déclarés dans project_files."""
+    violations = []
+    by_lower = {t.lower(): t for t in targets}
+    for path in sorted(set(declared)):
+        shape = PROJECT_FILE.fullmatch(path)
+        if shape is None or shape.group(1) not in crates:
+            violations.append(f"fichier propre mal formé : {path} "
+                              "(crates/<paquet>/src/….rs en snake_case, paquet du manifeste)")
+            continue
+        if declared.count(path) > 1:
+            violations.append(f"collision : fichier propre {path} déclaré {declared.count(path)} fois")
+        if path.lower() in by_lower:
+            violations.append(f"collision de casse : fichier propre {path} et cible {by_lower[path.lower()]}")
+            continue
+        found = exact(root, path)
+        if found is None:
+            violations.append(f"fichier propre absent : {path}")
+        elif found[0] == "case":
+            violations.append(f"casse sur disque : {path} existe sous {found[1]}")
+    return violations
+
+
+def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int, int]:
     manifest_path = os.path.join(root, "contracts/compat/php/file-map.json")
     try:
         with open(manifest_path, encoding="utf-8") as handle:
@@ -181,10 +211,15 @@ def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int]
     lowered = {t.lower() for t in targets}
     crates = sorted({e["package"].split("/", 1)[1] for e, _ in entries}
                     | {p["package"].split("/", 1)[1] for p in manifest.get("packages", [])})
+    # Une entrée qui n'est pas un objet {rust_target, reason} est rapportée sous sa forme JSON.
+    declared = [p["rust_target"] if isinstance(p, dict) and isinstance(p.get("rust_target"), str)
+                else json.dumps(p, ensure_ascii=False) for p in manifest.get("project_files", [])]
+    violations += project_file_violations(root, declared, crates, targets)
+    own = {p.lower() for p in declared}
     mirrors = 0
     for crate in crates:
         for path in files_under(root, f"crates/{crate}/src", ".rs"):
-            if path == f"crates/{crate}/src/{INFRASTRUCTURE[0]}":
+            if path == f"crates/{crate}/src/{INFRASTRUCTURE[0]}" or path.lower() in own:
                 continue
             mirrors += 1
             if path not in targets and path.lower() not in lowered:
@@ -199,18 +234,19 @@ def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int]
         for path in sorted(listed - sources):
             violations.append(f"source disparue : {package} {path} n'existe plus dans {directory}")
 
-    return violations, len(files), len(resources), mirrors
+    return violations, len(files), len(resources), mirrors, len(set(declared))
 
 
 def main() -> int:
     root, php_src = parse(sys.argv[1:])
-    violations, lines, resources, mirrors = check(root, php_src)
+    violations, lines, resources, mirrors, own = check(root, php_src)
     for violation in violations:
         print(f"check-map: {violation}")
     if violations:
         print(f"check-map: {len(violations)} écart(s)")
         return 1
-    print(f"check-map: ok ({lines} lignes, {resources} ressources, {mirrors} fichiers Rust miroirs)")
+    print(f"check-map: ok ({lines} lignes, {resources} ressources, {mirrors} fichiers Rust miroirs, "
+          f"{own} fichiers propres)")
     return 0
 
 

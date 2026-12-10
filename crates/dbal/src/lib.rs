@@ -9,3 +9,40 @@
 #[allow(non_snake_case)]
 #[path = "Connection.rs"]
 pub mod Connection;
+
+#[allow(non_snake_case)]
+#[path = "Query.rs"]
+pub mod Query;
+
+#[allow(non_snake_case)]
+#[path = "Result.rs"]
+pub mod Result;
+
+#[allow(non_snake_case)]
+pub mod Driver {
+    // lib.rs est un fichier mod-rs : les chemins se résolvent dans src/Driver/.
+    #[path = "Connection.rs"]
+    pub mod Connection;
+    #[path = "Result.rs"]
+    pub mod Result;
+}
+
+#[allow(non_snake_case)]
+#[path = "Statement.rs"]
+pub mod Statement;
+
+pub mod conversion;
+pub mod decimal;
+pub mod error;
+pub mod pool;
+pub mod row;
+pub mod transaction;
+pub mod value;
+
+pub use decimal::Decimal;
+pub use error::{
+    ColumnError, CommitOutcome, ConversionError, ConversionErrorKind, DbError, DbErrorKind,
+    Operation, QueryError,
+};
+pub use row::{Column, Row};
+pub use value::{Platform, Typed, Value, ValueType};
