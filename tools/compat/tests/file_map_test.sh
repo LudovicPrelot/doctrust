@@ -59,10 +59,10 @@ test_every_entry_has_the_required_fields() {
       or (.tests | type) != "array") | .path' "$MAP" | head -n 3)
   if [ -z "$bad" ]; then ok "chaque entrée porte paquet, commit, chemin, empreinte, cible, façade, symboles, statut et tests"
   else ko "chaque entrée porte tous les champs" "$bad"; fi
-  got=$(jq -c '[.schema_version, (.statuses | keys), (.resources | type)]' "$MAP")
-  if [ "$got" = '[2,["parity","pending","ported"],"array"]' ]; then
-    ok "schéma 2 : statuts pending, ported, parity et section resources"
-  else ko "schéma 2 : statuts pending, ported, parity et section resources" "$got"; fi
+  got=$(jq -c '[.schema_version, (.statuses | keys), (.resources | type), (.project_files | type)]' "$MAP")
+  if [ "$got" = '[2,["parity","pending","ported"],"array","array"]' ]; then
+    ok "schéma 2 : statuts pending, ported, parity, sections resources et project_files"
+  else ko "schéma 2 : statuts pending, ported, parity, sections resources et project_files" "$got"; fi
 }
 
 # --- K1.2.b : statuts, tests portés et ressources conservées ---------------------
@@ -210,15 +210,17 @@ test_regeneration_keeps_the_curated_fields() {
   ref='[{"rust": "crates/orm/tests/fixture.rs::kept", "upstream": "tests/Tests/ORM/FixtureTest.php::testKept"}]'
   jq --argjson t "$ref" '.files[0] |= (.status = "parity" | .tests = $t | .php_facade = "php/src/AbstractQuery.php")
       | .files[1] |= (.status = "ported" | .tests = $t | .sha256 = ("0" * 64))
-      | .resources[0] |= (.status = "ported")' "$MAP" > "$TMP/curated.json"
+      | .resources[0] |= (.status = "ported")
+      | .project_files = [{"rust_target": "crates/dbal/src/value.rs", "reason": "tenu à la main"}]' "$MAP" > "$TMP/curated.json"
   if ! sh "$SCRIPT" files "$TMP/curated.json" > "$TMP/regenerated" 2>"$TMP/stderr"; then
     ko "signatures.sh files <manifeste> réussit" "$(tail -n 3 "$TMP/stderr")"
     return
   fi
   got=$(jq -c --slurpfile m "$MAP" '[.files[0].status, .files[0].tests[0].upstream, .files[0].php_facade,
-      .files[1].status, .files[1].tests[0].rust, .files[1].sha256 == $m[0].files[1].sha256, .resources[0].status]' "$TMP/regenerated")
-  want='["parity","tests/Tests/ORM/FixtureTest.php::testKept","php/src/AbstractQuery.php","pending","crates/orm/tests/fixture.rs::kept",true,"ported"]'
-  if [ "$got" = "$want" ]; then ok "régénération : statut, tests et façade reconduits ; empreinte changée ramenée à pending, tests gardés"
+      .files[1].status, .files[1].tests[0].rust, .files[1].sha256 == $m[0].files[1].sha256, .resources[0].status,
+      .project_files[0].reason]' "$TMP/regenerated")
+  want='["parity","tests/Tests/ORM/FixtureTest.php::testKept","php/src/AbstractQuery.php","pending","crates/orm/tests/fixture.rs::kept",true,"ported","tenu à la main"]'
+  if [ "$got" = "$want" ]; then ok "régénération : statut, tests, façade et fichiers propres reconduits ; empreinte changée ramenée à pending, tests gardés"
   else ko "régénération : champs curés reconduits, empreinte changée ramenée à pending" "$got"; fi
 }
 

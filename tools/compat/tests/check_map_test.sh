@@ -19,12 +19,18 @@ entry() {
   printf '{"package": "doctrine/orm", "path": "%s", "rust_target": "%s", "status": "%s", "tests": []}' "$1" "$2" "$3"
 }
 
-# tree <nom> <entrées JSON séparées par des virgules> : arbre synthétique valide de base.
+# own <cible Rust> : un fichier propre au projet déclaré dans project_files.
+own() {
+  printf '{"rust_target": "%s", "reason": "module propre au projet (test)"}' "$1"
+}
+
+# tree <nom> <entrées JSON séparées par des virgules> [<fichiers propres JSON>] :
+# arbre synthétique valide de base.
 tree() {
   T="$TMP/$1"
   mkdir -p "$T/contracts/compat/php" "$T/crates/orm/src/Query" "$T/php/orm/src/Query"
-  printf '{"schema_version": 2, "packages": [{"package": "doctrine/orm"}], "files": [%s], "resources": []}\n' "$2" \
-    > "$T/contracts/compat/php/file-map.json"
+  printf '{"schema_version": 2, "packages": [{"package": "doctrine/orm"}], "files": [%s], "resources": [], "project_files": [%s]}\n' \
+    "$2" "${3:-}" > "$T/contracts/compat/php/file-map.json"
   : > "$T/crates/orm/src/lib.rs"
   : > "$T/crates/orm/src/EntityManager.rs"
   : > "$T/php/orm/src/EntityManager.php"
@@ -87,6 +93,59 @@ test_on_disk_case_difference() {
   expect "cible présente sur disque avec une autre casse" 1 "casse sur disque : crates/orm/src/Query/Lexer.rs existe sous crates/orm/src/Query/lexer.rs"
 }
 
+# --- R2.1.a : fichiers propres au projet déclarés dans project_files -------------
+
+test_declared_project_file_passes() {
+  tree own "$BASE" "$(own crates/orm/src/value.rs), $(own crates/orm/src/sub_dir/row_meta.rs)"
+  mkdir -p "$T/crates/orm/src/sub_dir"
+  : > "$T/crates/orm/src/value.rs"
+  : > "$T/crates/orm/src/sub_dir/row_meta.rs"
+  run own
+  expect "fichiers propres déclarés : rc 0, comptés à part des miroirs" 0 \
+    "check-map: ok (2 lignes, 0 ressources, 1 fichiers Rust miroirs, 2 fichiers propres)"
+}
+
+test_undeclared_project_file_is_missing() {
+  tree undeclared "$BASE"
+  : > "$T/crates/orm/src/value.rs"
+  run undeclared
+  expect "fichier snake_case non déclaré : ligne manquante" 1 \
+    "ligne manquante : crates/orm/src/value.rs n'est la cible d'aucune entrée"
+}
+
+test_declared_project_file_absent() {
+  tree ownabsent "$BASE" "$(own crates/orm/src/row.rs)"
+  run ownabsent
+  expect "fichier propre déclaré mais absent" 1 "fichier propre absent : crates/orm/src/row.rs"
+}
+
+test_declared_project_file_on_disk_case() {
+  tree owncase "$BASE" "$(own crates/orm/src/error.rs)"
+  : > "$T/crates/orm/src/Error.rs"
+  run owncase
+  expect "fichier propre présent sous une autre casse" 1 \
+    "casse sur disque : crates/orm/src/error.rs existe sous crates/orm/src/Error.rs"
+}
+
+test_project_file_shape() {
+  tree ownshape "$BASE" "$(own crates/orm/src/Value.rs), $(own crates/orm/tests/value.rs), $(own crates/other/src/value.rs), \"crates/orm/src/row.rs\""
+  : > "$T/crates/orm/src/Value.rs"
+  run ownshape
+  for path in crates/orm/src/Value.rs crates/orm/tests/value.rs crates/other/src/value.rs '"crates/orm/src/row.rs"'; do
+    expect "fichier propre mal formé : $path" 1 \
+      "fichier propre mal formé : $path (crates/<paquet>/src/….rs en snake_case, paquet du manifeste)"
+  done
+}
+
+test_project_file_collisions() {
+  tree owncollide "$BASE" "$(own crates/orm/src/entitymanager.rs), $(own crates/orm/src/value.rs), $(own crates/orm/src/value.rs)"
+  : > "$T/crates/orm/src/value.rs"
+  run owncollide
+  expect "fichier propre qui ne diffère d'une cible miroir que par la casse" 1 \
+    "collision de casse : fichier propre crates/orm/src/entitymanager.rs et cible crates/orm/src/EntityManager.rs"
+  expect "fichier propre déclaré deux fois" 1 "collision : fichier propre crates/orm/src/value.rs déclaré 2 fois"
+}
+
 test_current_tree_passes() {
   OUT=$(sh "$SCRIPT" 2>&1)
   RC=$?
@@ -102,6 +161,12 @@ test_case_insensitive_collisions
 test_case_difference_between_source_and_target
 test_absent_targets_when_implemented
 test_on_disk_case_difference
+test_declared_project_file_passes
+test_undeclared_project_file_is_missing
+test_declared_project_file_absent
+test_declared_project_file_on_disk_case
+test_project_file_shape
+test_project_file_collisions
 test_current_tree_passes
 
 printf '\n%s passed, %s failed\n' "$passed" "$failed"

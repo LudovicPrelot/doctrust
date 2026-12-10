@@ -14,6 +14,8 @@ Définir une matrice de conversions par pilote. Les booléens SQLite utilisent l
 
 Le contrat d’une valeur exacte porte sur le décodage et la comparaison. Pour les décimaux, choisir et tester une représentation décimale textuelle explicite sur SQLite et un `NUMERIC` borné par la précision et l’échelle sur PostgreSQL. Vérifier des montants négatifs, l’échelle, les limites et un cas de dépassement. La représentation choisie sur SQLite a besoin de règles de tri et d’agrégation testées avant d’exposer ces opérations. Un type absent de la matrice des capacités produit une erreur structurée avant exécution. Pour les flottants, fixer le traitement de `NaN`, de l’infini et de `-0` avant l’intégration JSON.
 
+`value.rs`, `row.rs` et `error.rs` ne sont le miroir d’aucune source Doctrine. Livré par DOCT-79 : chacun est déclaré dans la section `project_files` de `contracts/compat/php/file-map.json`, avec sa raison. `tools/compat/check-map.py` n’admet que les fichiers ainsi déclarés, présents à la casse près, en snake_case sous `crates/<paquet>/src/` et sans collision de casse avec une cible miroir.
+
 ### R2.2 — Définir les opérations et le flux de résultats
 
 Créer `crates/dbal/src/Connection.rs`, `Statement.rs` et `Result.rs` pour leurs pendants Doctrine. Choisir une API asynchrone unique pour l’acquisition des connexions, l’exécution et la lecture. Elle permet au client PostgreSQL de céder la main pendant les entrées-sorties et donne aux deux pilotes le même contrat de durée de vie. Le moteur SQLite reste soumis à sa concurrence propre. L’adaptateur PHP synchrone de K1 contrôle son environnement d’exécution et suit les signatures PHP.

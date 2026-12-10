@@ -128,9 +128,11 @@
         "E0.3",
         "K1.1"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "Types, nullité, ordres des colonnes et catégories d’erreur versionnés et testés.",
-      "evidence": [],
+      "evidence": [
+        "R2.1.a (DOCT-79) fichiers propres au projet : section project_files de contracts/compat/php/file-map.json ({rust_target, reason}), reconduite par signatures.sh files ; tools/compat/check-map.py les exclut des lignes manquantes et signale fichier propre mal formé (hors crates/<paquet du manifeste>/src/….rs en snake_case, entrée non objet comprise), déclaré plusieurs fois, en collision de casse avec une cible miroir, absent ou présent sous une autre casse ; file-map-rules.jq exige la section et une reason non vide ; arbre courant : ok (918 lignes, 1 ressource, 3 miroirs, 0 fichier propre) ; vérification : sh tools/compat/tests/check_map_test.sh (18 ok), sh tools/compat/tests/file_map_test.sh (32 ok, régénération identique et reconduction comprises), sh tools/compat/tests/naming_test.sh (10 ok), sh tools/compat/tests/inventory_diff_test.sh (7 ok), run artifacts/R2.1/20261210T134404Z-961fbba"
+      ],
       "note": null
     },
     {
