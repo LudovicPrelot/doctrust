@@ -10,6 +10,7 @@
 #[path = "Connection.rs"]
 pub mod Connection;
 
+pub mod conversion;
 pub mod error;
 pub mod row;
 pub mod value;

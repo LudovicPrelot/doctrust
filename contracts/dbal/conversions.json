@@ -1,0 +1,44 @@
+{
+    "version": 1,
+    "source": "crates/dbal/tests/conversion_matrix.rs",
+    "drivers": {
+        "postgresql": {
+            "bind.Boolean(false)": "Boolean(false)",
+            "bind.Boolean(true)": "Boolean(true)",
+            "bind.Float(+inf)": "Float(+inf)",
+            "bind.Float(-0)": "Float(-0)",
+            "bind.Float(-inf)": "Float(-inf)",
+            "bind.Float(NaN)": "Float(NaN)",
+            "bind.Null(Boolean)": "Null(Boolean)",
+            "decode.Boolean<-Integer(1)": "rejet TypeMismatch",
+            "decode.Boolean<-Integer(2)": "rejet TypeMismatch",
+            "decode.Float<-Integer(2^53)": "rejet TypeMismatch",
+            "decode.Float<-Integer(2^53+1)": "rejet TypeMismatch",
+            "decode.Integer<-Float(1)": "rejet TypeMismatch",
+            "storage.Boolean": "Boolean",
+            "storage.Bytes": "Bytes",
+            "storage.Float": "Float",
+            "storage.Integer": "Integer",
+            "storage.Text": "Text"
+        },
+        "sqlite": {
+            "bind.Boolean(false)": "Integer(0)",
+            "bind.Boolean(true)": "Integer(1)",
+            "bind.Float(+inf)": "Float(+inf)",
+            "bind.Float(-0)": "Float(+0)",
+            "bind.Float(-inf)": "Float(-inf)",
+            "bind.Float(NaN)": "rejet Malformed",
+            "bind.Null(Boolean)": "Null(Integer)",
+            "decode.Boolean<-Integer(1)": "Boolean(true)",
+            "decode.Boolean<-Integer(2)": "rejet Malformed",
+            "decode.Float<-Integer(2^53)": "Float(9007199254740992.0)",
+            "decode.Float<-Integer(2^53+1)": "rejet Overflow",
+            "decode.Integer<-Float(1)": "rejet TypeMismatch",
+            "storage.Boolean": "Integer",
+            "storage.Bytes": "Bytes",
+            "storage.Float": "Float",
+            "storage.Integer": "Integer",
+            "storage.Text": "Text"
+        }
+    }
+}
