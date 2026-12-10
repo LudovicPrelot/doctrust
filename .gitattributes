@@ -1,0 +1,3 @@
+# Contrats versionnés comparés octet par octet par les tests (conversion_matrix) :
+# fins de ligne LF sur toutes les plateformes, y compris le runner Windows.
+contracts/** text eol=lf
