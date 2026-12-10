@@ -4,7 +4,7 @@
 //! `contracts/compat/php/file-map.json`. Un message nomme le pilote, les types et les
 //! colonnes, jamais une valeur liée.
 
-use crate::value::{Driver, ValueType};
+use crate::value::{Platform, ValueType};
 use std::fmt;
 
 /// Catégorie d'une conversion rejetée : une seule par rejet.
@@ -37,7 +37,7 @@ impl ConversionErrorKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversionError {
     kind: ConversionErrorKind,
-    driver: Driver,
+    driver: Platform,
     expected: ValueType,
     found: Option<ValueType>,
 }
@@ -45,7 +45,7 @@ pub struct ConversionError {
 impl ConversionError {
     pub fn new(
         kind: ConversionErrorKind,
-        driver: Driver,
+        driver: Platform,
         expected: ValueType,
         found: Option<ValueType>,
     ) -> Self {
@@ -61,7 +61,7 @@ impl ConversionError {
         self.kind
     }
 
-    pub fn driver(&self) -> Driver {
+    pub fn platform(&self) -> Platform {
         self.driver
     }
 
@@ -167,3 +167,70 @@ impl fmt::Display for QueryError {
 }
 
 impl std::error::Error for QueryError {}
+
+/// Opération du contrat DBAL pendant laquelle une erreur survient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Operation {
+    Acquire,
+    Execute,
+    Query,
+    Fetch,
+    Reset,
+}
+
+/// Catégorie portable d'une erreur du contrat DBAL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DbErrorKind {
+    /// Délai d'acquisition ou limite d'exécution dépassé.
+    Timeout,
+    /// Échec rapporté par le pilote ou le moteur.
+    Platform,
+    /// Lecture complète au-delà de la borne fixée par l'appelant.
+    BoundExceeded,
+}
+
+/// Erreur d'une opération du contrat DBAL, avec sa cause éventuelle.
+#[derive(Debug)]
+pub struct DbError {
+    operation: Operation,
+    kind: DbErrorKind,
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
+}
+
+impl DbError {
+    pub fn new(operation: Operation, kind: DbErrorKind) -> Self {
+        Self {
+            operation,
+            kind,
+            source: None,
+        }
+    }
+
+    /// Même erreur, causée par `source`.
+    pub fn with_source(mut self, source: impl std::error::Error + Send + Sync + 'static) -> Self {
+        self.source = Some(Box::new(source));
+        self
+    }
+
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    pub fn kind(&self) -> DbErrorKind {
+        self.kind
+    }
+}
+
+impl fmt::Display for DbError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "échec de {:?} ({:?})", self.operation, self.kind)
+    }
+}
+
+impl std::error::Error for DbError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn std::error::Error + 'static))
+    }
+}

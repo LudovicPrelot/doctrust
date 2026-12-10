@@ -6,7 +6,7 @@
 //! n'est revendiquée.
 
 use crate::error::QueryError;
-use crate::value::{Driver, Value};
+use crate::value::{Platform, Value};
 use crate::Query::Query;
 use std::collections::BTreeMap;
 
@@ -25,13 +25,13 @@ pub const MIRROR_MODULE: &str = module_path!();
 /// de 1, comme Doctrine).
 #[derive(Debug, Clone)]
 pub struct Statement {
-    dialect: Driver,
+    dialect: Platform,
     sql: String,
     params: BTreeMap<usize, Value>,
 }
 
 impl Statement {
-    pub fn new(dialect: Driver, sql: impl Into<String>) -> Self {
+    pub fn new(dialect: Platform, sql: impl Into<String>) -> Self {
         Self {
             dialect,
             sql: sql.into(),

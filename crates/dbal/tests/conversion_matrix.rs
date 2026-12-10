@@ -7,9 +7,9 @@
 //! puis incrémenter `MATRIX_VERSION`.
 
 use doctrust_dbal::conversion::{bind, decode, natively_ordered, MATRIX_VERSION};
-use doctrust_dbal::{ConversionErrorKind, Decimal, Driver, Value, ValueType};
+use doctrust_dbal::{ConversionErrorKind, Decimal, Platform, Value, ValueType};
 
-const DRIVERS: [Driver; 2] = [Driver::Sqlite, Driver::Postgres];
+const DRIVERS: [Platform; 2] = [Platform::Sqlite, Platform::Postgres];
 
 fn kind(result: Result<Value, doctrust_dbal::ConversionError>) -> ConversionErrorKind {
     result.expect_err("conversion acceptée").kind()
@@ -18,19 +18,19 @@ fn kind(result: Result<Value, doctrust_dbal::ConversionError>) -> ConversionErro
 #[test]
 fn sqlite_stores_booleans_as_0_and_1() {
     assert_eq!(
-        bind(Driver::Sqlite, ValueType::Boolean, &Value::from(true)),
+        bind(Platform::Sqlite, ValueType::Boolean, &Value::from(true)),
         Ok(Value::Integer(1))
     );
     assert_eq!(
-        bind(Driver::Sqlite, ValueType::Boolean, &Value::from(false)),
+        bind(Platform::Sqlite, ValueType::Boolean, &Value::from(false)),
         Ok(Value::Integer(0))
     );
     assert_eq!(
-        decode(Driver::Sqlite, ValueType::Boolean, Value::Integer(1)),
+        decode(Platform::Sqlite, ValueType::Boolean, Value::Integer(1)),
         Ok(Value::Boolean(true))
     );
     assert_eq!(
-        decode(Driver::Sqlite, ValueType::Boolean, Value::Integer(0)),
+        decode(Platform::Sqlite, ValueType::Boolean, Value::Integer(0)),
         Ok(Value::Boolean(false))
     );
 }
@@ -38,19 +38,23 @@ fn sqlite_stores_booleans_as_0_and_1() {
 #[test]
 fn a_sqlite_integer_is_read_as_boolean_only_when_expected() {
     assert_eq!(
-        decode(Driver::Sqlite, ValueType::Integer, Value::Integer(1)),
+        decode(Platform::Sqlite, ValueType::Integer, Value::Integer(1)),
         Ok(Value::Integer(1))
     );
     assert_eq!(
         kind(decode(
-            Driver::Sqlite,
+            Platform::Sqlite,
             ValueType::Boolean,
             Value::Integer(2)
         )),
         ConversionErrorKind::Malformed
     );
     assert_eq!(
-        kind(decode(Driver::Sqlite, ValueType::Boolean, Value::from("1"))),
+        kind(decode(
+            Platform::Sqlite,
+            ValueType::Boolean,
+            Value::from("1")
+        )),
         ConversionErrorKind::TypeMismatch
     );
 }
@@ -58,12 +62,12 @@ fn a_sqlite_integer_is_read_as_boolean_only_when_expected() {
 #[test]
 fn postgres_booleans_are_native() {
     assert_eq!(
-        bind(Driver::Postgres, ValueType::Boolean, &Value::from(true)),
+        bind(Platform::Postgres, ValueType::Boolean, &Value::from(true)),
         Ok(Value::Boolean(true))
     );
     assert_eq!(
         kind(decode(
-            Driver::Postgres,
+            Platform::Postgres,
             ValueType::Boolean,
             Value::Integer(1)
         )),
@@ -124,7 +128,7 @@ fn a_value_of_another_type_is_a_type_mismatch() {
 fn a_typed_null_is_bound_with_the_driver_storage_type() {
     assert_eq!(
         bind(
-            Driver::Sqlite,
+            Platform::Sqlite,
             ValueType::Boolean,
             &Value::Null(ValueType::Boolean)
         ),
@@ -132,7 +136,7 @@ fn a_typed_null_is_bound_with_the_driver_storage_type() {
     );
     assert_eq!(
         bind(
-            Driver::Postgres,
+            Platform::Postgres,
             ValueType::Boolean,
             &Value::Null(ValueType::Boolean)
         ),
@@ -150,13 +154,13 @@ fn a_typed_null_is_bound_with_the_driver_storage_type() {
 fn nan_is_rejected_by_sqlite_and_kept_by_postgres() {
     assert_eq!(
         kind(bind(
-            Driver::Sqlite,
+            Platform::Sqlite,
             ValueType::Float,
             &Value::from(f64::NAN)
         )),
         ConversionErrorKind::Malformed
     );
-    match bind(Driver::Postgres, ValueType::Float, &Value::from(f64::NAN)) {
+    match bind(Platform::Postgres, ValueType::Float, &Value::from(f64::NAN)) {
         Ok(Value::Float(f)) => assert!(f.is_nan()),
         other => panic!("{other:?}"),
     }
@@ -176,11 +180,11 @@ fn infinities_are_kept_by_both_drivers() {
 
 #[test]
 fn negative_zero_is_normalised_by_sqlite_and_kept_by_postgres() {
-    match bind(Driver::Sqlite, ValueType::Float, &Value::from(-0.0_f64)) {
+    match bind(Platform::Sqlite, ValueType::Float, &Value::from(-0.0_f64)) {
         Ok(Value::Float(f)) => assert!(f == 0.0 && f.is_sign_positive()),
         other => panic!("{other:?}"),
     }
-    match bind(Driver::Postgres, ValueType::Float, &Value::from(-0.0_f64)) {
+    match bind(Platform::Postgres, ValueType::Float, &Value::from(-0.0_f64)) {
         Ok(Value::Float(f)) => assert!(f == 0.0 && f.is_sign_negative()),
         other => panic!("{other:?}"),
     }
@@ -190,16 +194,16 @@ fn negative_zero_is_normalised_by_sqlite_and_kept_by_postgres() {
 fn sqlite_whole_reals_read_as_integers_become_floats_when_exact() {
     let exact = 1_i64 << 53;
     assert_eq!(
-        decode(Driver::Sqlite, ValueType::Float, Value::Integer(exact)),
+        decode(Platform::Sqlite, ValueType::Float, Value::Integer(exact)),
         Ok(Value::Float(exact as f64))
     );
     assert_eq!(
-        decode(Driver::Sqlite, ValueType::Float, Value::Integer(-exact)),
+        decode(Platform::Sqlite, ValueType::Float, Value::Integer(-exact)),
         Ok(Value::Float(-exact as f64))
     );
     assert_eq!(
         kind(decode(
-            Driver::Sqlite,
+            Platform::Sqlite,
             ValueType::Float,
             Value::Integer(exact + 1)
         )),
@@ -207,7 +211,7 @@ fn sqlite_whole_reals_read_as_integers_become_floats_when_exact() {
     );
     assert_eq!(
         kind(decode(
-            Driver::Postgres,
+            Platform::Postgres,
             ValueType::Float,
             Value::Integer(1)
         )),
@@ -243,7 +247,7 @@ fn money(text: &str) -> Value {
     Value::from(Decimal::parse(text, 10, 2).unwrap())
 }
 
-fn storage(driver: Driver, value_type: ValueType, sample: Value) -> String {
+fn storage(driver: Platform, value_type: ValueType, sample: Value) -> String {
     bind(driver, value_type, &sample)
         .map(|v| v.value_type().to_string())
         .unwrap_or_else(|e| format!("rejet {:?}", e.kind()))
@@ -252,7 +256,10 @@ fn storage(driver: Driver, value_type: ValueType, sample: Value) -> String {
 /// Matrice rendue en JSON depuis le comportement du code, triée et stable.
 fn render() -> String {
     let mut drivers = Vec::new();
-    for (name, driver) in [("postgresql", Driver::Postgres), ("sqlite", Driver::Sqlite)] {
+    for (name, driver) in [
+        ("postgresql", Platform::Postgres),
+        ("sqlite", Platform::Sqlite),
+    ] {
         let samples = [
             (ValueType::Boolean, Value::from(true)),
             (ValueType::Bytes, Value::from(vec![1_u8])),

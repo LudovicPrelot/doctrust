@@ -11,7 +11,7 @@
 //! dialecte, la longueur du SQL et le type de chaque paramètre.
 
 use crate::row::Column;
-use crate::value::{Driver, Value, ValueType};
+use crate::value::{Platform, Value, ValueType};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use std::time::Duration;
 /// SQL d'un dialecte connu avec ses paramètres positionnels typés.
 #[derive(Clone, PartialEq)]
 pub struct Query {
-    dialect: Driver,
+    dialect: Platform,
     sql: String,
     params: Vec<Value>,
     expected: Option<Arc<[Column]>>,
@@ -27,7 +27,7 @@ pub struct Query {
 }
 
 impl Query {
-    pub fn new(dialect: Driver, sql: impl Into<String>) -> Self {
+    pub fn new(dialect: Platform, sql: impl Into<String>) -> Self {
         Self {
             dialect,
             sql: sql.into(),
@@ -55,7 +55,7 @@ impl Query {
         self
     }
 
-    pub fn dialect(&self) -> Driver {
+    pub fn dialect(&self) -> Platform {
         self.dialect
     }
 

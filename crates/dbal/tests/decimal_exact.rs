@@ -3,7 +3,7 @@
 //! (docs/moteur-rust.md § R2.1). Aucun calcul ne passe par un flottant.
 
 use doctrust_dbal::conversion::{bind, decode, natively_ordered, supports};
-use doctrust_dbal::{ConversionErrorKind, Decimal, Driver, Value, ValueType};
+use doctrust_dbal::{ConversionErrorKind, Decimal, Platform, Value, ValueType};
 
 const MONEY: ValueType = ValueType::Decimal {
     precision: 10,
@@ -76,7 +76,7 @@ fn precision_38_is_the_limit() {
             ConversionErrorKind::Unsupported,
             "({precision}, {scale})"
         );
-        for driver in [Driver::Sqlite, Driver::Postgres] {
+        for driver in [Platform::Sqlite, Platform::Postgres] {
             assert!(!supports(driver, ValueType::Decimal { precision, scale }));
         }
     }
@@ -98,15 +98,15 @@ fn malformed_decimal_text_is_rejected() {
 #[test]
 fn sqlite_stores_decimals_as_explicit_text() {
     assert_eq!(
-        bind(Driver::Sqlite, MONEY, &Value::from(money("-12.5"))),
+        bind(Platform::Sqlite, MONEY, &Value::from(money("-12.5"))),
         Ok(Value::Text("-12.50".to_owned()))
     );
     assert_eq!(
-        decode(Driver::Sqlite, MONEY, Value::from("-12.50")),
+        decode(Platform::Sqlite, MONEY, Value::from("-12.50")),
         Ok(Value::from(money("-12.5")))
     );
     assert_eq!(
-        decode(Driver::Sqlite, MONEY, Value::Integer(5)),
+        decode(Platform::Sqlite, MONEY, Value::Integer(5)),
         Ok(Value::from(money("5")))
     );
     let errors = [
@@ -117,7 +117,7 @@ fn sqlite_stores_decimals_as_explicit_text() {
     ];
     for (raw, expected) in errors {
         assert_eq!(
-            decode(Driver::Sqlite, MONEY, raw.clone())
+            decode(Platform::Sqlite, MONEY, raw.clone())
                 .unwrap_err()
                 .kind(),
             expected,
@@ -129,19 +129,19 @@ fn sqlite_stores_decimals_as_explicit_text() {
 #[test]
 fn postgres_stores_decimals_as_bounded_numeric() {
     assert_eq!(
-        bind(Driver::Postgres, MONEY, &Value::from(money("-12.5"))),
+        bind(Platform::Postgres, MONEY, &Value::from(money("-12.5"))),
         Ok(Value::from(money("-12.5")))
     );
     assert_eq!(
         decode(
-            Driver::Postgres,
+            Platform::Postgres,
             MONEY,
             Value::from(Decimal::parse("3.1", 20, 1).unwrap())
         ),
         Ok(Value::from(money("3.10")))
     );
     assert_eq!(
-        decode(Driver::Postgres, MONEY, Value::from("3.10"))
+        decode(Platform::Postgres, MONEY, Value::from("3.10"))
             .unwrap_err()
             .kind(),
         ConversionErrorKind::TypeMismatch
@@ -151,7 +151,7 @@ fn postgres_stores_decimals_as_bounded_numeric() {
 #[test]
 fn a_narrower_decimal_widens_and_a_lossy_one_overflows() {
     let narrow = Decimal::parse("123.4", 5, 1).unwrap();
-    for driver in [Driver::Sqlite, Driver::Postgres] {
+    for driver in [Platform::Sqlite, Platform::Postgres] {
         assert!(bind(driver, MONEY, &Value::from(narrow)).is_ok());
         let lossy = Decimal::parse("1.234", 10, 3).unwrap();
         assert_eq!(
@@ -169,11 +169,11 @@ fn a_narrower_decimal_widens_and_a_lossy_one_overflows() {
 #[test]
 fn a_decimal_null_carries_precision_and_scale() {
     assert_eq!(
-        bind(Driver::Sqlite, MONEY, &Value::Null(MONEY)),
+        bind(Platform::Sqlite, MONEY, &Value::Null(MONEY)),
         Ok(Value::Null(ValueType::Text))
     );
     assert_eq!(
-        decode(Driver::Postgres, MONEY, Value::Null(MONEY)),
+        decode(Platform::Postgres, MONEY, Value::Null(MONEY)),
         Ok(Value::Null(MONEY))
     );
     assert_eq!(MONEY.to_string(), "Decimal(10, 2)");
@@ -181,14 +181,14 @@ fn a_decimal_null_carries_precision_and_scale() {
 
 #[test]
 fn sqlite_decimal_ordering_is_not_exposed() {
-    assert!(!natively_ordered(Driver::Sqlite, MONEY));
-    assert!(natively_ordered(Driver::Postgres, MONEY));
-    assert!(natively_ordered(Driver::Sqlite, ValueType::Integer));
+    assert!(!natively_ordered(Platform::Sqlite, MONEY));
+    assert!(natively_ordered(Platform::Postgres, MONEY));
+    assert!(natively_ordered(Platform::Sqlite, ValueType::Integer));
 }
 
 #[test]
 fn dates_and_uuids_are_outside_the_matrix_and_rejected_before_execution() {
-    for driver in [Driver::Sqlite, Driver::Postgres] {
+    for driver in [Platform::Sqlite, Platform::Postgres] {
         for value_type in [ValueType::Date, ValueType::Uuid] {
             assert!(!supports(driver, value_type));
             for value in [Value::Null(value_type), Value::from("2026-12-10")] {

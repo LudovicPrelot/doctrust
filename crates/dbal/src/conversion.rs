@@ -29,7 +29,7 @@
 
 use crate::decimal::Decimal;
 use crate::error::{ConversionError, ConversionErrorKind};
-use crate::value::{Driver, Value, ValueType};
+use crate::value::{Platform, Value, ValueType};
 
 /// Version de la matrice ; à incrémenter à chaque changement de
 /// `contracts/dbal/conversions.json`.
@@ -39,7 +39,7 @@ pub const MATRIX_VERSION: u32 = 2;
 const EXACT_FLOAT_INTEGER: i64 = 1 << 53;
 
 /// Le pilote sait-il lier et lire ce type ? Un type absent est rejeté avant exécution.
-pub fn supports(driver: Driver, value_type: ValueType) -> bool {
+pub fn supports(driver: Platform, value_type: ValueType) -> bool {
     match (driver, value_type) {
         (_, ValueType::Decimal { precision, scale }) => Decimal::is_valid_type(precision, scale),
         (_, ValueType::Date | ValueType::Uuid) => false,
@@ -56,26 +56,26 @@ pub fn supports(driver: Driver, value_type: ValueType) -> bool {
 
 /// Le moteur ordonne-t-il ce type selon sa valeur ? Le tri et l'agrégation ne sont
 /// exposés que pour un type pris en charge et ordonné nativement.
-pub fn natively_ordered(driver: Driver, value_type: ValueType) -> bool {
+pub fn natively_ordered(driver: Platform, value_type: ValueType) -> bool {
     supports(driver, value_type)
         && !matches!(
             (driver, value_type),
-            (Driver::Sqlite, ValueType::Decimal { .. })
+            (Platform::Sqlite, ValueType::Decimal { .. })
         )
 }
 
 /// Type sous lequel le pilote stocke une valeur du type attendu.
-pub fn storage_type(driver: Driver, value_type: ValueType) -> ValueType {
+pub fn storage_type(driver: Platform, value_type: ValueType) -> ValueType {
     match (driver, value_type) {
-        (Driver::Sqlite, ValueType::Boolean) => ValueType::Integer,
-        (Driver::Sqlite, ValueType::Decimal { .. }) => ValueType::Text,
+        (Platform::Sqlite, ValueType::Boolean) => ValueType::Integer,
+        (Platform::Sqlite, ValueType::Decimal { .. }) => ValueType::Text,
         (_, value_type) => value_type,
     }
 }
 
 fn error(
     kind: ConversionErrorKind,
-    driver: Driver,
+    driver: Platform,
     expected: ValueType,
     found: Option<ValueType>,
 ) -> ConversionError {
@@ -83,7 +83,11 @@ fn error(
 }
 
 /// Valeur à lier pour un paramètre du type attendu, sous sa représentation de stockage.
-pub fn bind(driver: Driver, expected: ValueType, value: &Value) -> Result<Value, ConversionError> {
+pub fn bind(
+    driver: Platform,
+    expected: ValueType,
+    value: &Value,
+) -> Result<Value, ConversionError> {
     if !supports(driver, expected) {
         return Err(error(
             ConversionErrorKind::Unsupported,
@@ -98,8 +102,8 @@ pub fn bind(driver: Driver, expected: ValueType, value: &Value) -> Result<Value,
             .rescale(precision, scale)
             .map_err(|kind| error(kind, driver, expected, Some(found)))?;
         return Ok(match driver {
-            Driver::Sqlite => Value::Text(decimal.to_string()),
-            Driver::Postgres => Value::Decimal(decimal),
+            Platform::Sqlite => Value::Text(decimal.to_string()),
+            Platform::Postgres => Value::Decimal(decimal),
         });
     }
     if found != expected {
@@ -112,8 +116,8 @@ pub fn bind(driver: Driver, expected: ValueType, value: &Value) -> Result<Value,
     }
     Ok(match (driver, value) {
         (_, Value::Null(_)) => Value::Null(storage_type(driver, expected)),
-        (Driver::Sqlite, Value::Boolean(b)) => Value::Integer(i64::from(*b)),
-        (Driver::Sqlite, Value::Float(f)) if f.is_nan() => {
+        (Platform::Sqlite, Value::Boolean(b)) => Value::Integer(i64::from(*b)),
+        (Platform::Sqlite, Value::Float(f)) if f.is_nan() => {
             return Err(error(
                 ConversionErrorKind::Malformed,
                 driver,
@@ -121,13 +125,13 @@ pub fn bind(driver: Driver, expected: ValueType, value: &Value) -> Result<Value,
                 Some(found),
             ))
         }
-        (Driver::Sqlite, Value::Float(f)) if *f == 0.0 => Value::Float(0.0),
+        (Platform::Sqlite, Value::Float(f)) if *f == 0.0 => Value::Float(0.0),
         (_, value) => value.clone(),
     })
 }
 
 /// Valeur brute rendue par le pilote, lue dans le type attendu par le mapping.
-pub fn decode(driver: Driver, expected: ValueType, raw: Value) -> Result<Value, ConversionError> {
+pub fn decode(driver: Platform, expected: ValueType, raw: Value) -> Result<Value, ConversionError> {
     if !supports(driver, expected) {
         return Err(error(
             ConversionErrorKind::Unsupported,
@@ -140,24 +144,24 @@ pub fn decode(driver: Driver, expected: ValueType, raw: Value) -> Result<Value, 
     let fail = |kind| error(kind, driver, expected, Some(found));
     match (driver, expected, raw) {
         (_, _, Value::Null(_)) => Ok(Value::Null(expected)),
-        (Driver::Sqlite, ValueType::Boolean, Value::Integer(n)) => match n {
+        (Platform::Sqlite, ValueType::Boolean, Value::Integer(n)) => match n {
             0 => Ok(Value::Boolean(false)),
             1 => Ok(Value::Boolean(true)),
             _ => Err(fail(ConversionErrorKind::Malformed)),
         },
-        (Driver::Sqlite, ValueType::Float, Value::Integer(n)) => {
+        (Platform::Sqlite, ValueType::Float, Value::Integer(n)) => {
             if (-EXACT_FLOAT_INTEGER..=EXACT_FLOAT_INTEGER).contains(&n) {
                 Ok(Value::Float(n as f64))
             } else {
                 Err(fail(ConversionErrorKind::Overflow))
             }
         }
-        (Driver::Sqlite, ValueType::Decimal { precision, scale }, Value::Text(text)) => {
+        (Platform::Sqlite, ValueType::Decimal { precision, scale }, Value::Text(text)) => {
             Decimal::parse(&text, precision, scale)
                 .map(Value::Decimal)
                 .map_err(fail)
         }
-        (Driver::Sqlite, ValueType::Decimal { precision, scale }, Value::Integer(n)) => {
+        (Platform::Sqlite, ValueType::Decimal { precision, scale }, Value::Integer(n)) => {
             Decimal::new(i128::from(n), Decimal::MAX_PRECISION, 0)
                 .and_then(|decimal| decimal.rescale(precision, scale))
                 .map(Value::Decimal)

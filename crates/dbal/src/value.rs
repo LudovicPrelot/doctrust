@@ -42,16 +42,16 @@ impl fmt::Display for ValueType {
 
 /// Famille de moteur dont le pilote fixe la matrice des conversions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Driver {
+pub enum Platform {
     Sqlite,
     Postgres,
 }
 
-impl fmt::Display for Driver {
+impl fmt::Display for Platform {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Driver::Sqlite => "SQLite",
-            Driver::Postgres => "PostgreSQL",
+            Platform::Sqlite => "SQLite",
+            Platform::Postgres => "PostgreSQL",
         })
     }
 }

@@ -41,3 +41,22 @@ fn query_mirrors_src_query_php() {
         "doctrust_dbal::Query",
     );
 }
+
+#[test]
+fn driver_connection_and_result_mirror_their_nested_paths() {
+    use doctrust_dbal::Driver::{Connection as c, Result as r};
+    assert_mirror(
+        "doctrine/dbal",
+        "src/Driver/Connection.php",
+        (c::SOURCE, c::MIRROR_FILE, c::MIRROR_MODULE),
+        "crates/dbal/src/Driver/Connection.rs",
+        "doctrust_dbal::Driver::Connection",
+    );
+    assert_mirror(
+        "doctrine/dbal",
+        "src/Driver/Result.php",
+        (r::SOURCE, r::MIRROR_FILE, r::MIRROR_MODULE),
+        "crates/dbal/src/Driver/Result.rs",
+        "doctrust_dbal::Driver::Result",
+    );
+}

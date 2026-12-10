@@ -2,7 +2,7 @@
 //! (docs/moteur-rust.md § R2.1). Le message nomme le pilote et les types, jamais la
 //! valeur liée.
 
-use doctrust_dbal::{ConversionError, ConversionErrorKind, Driver, ValueType};
+use doctrust_dbal::{ConversionError, ConversionErrorKind, Platform, ValueType};
 use std::error::Error;
 
 #[test]
@@ -16,7 +16,7 @@ fn each_rejection_carries_one_category() {
     for (i, kind) in kinds.iter().enumerate() {
         let error = ConversionError::new(
             *kind,
-            Driver::Sqlite,
+            Platform::Sqlite,
             ValueType::Integer,
             Some(ValueType::Text),
         );
@@ -31,11 +31,11 @@ fn each_rejection_carries_one_category() {
 fn the_error_names_driver_and_types() {
     let error = ConversionError::new(
         ConversionErrorKind::TypeMismatch,
-        Driver::Postgres,
+        Platform::Postgres,
         ValueType::Boolean,
         Some(ValueType::Text),
     );
-    assert_eq!(error.driver(), Driver::Postgres);
+    assert_eq!(error.platform(), Platform::Postgres);
     assert_eq!(error.expected(), ValueType::Boolean);
     assert_eq!(error.found(), Some(ValueType::Text));
     assert_eq!(
@@ -53,7 +53,7 @@ fn categories_have_distinct_labels() {
         ConversionErrorKind::Unsupported,
     ]
     .into_iter()
-    .map(|kind| ConversionError::new(kind, Driver::Sqlite, ValueType::Float, None).to_string())
+    .map(|kind| ConversionError::new(kind, Platform::Sqlite, ValueType::Float, None).to_string())
     .collect();
     assert_eq!(
         labels,
@@ -70,7 +70,7 @@ fn categories_have_distinct_labels() {
 fn a_conversion_error_is_a_std_error_without_source() {
     let error = ConversionError::new(
         ConversionErrorKind::Overflow,
-        Driver::Sqlite,
+        Platform::Sqlite,
         ValueType::Integer,
         None,
     );
