@@ -11,10 +11,12 @@
 pub mod Connection;
 
 pub mod conversion;
+pub mod decimal;
 pub mod error;
 pub mod row;
 pub mod value;
 
+pub use decimal::Decimal;
 pub use error::{ColumnError, ConversionError, ConversionErrorKind};
 pub use row::{Column, Row};
 pub use value::{Driver, Typed, Value, ValueType};

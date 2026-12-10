@@ -7,6 +7,7 @@
 //! pas toujours inférer (PostgreSQL pour un paramètre seul) : un `NULL` sans type n'est
 //! pas constructible.
 
+use crate::decimal::Decimal;
 use std::fmt;
 
 /// Type attendu d'une valeur, d'un paramètre ou d'une colonne.
@@ -22,11 +23,20 @@ pub enum ValueType {
     Text,
     /// Suite d'octets.
     Bytes,
+    /// Décimal exact ; précision et échelle font partie du type (voir [`Decimal`]).
+    Decimal { precision: u8, scale: u8 },
+    /// Date : représentation non spécifiée par pilote, hors matrice.
+    Date,
+    /// UUID : représentation non spécifiée par pilote, hors matrice.
+    Uuid,
 }
 
 impl fmt::Display for ValueType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self, f)
+        match self {
+            ValueType::Decimal { precision, scale } => write!(f, "Decimal({precision}, {scale})"),
+            other => fmt::Debug::fmt(other, f),
+        }
     }
 }
 
@@ -56,6 +66,13 @@ pub enum Value {
     Float(f64),
     Text(String),
     Bytes(Vec<u8>),
+    Decimal(Decimal),
+}
+
+impl From<Decimal> for Value {
+    fn from(value: Decimal) -> Self {
+        Value::Decimal(value)
+    }
 }
 
 impl Value {
@@ -68,6 +85,7 @@ impl Value {
             Value::Float(_) => ValueType::Float,
             Value::Text(_) => ValueType::Text,
             Value::Bytes(_) => ValueType::Bytes,
+            Value::Decimal(decimal) => decimal.value_type(),
         }
     }
 

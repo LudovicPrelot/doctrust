@@ -6,8 +6,8 @@
 //! changement voulu : `DOCTRUST_BLESS=1 cargo test -p doctrust-dbal --test conversion_matrix`,
 //! puis incrémenter `MATRIX_VERSION`.
 
-use doctrust_dbal::conversion::{bind, decode, MATRIX_VERSION};
-use doctrust_dbal::{ConversionErrorKind, Driver, Value, ValueType};
+use doctrust_dbal::conversion::{bind, decode, natively_ordered, MATRIX_VERSION};
+use doctrust_dbal::{ConversionErrorKind, Decimal, Driver, Value, ValueType};
 
 const DRIVERS: [Driver; 2] = [Driver::Sqlite, Driver::Postgres];
 
@@ -226,9 +226,21 @@ fn outcome(result: Result<Value, doctrust_dbal::ConversionError>) -> String {
         Ok(Value::Float(f)) if f.is_infinite() => {
             format!("Float({}inf)", if f > 0.0 { "+" } else { "-" })
         }
+        Ok(Value::Null(value_type)) => format!("Null({value_type})"),
+        Ok(Value::Text(text)) => format!("Text({text})"),
+        Ok(Value::Decimal(decimal)) => format!("Decimal({decimal})"),
         Ok(value) => format!("{value:?}"),
         Err(error) => format!("rejet {:?}", error.kind()),
     }
+}
+
+const MONEY: ValueType = ValueType::Decimal {
+    precision: 10,
+    scale: 2,
+};
+
+fn money(text: &str) -> Value {
+    Value::from(Decimal::parse(text, 10, 2).unwrap())
 }
 
 fn storage(driver: Driver, value_type: ValueType, sample: Value) -> String {
@@ -247,11 +259,19 @@ fn render() -> String {
             (ValueType::Float, Value::from(1.5_f64)),
             (ValueType::Integer, Value::from(1_i64)),
             (ValueType::Text, Value::from("a")),
+            (MONEY, money("1.5")),
+            (ValueType::Date, Value::Null(ValueType::Date)),
+            (ValueType::Uuid, Value::Null(ValueType::Uuid)),
         ];
         let mut lines: Vec<String> = samples
             .into_iter()
             .map(|(t, sample)| format!("\"storage.{t}\": \"{}\"", storage(driver, t, sample)))
             .collect();
+        lines.extend(
+            [ValueType::Integer, ValueType::Text, MONEY]
+                .into_iter()
+                .map(|t| format!("\"ordered.{t}\": \"{}\"", natively_ordered(driver, t))),
+        );
         let f = ValueType::Float;
         let b = ValueType::Boolean;
         let cases = [
@@ -287,6 +307,38 @@ fn render() -> String {
             (
                 "decode.Integer<-Float(1)",
                 decode(driver, ValueType::Integer, Value::Float(1.0)),
+            ),
+            (
+                "bind.Decimal(10, 2)<-(-1234.5)",
+                bind(driver, MONEY, &money("-1234.5")),
+            ),
+            (
+                "bind.Decimal(10, 2)<-Decimal(10, 3)(1.234)",
+                bind(
+                    driver,
+                    MONEY,
+                    &Value::from(Decimal::parse("1.234", 10, 3).unwrap()),
+                ),
+            ),
+            (
+                "bind.Null(Decimal(10, 2))",
+                bind(driver, MONEY, &Value::Null(MONEY)),
+            ),
+            (
+                "decode.Decimal(10, 2)<-Text(1.234)",
+                decode(driver, MONEY, Value::from("1.234")),
+            ),
+            (
+                "decode.Decimal(10, 2)<-Text(-0.5)",
+                decode(driver, MONEY, Value::from("-0.5")),
+            ),
+            (
+                "decode.Decimal(10, 2)<-Float(0.5)",
+                decode(driver, MONEY, Value::Float(0.5)),
+            ),
+            (
+                "decode.Decimal(10, 2)<-Integer(7)",
+                decode(driver, MONEY, Value::Integer(7)),
             ),
         ];
         lines.extend(

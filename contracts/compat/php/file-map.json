@@ -14747,6 +14747,10 @@
             "reason": "matrice des conversions par pilote, sans source Doctrine (docs/moteur-rust.md § R2.1)"
         },
         {
+            "rust_target": "crates/dbal/src/decimal.rs",
+            "reason": "décimal exact borné, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
             "rust_target": "crates/dbal/src/error.rs",
             "reason": "erreurs du modèle des valeurs, sans source Doctrine (docs/moteur-rust.md § R2.1)"
         },

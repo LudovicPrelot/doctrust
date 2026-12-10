@@ -16,6 +16,8 @@ Le contrat d’une valeur exacte porte sur le décodage et la comparaison. Pour 
 
 `value.rs`, `row.rs` et `error.rs` ne sont le miroir d’aucune source Doctrine. Livré par DOCT-79 : chacun est déclaré dans la section `project_files` de `contracts/compat/php/file-map.json`, avec sa raison. `tools/compat/check-map.py` n’admet que les fichiers ainsi déclarés, présents à la casse près, en snake_case sous `crates/<paquet>/src/` et sans collision de casse avec une cible miroir.
 
+Livré par DOCT-80 à DOCT-84 dans `crates/dbal` : `value.rs` (`Value`, `ValueType`, `NULL` typé), `row.rs` (lecture par position, nom ambigu en erreur), `error.rs` (catégories `TypeMismatch`, `Overflow`, `Malformed`, `Unsupported`), `conversion.rs` (`bind`, `decode`, `supports`, `natively_ordered`) et `decimal.rs` (décimal exact `i128`, précision ≤ 38). La matrice des conversions est versionnée dans `contracts/dbal/conversions.json` et recalculée depuis le code par `crates/dbal/tests/conversion_matrix.rs`. Sur SQLite, un booléen est stocké en `0`/`1`, `NaN` est refusé, `-0` devient `+0` et un décimal est un texte à échelle fixe dont le tri n’est pas exposé. Dates et UUID restent hors matrice et sont rejetés avant exécution.
+
 ### R2.2 — Définir les opérations et le flux de résultats
 
 Créer `crates/dbal/src/Connection.rs`, `Statement.rs` et `Result.rs` pour leurs pendants Doctrine. Choisir une API asynchrone unique pour l’acquisition des connexions, l’exécution et la lecture. Elle permet au client PostgreSQL de céder la main pendant les entrées-sorties et donne aux deux pilotes le même contrat de durée de vie. Le moteur SQLite reste soumis à sa concurrence propre. L’adaptateur PHP synchrone de K1 contrôle son environnement d’exécution et suit les signatures PHP.
