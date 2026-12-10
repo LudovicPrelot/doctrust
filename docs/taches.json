@@ -169,9 +169,11 @@
       "requires": [
         "R2.2"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "Transitions de transaction et de savepoint, causes d’échec et commit d’issue inconnue couverts.",
-      "evidence": [],
+      "evidence": [
+        "R2.3.c (DOCT-91) crates/dbal/src/error.rs : DbError porte l'opération (Operation étendue à Begin, Commit, Rollback, Savepoint), une catégorie portable DbErrorKind étendue (ConnectionLost, ConstraintViolation, SerializationFailure, Deadlock, TransactionState), le code moteur facultatif (with_code/code : SQLSTATE PostgreSQL, code étendu SQLite), la chaîne des causes parcourable de la cause directe à la racine (causes) et l'échec du nettoyage joint à l'erreur d'origine qui reste principale (with_cleanup/cleanup, rendu dans le message) ; ni SQL, ni valeur liée, ni identifiant d'accès dans Display et Debug (vérifié sur une exécution en échec avec valeur synthétique) ; tests crates/dbal/tests/error_chain.rs (5) rouges avant l'extension (18 erreurs de compilation : with_code, code, causes, variantes absentes) puis verts ; vérification : sh tools/ci/check.sh (fmt, clippy, test ok, 95 tests), sh tools/compat/check-map.sh (ok), run artifacts/R2.3/20261210T143939Z-f47db27"
+      ],
       "note": null
     },
     {

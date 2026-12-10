@@ -1,4 +1,4 @@
-//! Erreurs du modèle des valeurs (docs/moteur-rust.md § R2.1).
+//! Erreurs du modèle des valeurs et des opérations (docs/moteur-rust.md § R2.1 à R2.3).
 //!
 //! Module propre au projet, déclaré dans `project_files` de
 //! `contracts/compat/php/file-map.json`. Un message nomme le pilote, les types et les
@@ -176,25 +176,47 @@ pub enum Operation {
     Query,
     Fetch,
     Reset,
+    Begin,
+    Commit,
+    Rollback,
+    Savepoint,
 }
 
-/// Catégorie portable d'une erreur du contrat DBAL.
+/// Catégorie portable d'une erreur du contrat DBAL : identique pour tous les
+/// pilotes, le code propre au moteur est porté à part ([`DbError::code`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DbErrorKind {
     /// Délai d'acquisition ou limite d'exécution dépassé.
     Timeout,
-    /// Échec rapporté par le pilote ou le moteur.
+    /// Échec rapporté par le pilote ou le moteur, sans catégorie plus précise.
     Driver,
     /// Lecture complète au-delà de la borne fixée par l'appelant.
     BoundExceeded,
+    /// Connexion perdue : l'effet de l'opération en cours n'est pas connu.
+    ConnectionLost,
+    /// Contrainte d'intégrité violée.
+    ConstraintViolation,
+    /// Conflit de sérialisation (PostgreSQL `SERIALIZABLE`).
+    SerializationFailure,
+    /// Interblocage détecté par le moteur.
+    Deadlock,
+    /// Opération refusée dans l'état courant de la transaction.
+    TransactionState,
 }
 
-/// Erreur d'une opération du contrat DBAL, avec sa cause éventuelle.
+/// Erreur d'une opération du contrat DBAL.
+///
+/// Elle porte l'opération, une catégorie portable, le code moteur éventuel, la
+/// chaîne des causes et, quand un nettoyage (rollback) a lui aussi échoué, l'erreur
+/// de ce nettoyage : l'erreur d'origine reste l'erreur principale. Elle ne retient
+/// ni SQL, ni valeur liée, ni identifiant d'accès.
 #[derive(Debug)]
 pub struct DbError {
     operation: Operation,
     kind: DbErrorKind,
+    code: Option<String>,
     source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    cleanup: Option<Box<DbError>>,
 }
 
 impl DbError {
@@ -202,13 +224,27 @@ impl DbError {
         Self {
             operation,
             kind,
+            code: None,
             source: None,
+            cleanup: None,
         }
     }
 
     /// Même erreur, causée par `source`.
     pub fn with_source(mut self, source: impl std::error::Error + Send + Sync + 'static) -> Self {
         self.source = Some(Box::new(source));
+        self
+    }
+
+    /// Même erreur, avec le code du moteur (SQLSTATE PostgreSQL, code étendu SQLite).
+    pub fn with_code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(code.into());
+        self
+    }
+
+    /// Même erreur, avec l'échec du nettoyage qui l'a suivie.
+    pub fn with_cleanup(mut self, cleanup: DbError) -> Self {
+        self.cleanup = Some(Box::new(cleanup));
         self
     }
 
@@ -219,11 +255,32 @@ impl DbError {
     pub fn kind(&self) -> DbErrorKind {
         self.kind
     }
+
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    /// Échec du nettoyage (rollback) survenu après cette erreur.
+    pub fn cleanup(&self) -> Option<&DbError> {
+        self.cleanup.as_deref()
+    }
+
+    /// Chaîne des causes, de la cause directe à la cause racine.
+    pub fn causes(&self) -> impl Iterator<Item = &(dyn std::error::Error + 'static)> {
+        std::iter::successors(std::error::Error::source(self), |cause| cause.source())
+    }
 }
 
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "échec de {:?} ({:?})", self.operation, self.kind)
+        write!(f, "échec de {:?} ({:?})", self.operation, self.kind)?;
+        if let Some(code) = &self.code {
+            write!(f, ", code {code}")?;
+        }
+        if let Some(cleanup) = &self.cleanup {
+            write!(f, " ; nettoyage : {cleanup}")?;
+        }
+        Ok(())
     }
 }
 
