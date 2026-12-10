@@ -31,23 +31,48 @@
 //! }
 //! ```
 //!
+//! Une unité imbriquée est un savepoint qui emprunte la transaction : la finaliser
+//! hors ordre, avant son savepoint, ne compile pas.
+//!
+//! ```compile_fail
+//! use doctrust_dbal::pool::Recover;
+//! use doctrust_dbal::transaction::Transaction;
+//!
+//! async fn outer_first<S: Recover>(mut outer: Transaction<'_, S>) {
+//!     let inner = outer.savepoint().await.unwrap();
+//!     let _ = outer.commit().await; // savepoint toujours ouvert
+//!     let _ = inner.commit().await;
+//! }
+//! ```
+//!
+//! Un savepoint lâché sans finalisation laisse un état inconnu : la transaction
+//! englobante refuse alors son `commit` ([`DbErrorKind::TransactionState`]) mais
+//! accepte son `rollback`.
+//!
 //! Garde de durée de vie : une transaction lâchée sans finalisation (fermeture
 //! anticipée, futur abandonné pendant `commit` ou `rollback`) ne peut pas attendre un
 //! rollback ; elle signale sa session à remettre en état ([`Recover::invalidate`]) et
 //! le pool la vérifie avant tout nouvel emprunt.
 
-use crate::error::{DbError, Operation};
+use crate::error::{DbError, DbErrorKind, Operation};
 use crate::pool::Recover;
 use crate::value::Platform;
 use crate::Driver::Connection::Connection as DriverConnection;
 use crate::Query::Query;
 use crate::Result::Result as DbalResult;
 
-/// Transaction ouverte sur une session exclusive.
+/// Transaction ouverte sur une session exclusive, ou savepoint d'une transaction
+/// ouverte (unité imbriquée).
 pub struct Transaction<'c, S: Recover> {
     session: &'c mut S,
     platform: Platform,
+    /// 0 pour la transaction, n pour le savepoint `spn`.
+    depth: usize,
     finished: bool,
+    /// Une unité imbriquée a été lâchée sans finalisation : son état est inconnu.
+    poisoned: bool,
+    /// Drapeau `poisoned` de l'unité englobante (savepoint uniquement).
+    parent: Option<&'c mut bool>,
 }
 
 impl<'c, S: Recover> Transaction<'c, S> {
@@ -57,7 +82,26 @@ impl<'c, S: Recover> Transaction<'c, S> {
         Ok(Self {
             session,
             platform,
+            depth: 0,
             finished: false,
+            poisoned: false,
+            parent: None,
+        })
+    }
+
+    /// Ouvre une unité imbriquée (`SAVEPOINT`). Elle emprunte cette unité jusqu'à sa
+    /// finalisation : l'unité englobante ne se finalise pas avant elle.
+    pub async fn savepoint(&mut self) -> Result<Transaction<'_, S>, DbError> {
+        let depth = self.depth + 1;
+        let sql = format!("SAVEPOINT sp{depth}");
+        control(self.session, self.platform, Operation::Savepoint, &sql).await?;
+        Ok(Transaction {
+            session: &mut *self.session,
+            platform: self.platform,
+            depth,
+            finished: false,
+            poisoned: false,
+            parent: Some(&mut self.poisoned),
         })
     }
 
@@ -74,16 +118,39 @@ impl<'c, S: Recover> Transaction<'c, S> {
         self.session.query(query).await.map(DbalResult::new)
     }
 
-    /// Valide la transaction (`COMMIT`).
+    /// Valide la transaction (`COMMIT`) ou le savepoint (`RELEASE SAVEPOINT`), dont
+    /// les écritures restent sous le contrôle de l'unité englobante. Refusé
+    /// ([`DbErrorKind::TransactionState`]) si une unité imbriquée a été lâchée sans
+    /// finalisation.
     pub async fn commit(mut self) -> Result<(), DbError> {
-        control(self.session, self.platform, Operation::Commit, "COMMIT").await?;
+        if self.poisoned {
+            return Err(DbError::new(
+                Operation::Commit,
+                DbErrorKind::TransactionState,
+            ));
+        }
+        let sql = match self.depth {
+            0 => "COMMIT".to_owned(),
+            depth => format!("RELEASE SAVEPOINT sp{depth}"),
+        };
+        control(self.session, self.platform, Operation::Commit, &sql).await?;
         self.finished = true;
         Ok(())
     }
 
-    /// Annule la transaction (`ROLLBACK`) et attend la réponse du moteur.
+    /// Annule la transaction (`ROLLBACK`) ou les seules écritures du savepoint
+    /// (`ROLLBACK TO SAVEPOINT` puis `RELEASE SAVEPOINT`, l'état antérieur est
+    /// préservé), et attend la réponse du moteur.
     pub async fn rollback(mut self) -> Result<(), DbError> {
-        control(self.session, self.platform, Operation::Rollback, "ROLLBACK").await?;
+        match self.depth {
+            0 => control(self.session, self.platform, Operation::Rollback, "ROLLBACK").await?,
+            depth => {
+                let to = format!("ROLLBACK TO SAVEPOINT sp{depth}");
+                control(self.session, self.platform, Operation::Rollback, &to).await?;
+                let release = format!("RELEASE SAVEPOINT sp{depth}");
+                control(self.session, self.platform, Operation::Rollback, &release).await?;
+            }
+        }
         self.finished = true;
         Ok(())
     }
@@ -91,8 +158,14 @@ impl<'c, S: Recover> Transaction<'c, S> {
 
 impl<S: Recover> Drop for Transaction<'_, S> {
     fn drop(&mut self) {
-        if !self.finished {
-            self.session.invalidate();
+        if self.finished {
+            return;
+        }
+        match self.parent.as_deref_mut() {
+            // Savepoint : l'unité englobante ne peut plus être validée, mais son
+            // rollback reste possible.
+            Some(parent) => *parent = true,
+            None => self.session.invalidate(),
         }
     }
 }
