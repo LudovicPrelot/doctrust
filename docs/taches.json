@@ -205,10 +205,12 @@
         "R2.3",
         "X1.1"
       ],
-      "status": "todo",
+      "status": "done",
       "completion": "Tests du paquet DBAL passés sur double de pilote et contrat réutilisable sur deux moteurs.",
-      "evidence": [],
-      "note": null
+      "evidence": [
+        "R2.4 (DOCT-20) tests/contracts/dbal.rs : contrat indépendant du moteur, trait Engine (connecteur sur base isolée portant ledger_entry(id, label) de ledger-v1, minuteur, exécuteur, flux de faute failing_stream et slow_stream, cut_next_commit, opened) et 13 scénarios déclarés en tests par la macro dbal_contract! : colonne par position, noms ambigus, NULL typés, entiers aux bornes i64::MIN/MAX, résultat vide contre ligne de champs nuls, propriétaire de la connexion (le flux la retient, second emprunteur en Acquire/Timeout), lecture lente, erreur après 3 lignes terminale et lecture complète refusée, consommateur interrompu puis remise en état sur la même connexion, commit/rollback vus d'une seconde connexion, rollback de savepoint, échec SQL (clé en double) suivi de rollback_after sans valeur liée ni SQL dans Display/Debug, commit d'issue inconnue (ConnectionLost, CommitOutcome::Unknown, cause jointe, non transitoire, nouvelle connexion pour vérifier) ; crates/dbal/tests/dbal_contract.rs l'exécute sur le faux pilote pour SQLite et PostgreSQL (26 tests) ; crates/dbal/tests/support/fake.rs : table ledger_entry partagée par connecteur (écritures validées seulement, cadres de transaction avec leurs lignes, clé primaire unique) et coupure au COMMIT de la prochaine connexion ; test de mutation (ROLLBACK sans effet) : 4 échecs (rollback et échec SQL, deux dialectes) puis fichier restauré ; vérification : sh tools/ci/check.sh (fmt, clippy, test ok, 145 tests), sh tools/compat/check-map.sh (ok), run artifacts/R2.4/20261210T154307Z-723f310 (run précédent 20261210T154218Z-723f310 en échec fmt et clippy, corrigés)"
+      ],
+      "note": "Démarrée à la demande du propriétaire avant X1.1 (todo) : le schéma de ledger_entry est décrit dans le contrat en attendant les fixtures versionnées de X1.1. Commande « Fini » : cargo test --locked -p doctrust -p doctrust-dbal (paquet renommé par DOCT-55)."
     },
     {
       "id": "R3.1",

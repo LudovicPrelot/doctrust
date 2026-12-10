@@ -6,6 +6,14 @@
 //! transaction et de savepoint sont intégrées et les écritures `INSERT` suivies par
 //! cadre ; un script les remplace pour injecter un échec (connexion perdue comprise).
 //! Le connecteur et le minuteur synthétiques servent le pool.
+//!
+//! Pour le contrat réutilisable (R2.4), une session peut porter la table
+//! `ledger_entry(id, label)` du jeu `ledger-v1`, partagée par toutes les connexions
+//! d'un même connecteur : seules les lignes validées y entrent, les lignes d'une
+//! transaction ouverte restent dans ses cadres. Le faux pilote n'interprète que le SQL
+//! du contrat : `INSERT INTO ledger_entry (id, label) VALUES (…)` (clé primaire
+//! unique) et `SELECT <id|label> [AS alias], … FROM ledger_entry [WHERE id = …]
+//! ORDER BY id`.
 
 #![allow(dead_code)]
 
@@ -17,7 +25,7 @@ use doctrust_dbal::{Column, DbError, DbErrorKind, Operation, Row, Value, ValueTy
 use std::collections::{HashMap, VecDeque};
 use std::future::{poll_fn, ready, Future};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -48,6 +56,19 @@ pub fn id_rows(count: i64) -> Vec<Step> {
         .collect()
 }
 
+/// Lignes validées de `ledger_entry`, partagées par les connexions d'un connecteur :
+/// `[id, label]`.
+pub type Ledger = Arc<Mutex<Vec<Vec<Value>>>>;
+
+/// Cadre d'une transaction ouverte (`BEGIN` ou savepoint) et ses écritures non
+/// validées.
+#[derive(Debug, Default, Clone)]
+pub struct Frame {
+    name: String,
+    writes: Vec<String>,
+    rows: Vec<Vec<Value>>,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct FakeSession {
     scripts: HashMap<String, Script>,
@@ -67,9 +88,11 @@ pub struct FakeSession {
     pub committed: Vec<String>,
     /// Transaction ouverte : un cadre pour `BEGIN` puis un par savepoint, avec ses
     /// écritures non validées.
-    pub frames: Vec<(String, Vec<String>)>,
+    pub frames: Vec<Frame>,
     /// Connexion perdue : plus aucune remise en état possible.
     pub broken: bool,
+    /// Table `ledger_entry` partagée, si la session la porte.
+    pub ledger: Option<Ledger>,
 }
 
 impl FakeSession {
@@ -85,9 +108,15 @@ impl FakeSession {
         self
     }
 
+    /// Porte une table `ledger_entry` vide, que partageront ses copies.
+    pub fn with_ledger(mut self) -> Self {
+        self.ledger = Some(Ledger::default());
+        self
+    }
+
     /// Écritures visibles dans la session : validées puis en cours de transaction.
     pub fn visible(&self) -> Vec<String> {
-        let pending = self.frames.iter().flat_map(|(_, writes)| writes.iter());
+        let pending = self.frames.iter().flat_map(|frame| frame.writes.iter());
         self.committed.iter().chain(pending).cloned().collect()
     }
 
@@ -100,6 +129,9 @@ impl FakeSession {
         self.received.push(sql.clone());
         let script = match self.scripts.get(&sql) {
             Some(script) => script.clone(),
+            None if self.ledger.is_some() && sql.contains("ledger_entry") => {
+                self.ledger_statement(query)
+            }
             None => self.control(&sql),
         };
         match &script {
@@ -107,7 +139,7 @@ impl FakeSession {
             // Un COMMIT refusé par le moteur annule la transaction (PostgreSQL).
             Script::Fail(_) if sql == "COMMIT" => self.frames.clear(),
             Script::Affected(_) if sql.starts_with("INSERT") => match self.frames.last_mut() {
-                Some((_, writes)) => writes.push(sql),
+                Some(frame) => frame.writes.push(sql),
                 None => self.committed.push(sql),
             },
             _ => {}
@@ -118,43 +150,125 @@ impl FakeSession {
     /// Instructions de transaction communes à SQLite et PostgreSQL.
     fn control(&mut self, sql: &str) -> Script {
         let refused = Script::Fail(DbErrorKind::TransactionState);
-        let top_is = |frames: &[(String, Vec<String>)], name: &str| {
-            frames.len() > 1 && frames.last().is_some_and(|(top, _)| top == name)
+        let top_is = |frames: &[Frame], name: &str| {
+            frames.len() > 1 && frames.last().is_some_and(|top| top.name == name)
         };
         if sql == "BEGIN" {
             if self.in_transaction() {
                 return refused;
             }
-            self.frames.push((String::new(), Vec::new()));
+            self.frames.push(Frame::default());
         } else if sql == "COMMIT" {
-            let writes: Vec<String> = self.frames.drain(..).flat_map(|(_, w)| w).collect();
-            self.committed.extend(writes);
+            let frames = std::mem::take(&mut self.frames);
+            for frame in frames {
+                self.committed.extend(frame.writes);
+                if let Some(ledger) = &self.ledger {
+                    ledger.lock().unwrap().extend(frame.rows);
+                }
+            }
         } else if sql == "ROLLBACK" {
             self.frames.clear();
         } else if let Some(name) = sql.strip_prefix("SAVEPOINT ") {
             if !self.in_transaction() {
                 return refused;
             }
-            self.frames.push((name.to_owned(), Vec::new()));
+            self.frames.push(Frame {
+                name: name.to_owned(),
+                ..Frame::default()
+            });
         } else if let Some(name) = sql.strip_prefix("RELEASE SAVEPOINT ") {
             if !top_is(&self.frames, name) {
                 return refused;
             }
-            let (_, writes) = self.frames.pop().expect("savepoint ouvert");
-            self.frames
-                .last_mut()
-                .expect("transaction")
-                .1
-                .extend(writes);
+            let released = self.frames.pop().expect("savepoint ouvert");
+            let outer = self.frames.last_mut().expect("transaction");
+            outer.writes.extend(released.writes);
+            outer.rows.extend(released.rows);
         } else if let Some(name) = sql.strip_prefix("ROLLBACK TO SAVEPOINT ") {
             if !top_is(&self.frames, name) {
                 return refused;
             }
-            self.frames.last_mut().expect("savepoint ouvert").1.clear();
+            let top = self.frames.last_mut().expect("savepoint ouvert");
+            top.writes.clear();
+            top.rows.clear();
         } else {
             return Script::Fail(DbErrorKind::Driver);
         }
         Script::Affected(0)
+    }
+
+    /// Lignes de `ledger_entry` visibles dans la session : validées, puis écrites par
+    /// sa transaction ouverte.
+    fn ledger_rows(&self) -> Vec<Vec<Value>> {
+        let ledger = self.ledger.as_ref().expect("table ledger_entry");
+        let mut rows = ledger.lock().unwrap().clone();
+        rows.extend(self.frames.iter().flat_map(|f| f.rows.iter().cloned()));
+        rows
+    }
+
+    /// SQL du contrat sur `ledger_entry` ; tout autre SQL échoue en `Driver`.
+    fn ledger_statement(&mut self, query: &Query) -> Script {
+        let sql = query.getSQL();
+        let params = query.getParams();
+        if sql.starts_with("INSERT INTO ledger_entry (id, label) VALUES") {
+            let [Value::Integer(id), label] = params else {
+                return Script::Fail(DbErrorKind::Driver);
+            };
+            if label.value_type() != ValueType::Text {
+                return Script::Fail(DbErrorKind::Driver);
+            }
+            let id = Value::Integer(*id);
+            if self.ledger_rows().iter().any(|row| row[0] == id) {
+                return Script::Fail(DbErrorKind::ConstraintViolation);
+            }
+            let row = vec![id, label.clone()];
+            match self.frames.last_mut() {
+                Some(frame) => frame.rows.push(row),
+                None => self.ledger.as_ref().unwrap().lock().unwrap().push(row),
+            }
+            return Script::Affected(1);
+        }
+        self.ledger_select(sql, params)
+            .unwrap_or(Script::Fail(DbErrorKind::Driver))
+    }
+
+    fn ledger_select(&self, sql: &str, params: &[Value]) -> Option<Script> {
+        let rest = sql.strip_prefix("SELECT ")?;
+        let (projection, rest) = rest.split_once(" FROM ledger_entry")?;
+        let filter = match rest {
+            " ORDER BY id" => None,
+            _ if rest.starts_with(" WHERE id = ") && rest.ends_with(" ORDER BY id") => {
+                Some(params.first()?.clone())
+            }
+            _ => return None,
+        };
+        let mut positions = Vec::new();
+        let mut columns = Vec::new();
+        for item in projection.split(", ") {
+            let (source, alias) = item.split_once(" AS ").unwrap_or((item, item));
+            let (position, value_type) = match source {
+                "id" => (0, ValueType::Integer),
+                "label" => (1, ValueType::Text),
+                _ => return None,
+            };
+            positions.push(position);
+            columns.push(Column::new(alias, value_type));
+        }
+        let columns: Arc<[Column]> = columns.into();
+        let mut rows = self.ledger_rows();
+        rows.retain(|row| filter.as_ref().is_none_or(|id| &row[0] == id));
+        rows.sort_by_key(|row| match row[0] {
+            Value::Integer(id) => id,
+            _ => unreachable!("clé entière"),
+        });
+        let steps = rows
+            .into_iter()
+            .map(|row| {
+                let values = positions.iter().map(|&p| row[p].clone()).collect();
+                Step::Row(Row::new(columns.clone(), values).expect("ligne typée"))
+            })
+            .collect();
+        Some(Script::Rows(steps))
     }
 }
 
@@ -278,6 +392,8 @@ pub struct FakeConnector {
     pub opened: AtomicUsize,
     /// La prochaine ouverture échoue.
     pub refuse: AtomicBool,
+    /// La prochaine connexion ouverte perd son lien pendant `COMMIT`.
+    pub cut_commit: AtomicBool,
 }
 
 impl FakeConnector {
@@ -286,6 +402,7 @@ impl FakeConnector {
             template,
             opened: AtomicUsize::new(0),
             refuse: AtomicBool::new(false),
+            cut_commit: AtomicBool::new(false),
         }
     }
 
@@ -302,6 +419,9 @@ impl Connector for FakeConnector {
             Err(DbError::new(Operation::Acquire, DbErrorKind::Driver))
         } else {
             let mut session = self.template.clone();
+            if self.cut_commit.swap(false, Ordering::SeqCst) {
+                session = session.script("COMMIT", Script::Fail(DbErrorKind::ConnectionLost));
+            }
             session.id = self.opened.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(session)
         })

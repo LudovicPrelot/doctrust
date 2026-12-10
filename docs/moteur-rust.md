@@ -46,6 +46,8 @@ Créer `crates/dbal/tests/dbal_contract.rs` et `crates/dbal/tests/support/fake.r
 
 **Fini.** `cargo test --locked -p doctrust -p orm-dbal` valide la carte d’identité et le contrat R2 sans serveur SQL. Les tests précisent le propriétaire de la connexion, la fin de vie du flux et la chaîne d’erreurs lisible par l’appelant. Les types des deux pilotes sont confinés à leurs adaptateurs.
 
+Livré par DOCT-20. Le paquet s’appelle `doctrust-dbal` (décision DOCT-55) : la commande devient `cargo test --locked -p doctrust -p doctrust-dbal`. `tests/contracts/dbal.rs` définit le trait `Engine` (connecteur sur une base isolée qui porte `ledger_entry(id, label)` du jeu `ledger-v1`, minuteur, exécuteur, flux de faute, coupure au `COMMIT`, compteur de connexions) et treize scénarios génériques, déclarés en tests par la macro `dbal_contract!`. Les placeholders suivent le dialecte (`?` pour SQLite, `$n` pour PostgreSQL). `crates/dbal/tests/dbal_contract.rs` les exécute sur le faux pilote pour les deux dialectes. Le faux pilote porte une table partagée par les connexions d’un connecteur, où seules les écritures validées entrent. Il interprète uniquement le SQL du contrat et vérifie l’unicité de la clé. Un test de mutation (`ROLLBACK` sans effet) fait échouer les scénarios de rollback. R3 fournit `Engine` pour SQLite et PostgreSQL et appelle la même macro. Le schéma de `ledger_entry` reste décrit dans le contrat en attendant les fixtures versionnées de X1.1.
+
 ## R3 — Adaptateurs SQLite et PostgreSQL
 
 ### R3.1 — Brancher deux pilotes réels
