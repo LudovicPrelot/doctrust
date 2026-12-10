@@ -71,7 +71,7 @@ impl FakeSession {
         self.scripts
             .get(query.getSQL())
             .cloned()
-            .unwrap_or(Script::Fail(DbErrorKind::Platform))
+            .unwrap_or(Script::Fail(DbErrorKind::Driver))
     }
 }
 
@@ -129,7 +129,7 @@ impl DriverConnection for FakeSession {
     ) -> impl Future<Output = std::result::Result<u64, DbError>> + Send {
         ready(match self.take(&query) {
             Script::Affected(count) => Ok(count),
-            Script::Rows(_) => Err(DbError::new(Operation::Execute, DbErrorKind::Platform)),
+            Script::Rows(_) => Err(DbError::new(Operation::Execute, DbErrorKind::Driver)),
             Script::Fail(kind) => Err(DbError::new(Operation::Execute, kind)),
         })
     }
@@ -144,7 +144,7 @@ impl DriverConnection for FakeSession {
                 steps: steps.into(),
                 done: false,
             }),
-            Script::Affected(_) => Err(DbError::new(Operation::Query, DbErrorKind::Platform)),
+            Script::Affected(_) => Err(DbError::new(Operation::Query, DbErrorKind::Driver)),
             Script::Fail(kind) => Err(DbError::new(Operation::Query, kind)),
         })
     }

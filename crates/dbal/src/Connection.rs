@@ -37,6 +37,7 @@
 use crate::error::DbError;
 use crate::Driver::Connection::Connection as DriverConnection;
 use crate::Query::Query;
+use crate::Result::Result as DbalResult;
 
 /// Chemin de la source PHP dans son paquet.
 pub const SOURCE: &str = "src/Connection.php";
@@ -65,9 +66,12 @@ impl<S: DriverConnection> Connection<S> {
         self.session.exec(query).await
     }
 
-    /// Exécute une requête de lecture et ouvre son flux, qui emprunte la connexion.
-    pub async fn executeQuery(&mut self, query: Query) -> Result<S::Result<'_>, DbError> {
-        self.session.query(query).await
+    /// Exécute une requête de lecture et ouvre son résultat, qui emprunte la connexion.
+    pub async fn executeQuery(
+        &mut self,
+        query: Query,
+    ) -> Result<DbalResult<S::Result<'_>>, DbError> {
+        self.session.query(query).await.map(DbalResult::new)
     }
 
     /// Session sous-jacente.

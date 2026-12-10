@@ -15,6 +15,10 @@ pub mod Connection;
 pub mod Query;
 
 #[allow(non_snake_case)]
+#[path = "Result.rs"]
+pub mod Result;
+
+#[allow(non_snake_case)]
 pub mod Driver {
     // lib.rs est un fichier mod-rs : les chemins se résolvent dans src/Driver/.
     #[path = "Connection.rs"]

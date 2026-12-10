@@ -60,3 +60,15 @@ fn driver_connection_and_result_mirror_their_nested_paths() {
         "doctrust_dbal::Driver::Result",
     );
 }
+
+#[test]
+fn result_mirrors_src_result_php() {
+    use doctrust_dbal::Result as m;
+    assert_mirror(
+        "doctrine/dbal",
+        "src/Result.php",
+        (m::SOURCE, m::MIRROR_FILE, m::MIRROR_MODULE),
+        "crates/dbal/src/Result.rs",
+        "doctrust_dbal::Result",
+    );
+}

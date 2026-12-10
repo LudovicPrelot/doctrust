@@ -184,7 +184,7 @@ pub enum DbErrorKind {
     /// Délai d'acquisition ou limite d'exécution dépassé.
     Timeout,
     /// Échec rapporté par le pilote ou le moteur.
-    Platform,
+    Driver,
     /// Lecture complète au-delà de la borne fixée par l'appelant.
     BoundExceeded,
 }

@@ -97,16 +97,16 @@ fn the_connection_keeps_doctrine_method_names() {
             .executeQuery(query("SELECT id FROM t"))
             .await
             .unwrap();
-        assert!(stream.fetchNumeric().await.unwrap().is_ok());
+        assert!(stream.fetchNumeric().await.unwrap().is_some());
     });
 }
 
 #[test]
 fn driver_failures_name_the_operation() {
-    let mut session = FakeSession::new().script("BAD", Script::Fail(DbErrorKind::Platform));
+    let mut session = FakeSession::new().script("BAD", Script::Fail(DbErrorKind::Driver));
     let error = block_on(session.exec(query("BAD"))).unwrap_err();
     assert_eq!(error.operation(), Operation::Execute);
-    assert_eq!(error.kind(), DbErrorKind::Platform);
+    assert_eq!(error.kind(), DbErrorKind::Driver);
     let error = block_on(session.query(query("BAD"))).err().unwrap();
     assert_eq!(error.operation(), Operation::Query);
 }
