@@ -150,9 +150,11 @@
         "R2.1",
         "K1.2"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "API exécutable avec flux borné et test de partielles, abandon, délai et emprunt de session.",
-      "evidence": [],
+      "evidence": [
+        "R2.2.a (DOCT-85) miroir crates/dbal/src/Query.rs (src/Query.php, statut ported) : getSQL, getParams, getTypes aux noms Doctrine ; le contrat y ajoute le dialecte Driver, des paramètres positionnels Vec<Value> typés (NULL typé), un schéma attendu Arc<[Column]> et une limite d'exécution facultatifs ; forme Debug sans texte SQL ni valeur liée ; check-map a refusé un premier query.rs propre (collision de casse avec la cible Query.rs) ; miroir crates/dbal/src/Statement.rs (src/Statement.php, statut pending) : bindValue(position à partir de 1, valeur typée), liaison remplaçante, query() exige les positions 1..n sans trou ; QueryError {InvalidPosition, MissingParameter} ; tests crates/dbal/tests/query_model.rs (8) rouges avant les miroirs puis verts, mirror_paths.rs étendu à Query et Statement ; vérification : sh tools/ci/check.sh (fmt, clippy, test ok, 61 tests), sh tools/compat/check-map.sh (ok, 5 miroirs, 5 fichiers propres), tests naming (10), check_map (18), file_map statique (28) ok, run artifacts/R2.2/20261210T142037Z-26a15aa"
+      ],
       "note": null
     },
     {

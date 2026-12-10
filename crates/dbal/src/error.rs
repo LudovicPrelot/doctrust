@@ -140,3 +140,30 @@ impl fmt::Display for ColumnError {
 }
 
 impl std::error::Error for ColumnError {}
+
+/// Requête mal formée avant toute exécution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueryError {
+    /// Les positions commencent à 1.
+    InvalidPosition { position: usize },
+    /// Position non liée alors qu'une position plus grande l'est.
+    MissingParameter { position: usize },
+}
+
+impl fmt::Display for QueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPosition { position } => {
+                write!(
+                    f,
+                    "position de paramètre invalide : {position} (à partir de 1)"
+                )
+            }
+            Self::MissingParameter { position } => {
+                write!(f, "paramètre {position} non lié")
+            }
+        }
+    }
+}
+
+impl std::error::Error for QueryError {}

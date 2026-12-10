@@ -10,6 +10,14 @@
 #[path = "Connection.rs"]
 pub mod Connection;
 
+#[allow(non_snake_case)]
+#[path = "Query.rs"]
+pub mod Query;
+
+#[allow(non_snake_case)]
+#[path = "Statement.rs"]
+pub mod Statement;
+
 pub mod conversion;
 pub mod decimal;
 pub mod error;
@@ -17,6 +25,6 @@ pub mod row;
 pub mod value;
 
 pub use decimal::Decimal;
-pub use error::{ColumnError, ConversionError, ConversionErrorKind};
+pub use error::{ColumnError, ConversionError, ConversionErrorKind, QueryError};
 pub use row::{Column, Row};
 pub use value::{Driver, Typed, Value, ValueType};

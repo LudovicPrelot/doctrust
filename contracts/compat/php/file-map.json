@@ -11250,7 +11250,7 @@
                     "name": "Doctrine\\DBAL\\Query"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
