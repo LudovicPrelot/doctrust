@@ -14763,6 +14763,10 @@
             "reason": "ligne de résultat par position, sans source Doctrine (docs/moteur-rust.md § R2.1)"
         },
         {
+            "rust_target": "crates/dbal/src/transaction.rs",
+            "reason": "Transaction et savepoints du contrat DBAL : Doctrine les gère dans Connection.php, sans type dédié."
+        },
+        {
             "rust_target": "crates/dbal/src/value.rs",
             "reason": "modèle des valeurs du moteur, sans source Doctrine (docs/moteur-rust.md § R2.1)"
         }

@@ -60,6 +60,13 @@ pub struct FakeSession {
     pub resets: usize,
     /// Capacité de la file intermédiaire annoncée par les flux.
     pub capacity: usize,
+    /// Écritures (`INSERT` scriptés) validées.
+    pub committed: Vec<String>,
+    /// Transaction ouverte : un cadre pour `BEGIN` puis un par savepoint, avec ses
+    /// écritures non validées.
+    pub frames: Vec<(String, Vec<String>)>,
+    /// Connexion perdue : plus aucune remise en état possible.
+    pub broken: bool,
 }
 
 impl FakeSession {
@@ -75,12 +82,74 @@ impl FakeSession {
         self
     }
 
+    /// Écritures visibles dans la session : validées puis en cours de transaction.
+    pub fn visible(&self) -> Vec<String> {
+        let pending = self.frames.iter().flat_map(|(_, writes)| writes.iter());
+        self.committed.iter().chain(pending).cloned().collect()
+    }
+
+    pub fn in_transaction(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
     fn take(&mut self, query: &Query) -> Script {
-        self.received.push(query.getSQL().to_owned());
-        self.scripts
-            .get(query.getSQL())
-            .cloned()
-            .unwrap_or(Script::Fail(DbErrorKind::Driver))
+        let sql = query.getSQL().to_owned();
+        self.received.push(sql.clone());
+        let script = match self.scripts.get(&sql) {
+            Some(script) => script.clone(),
+            None => self.control(&sql),
+        };
+        match &script {
+            Script::Fail(DbErrorKind::ConnectionLost) => self.broken = true,
+            Script::Affected(_) if sql.starts_with("INSERT") => match self.frames.last_mut() {
+                Some((_, writes)) => writes.push(sql),
+                None => self.committed.push(sql),
+            },
+            _ => {}
+        }
+        script
+    }
+
+    /// Instructions de transaction communes à SQLite et PostgreSQL.
+    fn control(&mut self, sql: &str) -> Script {
+        let refused = Script::Fail(DbErrorKind::TransactionState);
+        let top_is = |frames: &[(String, Vec<String>)], name: &str| {
+            frames.len() > 1 && frames.last().is_some_and(|(top, _)| top == name)
+        };
+        if sql == "BEGIN" {
+            if self.in_transaction() {
+                return refused;
+            }
+            self.frames.push((String::new(), Vec::new()));
+        } else if sql == "COMMIT" {
+            let writes: Vec<String> = self.frames.drain(..).flat_map(|(_, w)| w).collect();
+            self.committed.extend(writes);
+        } else if sql == "ROLLBACK" {
+            self.frames.clear();
+        } else if let Some(name) = sql.strip_prefix("SAVEPOINT ") {
+            if !self.in_transaction() {
+                return refused;
+            }
+            self.frames.push((name.to_owned(), Vec::new()));
+        } else if let Some(name) = sql.strip_prefix("RELEASE SAVEPOINT ") {
+            if !top_is(&self.frames, name) {
+                return refused;
+            }
+            let (_, writes) = self.frames.pop().expect("savepoint ouvert");
+            self.frames
+                .last_mut()
+                .expect("transaction")
+                .1
+                .extend(writes);
+        } else if let Some(name) = sql.strip_prefix("ROLLBACK TO SAVEPOINT ") {
+            if !top_is(&self.frames, name) {
+                return refused;
+            }
+            self.frames.last_mut().expect("savepoint ouvert").1.clear();
+        } else {
+            return Script::Fail(DbErrorKind::Driver);
+        }
+        Script::Affected(0)
     }
 }
 
@@ -178,13 +247,21 @@ impl Recover for FakeSession {
     }
 
     fn reset(&mut self) -> impl Future<Output = std::result::Result<(), DbError>> + Send {
-        ready(if self.fail_reset {
+        ready(if self.broken {
+            Err(DbError::new(Operation::Reset, DbErrorKind::ConnectionLost))
+        } else if self.fail_reset {
             Err(DbError::new(Operation::Reset, DbErrorKind::Driver))
         } else {
+            // La remise en état annule toute transaction restée ouverte.
+            self.frames.clear();
             self.dirty = false;
             self.resets += 1;
             Ok(())
         })
+    }
+
+    fn invalidate(&mut self) {
+        self.dirty = true;
     }
 }
 

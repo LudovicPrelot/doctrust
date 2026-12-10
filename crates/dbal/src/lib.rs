@@ -36,6 +36,7 @@ pub mod decimal;
 pub mod error;
 pub mod pool;
 pub mod row;
+pub mod transaction;
 pub mod value;
 
 pub use decimal::Decimal;

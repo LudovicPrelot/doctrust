@@ -30,8 +30,13 @@ pub trait Recover: DriverConnection {
     /// Le pilote sait la session à remettre en état (flux abandonné, par exemple).
     fn needs_reset(&self) -> bool;
 
-    /// Remet la session en état ; en cas d'échec, le pool l'écarte.
+    /// Remet la session en état (annule notamment une transaction restée ouverte) ;
+    /// en cas d'échec, le pool l'écarte.
     fn reset(&mut self) -> impl Future<Output = Result<(), DbError>> + Send;
+
+    /// Signale la session à remettre en état sans attendre (garde de durée de vie
+    /// d'une transaction abandonnée) : [`Recover::needs_reset`] rend ensuite `true`.
+    fn invalidate(&mut self);
 }
 
 /// Ouvre les connexions physiques du pool.
