@@ -1,0 +1,94 @@
+//! Erreurs du modèle des valeurs (docs/moteur-rust.md § R2.1).
+//!
+//! Module propre au projet, déclaré dans `project_files` de
+//! `contracts/compat/php/file-map.json`. Un message nomme le pilote, les types et les
+//! colonnes, jamais une valeur liée.
+
+use crate::value::{Driver, ValueType};
+use std::fmt;
+
+/// Catégorie d'une conversion rejetée : une seule par rejet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConversionErrorKind {
+    /// Le type reçu ne se convertit pas dans le type attendu.
+    TypeMismatch,
+    /// La valeur sort des bornes du type attendu (entier, précision, échelle).
+    Overflow,
+    /// La valeur a le bon type mais une forme invalide (booléen SQLite hors 0 et 1,
+    /// décimal illisible, NaN refusé).
+    Malformed,
+    /// Le type attendu est absent de la matrice des capacités du pilote : rejet avant
+    /// toute exécution.
+    Unsupported,
+}
+
+impl ConversionErrorKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::TypeMismatch => "type incompatible",
+            Self::Overflow => "dépassement",
+            Self::Malformed => "valeur mal formée",
+            Self::Unsupported => "type non pris en charge",
+        }
+    }
+}
+
+/// Conversion rejetée entre une valeur et le type attendu par un pilote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversionError {
+    kind: ConversionErrorKind,
+    driver: Driver,
+    expected: ValueType,
+    found: Option<ValueType>,
+}
+
+impl ConversionError {
+    pub fn new(
+        kind: ConversionErrorKind,
+        driver: Driver,
+        expected: ValueType,
+        found: Option<ValueType>,
+    ) -> Self {
+        Self {
+            kind,
+            driver,
+            expected,
+            found,
+        }
+    }
+
+    pub fn kind(&self) -> ConversionErrorKind {
+        self.kind
+    }
+
+    pub fn driver(&self) -> Driver {
+        self.driver
+    }
+
+    pub fn expected(&self) -> ValueType {
+        self.expected
+    }
+
+    /// Type reçu, quand il est connu.
+    pub fn found(&self) -> Option<ValueType> {
+        self.found
+    }
+}
+
+impl fmt::Display for ConversionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "conversion refusée ({}) : {}, attendu {}",
+            self.kind.label(),
+            self.driver,
+            self.expected
+        )?;
+        match self.found {
+            Some(found) => write!(f, ", reçu {found}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for ConversionError {}

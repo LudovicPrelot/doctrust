@@ -10,6 +10,8 @@
 #[path = "Connection.rs"]
 pub mod Connection;
 
+pub mod error;
 pub mod value;
 
-pub use value::{Typed, Value, ValueType};
+pub use error::{ConversionError, ConversionErrorKind};
+pub use value::{Driver, Typed, Value, ValueType};

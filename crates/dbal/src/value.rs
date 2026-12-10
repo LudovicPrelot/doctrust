@@ -7,6 +7,8 @@
 //! pas toujours inférer (PostgreSQL pour un paramètre seul) : un `NULL` sans type n'est
 //! pas constructible.
 
+use std::fmt;
+
 /// Type attendu d'une valeur, d'un paramètre ou d'une colonne.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ValueType {
@@ -20,6 +22,28 @@ pub enum ValueType {
     Text,
     /// Suite d'octets.
     Bytes,
+}
+
+impl fmt::Display for ValueType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
+}
+
+/// Famille de moteur dont le pilote fixe la matrice des conversions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Driver {
+    Sqlite,
+    Postgres,
+}
+
+impl fmt::Display for Driver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Driver::Sqlite => "SQLite",
+            Driver::Postgres => "PostgreSQL",
+        })
+    }
 }
 
 /// Valeur liée à un paramètre ou lue dans une colonne.

@@ -14743,6 +14743,10 @@
     ],
     "project_files": [
         {
+            "rust_target": "crates/dbal/src/error.rs",
+            "reason": "erreurs du modèle des valeurs, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
             "rust_target": "crates/dbal/src/value.rs",
             "reason": "modèle des valeurs du moteur, sans source Doctrine (docs/moteur-rust.md § R2.1)"
         }
