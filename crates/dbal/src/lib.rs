@@ -9,3 +9,7 @@
 #[allow(non_snake_case)]
 #[path = "Connection.rs"]
 pub mod Connection;
+
+pub mod value;
+
+pub use value::{Typed, Value, ValueType};

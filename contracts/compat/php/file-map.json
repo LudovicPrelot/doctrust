@@ -14741,5 +14741,10 @@
             "tests": []
         }
     ],
-    "project_files": []
+    "project_files": [
+        {
+            "rust_target": "crates/dbal/src/value.rs",
+            "reason": "modèle des valeurs du moteur, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        }
+    ]
 }
