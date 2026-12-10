@@ -92,3 +92,51 @@ impl fmt::Display for ConversionError {
 }
 
 impl std::error::Error for ConversionError {}
+
+/// Accès à une colonne d'une ligne, ou construction d'une ligne, rejeté.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ColumnError {
+    /// Position hors de la ligne.
+    OutOfRange { index: usize, len: usize },
+    /// Aucune colonne ne porte ce nom.
+    Unknown { name: String },
+    /// Plusieurs colonnes portent ce nom : lire par position.
+    Ambiguous { name: String, positions: Vec<usize> },
+    /// Nombre de valeurs différent du nombre de colonnes.
+    CountMismatch { columns: usize, values: usize },
+    /// Valeur dont le type n'est pas celui de sa colonne.
+    TypeMismatch {
+        position: usize,
+        expected: ValueType,
+        found: ValueType,
+    },
+}
+
+impl fmt::Display for ColumnError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutOfRange { index, len } => {
+                write!(f, "colonne {index} hors de la ligne ({len} colonnes)")
+            }
+            Self::Unknown { name } => write!(f, "colonne inconnue « {name} »"),
+            Self::Ambiguous { name, positions } => {
+                let positions: Vec<String> = positions.iter().map(usize::to_string).collect();
+                write!(
+                    f,
+                    "colonne ambiguë « {name} » : positions {}",
+                    positions.join(", ")
+                )
+            }
+            Self::CountMismatch { columns, values } => {
+                write!(f, "{values} valeurs pour {columns} colonnes")
+            }
+            Self::TypeMismatch {
+                position,
+                expected,
+                found,
+            } => write!(f, "colonne {position} : attendu {expected}, reçu {found}"),
+        }
+    }
+}
+
+impl std::error::Error for ColumnError {}

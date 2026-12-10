@@ -11,7 +11,9 @@
 pub mod Connection;
 
 pub mod error;
+pub mod row;
 pub mod value;
 
-pub use error::{ConversionError, ConversionErrorKind};
+pub use error::{ColumnError, ConversionError, ConversionErrorKind};
+pub use row::{Column, Row};
 pub use value::{Driver, Typed, Value, ValueType};
