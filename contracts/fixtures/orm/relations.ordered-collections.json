@@ -1,0 +1,13 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.relations.ordered-collections",
+  "title": "Une collection se charge dans l'ordre déclaré par le mapping",
+  "covers": ["collections", "deterministic-order"],
+  "requires": ["orm"],
+  "operations": [
+    {"op": "find", "entity": "SalesOrder", "id": 10, "save_as": "order"},
+    {"op": "load_collection", "ref": "order", "field": "lines", "expect": {"collection": {"order": "sequence", "ids": [100, 101], "loaded": true}}},
+    {"op": "find", "entity": "Customer", "id": 1, "save_as": "customer"},
+    {"op": "load_collection", "ref": "customer", "field": "orders", "expect": {"collection": {"order": "sequence", "ids": [10, 11], "loaded": true}}}
+  ]
+}

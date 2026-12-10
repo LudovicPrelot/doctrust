@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "dbal.values.typed-null-parameter",
+  "layer": "dbal",
+  "title": "Un NULL lié porte son type et se relit comme NULL typé",
+  "covers": ["typed-null-parameter"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, {"null": "text"}], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [2, ""], "expect": {"affected": 1}},
+    {"op": "query", "sql": "SELECT id FROM ledger_entry WHERE label IS NULL ORDER BY id", "expect": {"rows": {"order": "sequence", "columns": ["id"], "values": [[1]]}}},
+    {"op": "query", "sql": "SELECT id, label FROM ledger_entry ORDER BY id", "note": "Le texte vide n'est pas NULL.", "expect": {"rows": {"order": "sequence", "columns": ["id", "label"], "values": [[1, {"null": "text"}], [2, ""]]}}}
+  ]
+}

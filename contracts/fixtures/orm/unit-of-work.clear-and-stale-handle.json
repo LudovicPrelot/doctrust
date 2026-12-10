@@ -1,0 +1,13 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.unit-of-work.clear-and-stale-handle",
+  "title": "Après clear, la session ne gère plus rien et un ancien handle est détecté périmé",
+  "covers": ["clear", "lifetime"],
+  "requires": ["orm"],
+  "operations": [
+    {"op": "find", "entity": "Customer", "id": 1, "save_as": "before", "expect": {"managed": 1}},
+    {"op": "clear", "expect": {"managed": 0}},
+    {"op": "access", "ref": "before", "expect": {"error": {"category": "stale_handle", "phase": "access"}}},
+    {"op": "find", "entity": "Customer", "id": 1, "save_as": "after", "expect": {"not_same_as": "before", "managed": 1, "entity": {"type": "Customer", "fields": {"id": 1, "name": "Alice Synthétique"}}}}
+  ]
+}

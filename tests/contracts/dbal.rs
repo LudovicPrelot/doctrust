@@ -19,7 +19,8 @@
 //! ```
 //!
 //! Le moteur fournit une base isolée et vide par connecteur, avec la table du jeu
-//! `ledger-v1` : `ledger_entry(id BIGINT PRIMARY KEY, label TEXT NULL)`. Les données
+//! `ledger-v1`, versionné dans `contracts/fixtures/datasets/ledger-v1.json` (X1.1),
+//! avec son schéma SQL par dialecte : `ledger_entry(id, label)`. Les données
 //! sont synthétiques. Ce fichier est sous `tests/contracts/` : Cargo ne le compile
 //! pas comme cible de test autonome.
 

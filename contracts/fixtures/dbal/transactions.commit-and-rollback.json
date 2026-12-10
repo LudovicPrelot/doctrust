@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "dbal.transactions.commit-and-rollback",
+  "layer": "dbal",
+  "title": "Une transaction validée publie ses écritures, une transaction annulée n'en laisse aucune",
+  "covers": ["simple-transaction", "affected-rows"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": ["transactions"],
+  "seed": 1,
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "validée"], "expect": {"affected": 1}},
+    {"op": "state", "note": "Non validée : invisible d'une autre connexion.", "expect": {"state": {"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": []}}}},
+    {"op": "commit", "expect": {"depth": 0, "commit_outcome": "committed"}},
+    {"op": "state", "expect": {"state": {"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": [[1, "validée"]]}}}},
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [2, "annulée"], "expect": {"affected": 1}},
+    {"op": "rollback", "expect": {"depth": 0}},
+    {"op": "state", "expect": {"state": {"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": [[1, "validée"]]}}}}
+  ]
+}

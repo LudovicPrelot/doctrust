@@ -1,0 +1,12 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.identity.same-handle",
+  "title": "Deux lectures de la même clé rendent le même handle dans la session",
+  "covers": ["identity"],
+  "requires": ["orm"],
+  "operations": [
+    {"op": "find", "entity": "Customer", "id": 1, "save_as": "first", "expect": {"managed": 1, "entity": {"type": "Customer", "fields": {"id": 1, "name": "Alice Synthétique", "orders": {"unloaded": "collection"}}}}},
+    {"op": "find", "entity": "Customer", "id": 1, "expect": {"same_as": "first", "managed": 1}},
+    {"op": "find", "entity": "SalesOrder", "id": 10, "save_as": "order", "expect": {"managed": 2, "entity": {"type": "SalesOrder", "fields": {"id": 10, "amount_minor": 2500, "customer": {"id": 1}}}}}
+  ]
+}

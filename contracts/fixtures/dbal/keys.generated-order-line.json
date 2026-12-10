@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "dbal.keys.generated-order-line",
+  "layer": "dbal",
+  "title": "La clé générée d'une insertion est rendue par la même connexion et désigne la ligne écrite",
+  "covers": ["generated-key"],
+  "fixture": "commerce-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": ["returning"],
+  "seed": 1,
+  "operations": [
+    {"op": "query", "sql": "INSERT INTO order_line (order_id, sku, quantity) VALUES (?, ?, ?) RETURNING id", "params": [11, "SKU-N", 3], "save_as": "line", "note": "save_as retient la première valeur de la première ligne.", "expect": {"key": 103, "rows": {"order": "sequence", "columns": ["id"], "values": [[103]]}}},
+    {"op": "query", "sql": "SELECT order_id, sku, quantity FROM order_line WHERE id = ? ORDER BY id", "params": [{"ref": "line"}], "expect": {"rows": {"order": "sequence", "columns": ["order_id", "sku", "quantity"], "values": [[11, "SKU-N", 3]]}}}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dbal.stream.interrupted-read",
+  "layer": "dbal",
+  "title": "Un flux abandonné après une ligne laisse une connexion réutilisable",
+  "covers": ["interrupted-query", "next-connection"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "un"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [2, "deux"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [3, "trois"], "expect": {"affected": 1}},
+    {"op": "query", "sql": "SELECT id, label FROM ledger_entry ORDER BY id", "read": 1, "expect": {"rows": {"order": "sequence", "columns": ["id", "label"], "values": [[1, "un"]]}}},
+    {"op": "close"},
+    {"op": "acquire", "note": "Pool d'une connexion : la session est remise en état, pas remplacée.", "expect": {"connection": "available"}},
+    {"op": "query", "sql": "SELECT id, label FROM ledger_entry ORDER BY id", "expect": {"rows": {"order": "sequence", "columns": ["id", "label"], "values": [[1, "un"], [2, "deux"], [3, "trois"]]}}}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "dbal.values.integer-bounds",
+  "layer": "dbal",
+  "title": "Les entiers signés de 64 bits aux bornes se lient et se relisent à l'identique",
+  "covers": ["boundary-values"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": [],
+  "seed": 1,
+  "operations": [
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [{"integer": "-9223372036854775808"}, "min"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [{"integer": "9223372036854775807"}, "max"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [9007199254740991, "plus grand entier JSON sûr"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [0, "zéro"], "expect": {"affected": 1}},
+    {"op": "query", "sql": "SELECT label FROM ledger_entry WHERE id = ? ORDER BY id", "params": [{"integer": "9223372036854775807"}], "expect": {"rows": {"order": "sequence", "columns": ["label"], "values": [["max"]]}}},
+    {"op": "query", "sql": "SELECT id, label FROM ledger_entry ORDER BY id", "expect": {"rows": {"order": "sequence", "columns": ["id", "label"], "values": [[{"integer": "-9223372036854775808"}, "min"], [0, "zéro"], [9007199254740991, "plus grand entier JSON sûr"], [{"integer": "9223372036854775807"}, "max"]]}}}
+  ]
+}

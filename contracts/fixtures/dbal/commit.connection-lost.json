@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "dbal.commit.connection-lost",
+  "layer": "dbal",
+  "title": "Une connexion perdue pendant COMMIT donne une issue inconnue et une connexion neuve pour vérifier",
+  "covers": ["commit-error", "next-connection"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": ["transactions", "fault-injection"],
+  "seed": 1,
+  "operations": [
+    {"op": "fault", "kind": "connection_lost_on_next_commit", "note": "PostgreSQL : coupure dans l'instance dédiée au scénario (R3.3)."},
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "un"], "expect": {"affected": 1}},
+    {"op": "commit", "note": "Aucune relance implicite du COMMIT ni de l'écriture.", "expect": {"depth": 0, "commit_outcome": "unknown", "error": {"category": "connection_lost", "phase": "commit", "transient": false}}},
+    {"op": "acquire", "expect": {"connection": "replaced"}},
+    {"op": "state", "note": "Issue inconnue : les deux états sont admis, l'appelant vérifie.", "expect": {"state_one_of": [{"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": []}}, {"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": [[1, "un"]]}}]}}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "dbal.savepoint.rollback-child",
+  "layer": "dbal",
+  "title": "Le rollback d'un savepoint en erreur rétablit le niveau 1 et garde l'écriture du parent",
+  "covers": ["nested-savepoints", "constraint"],
+  "fixture": "ledger-v1",
+  "engines": ["sqlite", "postgres"],
+  "requires": ["transactions", "savepoints"],
+  "seed": 1,
+  "operations": [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [10, "parent"], "expect": {"affected": 1}},
+    {"op": "savepoint", "name": "child", "expect": {"depth": 2}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [11, "child"], "expect": {"affected": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [10, "duplicate"], "expect": {"error": {"category": "constraint_violation", "constraint": "unique", "phase": "execute", "sql_state": {"postgres": "23505"}, "engine_code": {"sqlite": "SQLITE_CONSTRAINT_PRIMARYKEY"}}}},
+    {"op": "rollback_savepoint", "name": "child", "note": "ROLLBACK TO SAVEPOINT puis RELEASE SAVEPOINT (R2.3).", "expect": {"depth": 1}},
+    {"op": "query", "sql": "SELECT id FROM ledger_entry ORDER BY id", "expect": {"rows": {"order": "sequence", "columns": ["id"], "values": [[10]]}}},
+    {"op": "rollback", "expect": {"depth": 0}},
+    {"op": "state", "expect": {"state": {"ledger_entry": {"order": "sequence", "columns": ["id", "label"], "values": []}}}}
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "layers": {
+    "dbal": [
+      "prepared-statement",
+      "typed-null-parameter",
+      "boundary-values",
+      "empty-result",
+      "duplicate-column-names",
+      "encoding",
+      "interrupted-query",
+      "constraint",
+      "generated-key",
+      "affected-rows",
+      "simple-transaction",
+      "nested-savepoints",
+      "commit-error",
+      "next-connection"
+    ],
+    "orm": [
+      "identity",
+      "optional-foreign-key",
+      "parent-without-children",
+      "collections",
+      "deterministic-order",
+      "page-size",
+      "join-deduplication",
+      "modified-values",
+      "insert-parent-children",
+      "explicit-delete",
+      "clear",
+      "lifetime",
+      "flush-error-partial"
+    ]
+  }
+}

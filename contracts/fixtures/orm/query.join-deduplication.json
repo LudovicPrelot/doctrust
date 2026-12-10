@@ -1,0 +1,12 @@
+{
+  "schema_version": 1, "layer": "orm", "fixture": "commerce-v1", "engines": ["sqlite", "postgres"], "seed": 1,
+  "id": "orm.query.join-deduplication",
+  "title": "Une jointure chargée rend chaque parent une seule fois, avec ou sans enfants",
+  "covers": ["join-deduplication"],
+  "requires": ["orm"],
+  "operations": [
+    {"op": "join", "entity": "Customer", "fetch": "orders", "order_by": ["id"], "note": "Le client 3 a 200 commandes, le client 2 aucune.", "expect": {"entities": {"order": "sequence", "ids": [1, 2, 3]}, "managed": 206}},
+    {"op": "find", "entity": "Customer", "id": 1, "save_as": "customer"},
+    {"op": "load_collection", "ref": "customer", "field": "orders", "note": "Déjà chargée par la jointure.", "expect": {"collection": {"order": "sequence", "ids": [10, 11], "loaded": true}}}
+  ]
+}
