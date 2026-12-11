@@ -9146,7 +9146,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/Connection.php",
             "sha256": "bd0ccacbb2e6f06d824ec4a9c4871d1ea5c7c8f7eb0fdb549d4b6a37338e960a",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/Connection.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/Connection.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9154,7 +9154,7 @@
                     "name": "Doctrine\\DBAL\\Driver\\PgSQL\\Connection"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -9162,7 +9162,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/ConvertParameters.php",
             "sha256": "f38ff10a101ee2bb5c7c1c04586ac78ec5bfec53d871c1216db021df5783bf5b",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/ConvertParameters.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/ConvertParameters.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9178,7 +9178,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/Driver.php",
             "sha256": "3cb492052aae21e52a05627311c730947fe680012045d16b4cc74c78a2f344c5",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/Driver.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/Driver.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9186,7 +9186,7 @@
                     "name": "Doctrine\\DBAL\\Driver\\PgSQL\\Driver"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -9194,7 +9194,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/Exception.php",
             "sha256": "bbd5c98c6dfa8f08b866508bea39f3ba27ebb613d7cf79a40ff724d16afa85b0",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/Exception.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/Exception.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9210,7 +9210,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/Exception/UnexpectedValue.php",
             "sha256": "4f685ce4cfd299a86046c3a191e6e01711e38941fdd9a87cc15d03da3d163bef",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/Exception/UnexpectedValue.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/Exception/UnexpectedValue.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9226,7 +9226,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/Exception/UnknownParameter.php",
             "sha256": "e0ab95c7cb52558f9d4a46b925b8d2fe8367b7cb97921aca11faed29ddbb4d8d",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/Exception/UnknownParameter.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/Exception/UnknownParameter.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9242,7 +9242,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/Result.php",
             "sha256": "bdc710953cb159e5396c35488d3e7377f277993a63f779516227d3ee8a76459e",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/Result.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/Result.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9250,7 +9250,7 @@
                     "name": "Doctrine\\DBAL\\Driver\\PgSQL\\Result"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -9258,7 +9258,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/PgSQL/Statement.php",
             "sha256": "2d7b23e40d6c4d6faf33339d2c22ced21607fb9ce177025b54ab45e3da7ee0a0",
-            "rust_target": "crates/dbal/src/Driver/PgSQL/Statement.rs",
+            "rust_target": "crates/driver-postgres/src/Driver/PgSQL/Statement.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9370,7 +9370,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/SQLite3/Connection.php",
             "sha256": "aa0765a6a1a5a19bcc44e6a9f9ccceefb0ebc1251b63011f33cf3f85c57ca3ef",
-            "rust_target": "crates/dbal/src/Driver/SQLite3/Connection.rs",
+            "rust_target": "crates/driver-sqlite/src/Driver/SQLite3/Connection.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9378,7 +9378,7 @@
                     "name": "Doctrine\\DBAL\\Driver\\SQLite3\\Connection"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -9386,7 +9386,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/SQLite3/Driver.php",
             "sha256": "425c782091714d2fcbe54a133050e73681ac112ce8d50e94097ce9148e8b788a",
-            "rust_target": "crates/dbal/src/Driver/SQLite3/Driver.rs",
+            "rust_target": "crates/driver-sqlite/src/Driver/SQLite3/Driver.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9394,7 +9394,7 @@
                     "name": "Doctrine\\DBAL\\Driver\\SQLite3\\Driver"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -9402,7 +9402,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/SQLite3/Exception.php",
             "sha256": "6e98d9ba965df13eb0611e51e487b9a8961903d90df9b7800e2106aea3e080fc",
-            "rust_target": "crates/dbal/src/Driver/SQLite3/Exception.rs",
+            "rust_target": "crates/driver-sqlite/src/Driver/SQLite3/Exception.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9418,7 +9418,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/SQLite3/Result.php",
             "sha256": "0910b82ff3d9379a4e3c9812c866d520693e520242aa0fcd4d24b8e253bc02cc",
-            "rust_target": "crates/dbal/src/Driver/SQLite3/Result.rs",
+            "rust_target": "crates/driver-sqlite/src/Driver/SQLite3/Result.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -9426,7 +9426,7 @@
                     "name": "Doctrine\\DBAL\\Driver\\SQLite3\\Result"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -9434,7 +9434,7 @@
             "commit": "1b56fbfb22704712786fea81ff4bb156fcc6427e",
             "path": "src/Driver/SQLite3/Statement.php",
             "sha256": "8e4584502410a19814d22993db29145b99a5307b2378c83624fc71e337a4d025",
-            "rust_target": "crates/dbal/src/Driver/SQLite3/Statement.rs",
+            "rust_target": "crates/driver-sqlite/src/Driver/SQLite3/Statement.rs",
             "php_facade": null,
             "symbols": [
                 {
@@ -14769,6 +14769,50 @@
         {
             "rust_target": "crates/dbal/src/value.rs",
             "reason": "modèle des valeurs du moteur, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
+            "rust_target": "crates/driver-postgres/src/bind.rs",
+            "reason": "liaison des paramètres PostgreSQL via la matrice R2, NULL typés, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/driver-postgres/src/decode.rs",
+            "reason": "lecture des lignes PostgreSQL via la matrice R2, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/driver-postgres/src/error.rs",
+            "reason": "SQLSTATE vers catégories portables, cause sans message ni valeur, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/driver-postgres/src/timer.rs",
+            "reason": "minuteur Tokio du pool, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/driver-sqlite/src/bind.rs",
+            "reason": "liaison des paramètres SQLite via la matrice R2, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/driver-sqlite/src/decode.rs",
+            "reason": "lecture des lignes SQLite via la matrice R2, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/driver-sqlite/src/error.rs",
+            "reason": "codes étendus SQLite vers catégories portables, cause sans message ni valeur, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/driver-sqlite/src/timer.rs",
+            "reason": "minuteur Tokio du pool, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        }
+    ],
+    "driver_crates": [
+        {
+            "package": "doctrine/dbal",
+            "prefix": "src/Driver/PgSQL/",
+            "crate": "driver-postgres"
+        },
+        {
+            "package": "doctrine/dbal",
+            "prefix": "src/Driver/SQLite3/",
+            "crate": "driver-sqlite"
         }
     ]
 }

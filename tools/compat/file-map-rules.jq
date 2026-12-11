@@ -18,7 +18,15 @@
 
 def rust_ref: test("^crates/[a-z][a-z0-9_-]*/(src|tests)/.+\\.rs::[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$");
 def upstream_ref: test("^tests/.+\\.php::[A-Za-z_][A-Za-z0-9_]*$");
-def crate: .package | sub("^doctrine/"; "");
+# Crate d'une entrée : celle du plus long préfixe de driver_crates qui couvre sa
+# source dans son paquet (docs/moteur-rust.md § R3.1), sinon la crate du paquet.
+def crate($drivers):
+  . as $e
+  | ([$drivers[]? | objects | select(. as $d | .package == $e.package and ($d.prefix | type) == "string"
+       and ($d.prefix | test("^src/([A-Za-z0-9_]+/)+$")) and ($e.path | startswith($d.prefix)))]
+     # Le premier des plus longs, comme check-map.py et signatures.php.
+     | sort_by(-(.prefix | length)) | first | .crate)
+    // ($e.package | sub("^doctrine/"; ""));
 
 def test_violations:
   if (.tests | type) != "array" then "tests : liste attendue"
@@ -38,18 +46,20 @@ def status_violations($statuses):
   test_violations,
   (if .status == "parity" and ([.tests[]? | objects] | length) == 0 then "parity sans test référencé" else empty end);
 
-def resource_violations:
-  (if .rust_target == "crates/\(crate)/\(.path)" then empty
-   else "rust_target attendue crates/\(crate)/\(.path)" end),
+def resource_violations($drivers):
+  crate($drivers) as $crate
+  | (if .rust_target == "crates/\($crate)/\(.path)" then empty
+   else "rust_target attendue crates/\($crate)/\(.path)" end),
   (if (.public_path | type) == "string" and .public_path != "" then empty else "public_path absent ou vide" end),
   (if (.used_by | type) == "array" then empty else "used_by : liste attendue" end);
 
 (.statuses // {}) as $statuses
+| (.driver_crates // []) as $drivers
 | (if ($statuses | keys) == ["parity", "pending", "ported"] then empty
    else "manifeste : statuts pending, ported et parity attendus" end),
   (if (.resources | type) == "array" then empty else "manifeste : section resources attendue" end),
   (.files[]? | "\(.package) \(.path) : " + status_violations($statuses)),
-  (.resources[]? | "\(.package) \(.path) : " + (resource_violations, status_violations($statuses))),
+  (.resources[]? | "\(.package) \(.path) : " + (resource_violations($drivers), status_violations($statuses))),
   (if (.project_files | type) != "array" then "manifeste : section project_files attendue"
    else .project_files | to_entries[] | (.key + 1) as $n | .value
      | if type != "object" or (.rust_target | type) != "string" then "project_files \($n) : objet {rust_target, reason} attendu"

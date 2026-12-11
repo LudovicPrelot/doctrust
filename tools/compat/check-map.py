@@ -11,6 +11,9 @@ contracts/compat/php/file-map.json contre l'arbre :
 - fichier propre au projet (project_files, docs/moteur-rust.md § R2.1) : mal formé
   (hors crates/<paquet du manifeste>/src/….rs en snake_case), déclaré plusieurs fois,
   en collision de casse avec une cible miroir, absent ou présent sous une autre casse ;
+- crate de pilote (driver_crates, docs/moteur-rust.md § R3.1) : une source de <paquet>
+  sous <prefix> a sa cible dans crates/<crate>/, même chemin relatif ; répartition mal
+  formée (préfixe hors src/…/, crate hors kebab-case, paquet absent) ou déclarée deux fois ;
 - collision de casse : deux cibles égales sans tenir compte de la casse ;
 - différence de casse : cible qui ne reprend pas le chemin source à la casse près ;
 - cible absente : entrée ported ou parity dont la cible n'existe pas, casse comprise ;
@@ -36,6 +39,9 @@ IMPLEMENTED = ("ported", "parity")
 INFRASTRUCTURE = ("lib.rs",)
 # Fichier propre au projet : crates/<paquet>/src/<dossiers>/<nom>.rs, chaque segment en snake_case.
 PROJECT_FILE = re.compile(r"crates/([a-z][a-z0-9_-]*)/src/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.rs")
+# Répartition d'un pilote (driver_crates) : préfixe src/…/ et crate en kebab-case.
+DRIVER_PREFIX = re.compile(r"src/(?:[A-Za-z0-9_]+/)+")
+DRIVER_CRATE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
 
 def usage(message: str) -> NoReturn:
@@ -96,10 +102,41 @@ def files_under(root: str, relative: str, suffix: str) -> list[str]:
     return sorted(found)
 
 
-def expected_target(entry: dict[str, Any], resource: bool) -> str:
-    crate = entry["package"].split("/", 1)[1]
+def crate_for(entry: dict[str, Any], drivers: dict[tuple[str, str], str]) -> str:
+    """Crate d'une entrée : celle du plus long préfixe de driver_crates qui couvre sa
+    source dans son paquet, sinon la crate du paquet (docs/moteur-rust.md § R3.1)."""
+    matching = [(len(prefix), crate) for (package, prefix), crate in drivers.items()
+                if package == entry["package"] and entry["path"].startswith(prefix)]
+    return max(matching)[1] if matching else entry["package"].split("/", 1)[1]
+
+
+def expected_target(entry: dict[str, Any], resource: bool,
+                    drivers: dict[tuple[str, str], str]) -> str:
+    crate = crate_for(entry, drivers)
     path = entry["path"]
     return f"crates/{crate}/{path}" if resource else f"crates/{crate}/{path[:-4]}.rs"
+
+
+def driver_crates(manifest: dict[str, Any]) -> tuple[dict[tuple[str, str], str], list[str]]:
+    """Répartition des sources de pilotes par crate (driver_crates), et ses écarts.
+
+    Une répartition {package, prefix, crate} attribue à crates/<crate>/ les sources
+    de <package> sous <prefix> (src/…/), chemin relatif et casse conservés."""
+    packages = {p.get("package") for p in manifest.get("packages", [])}
+    drivers, violations, seen = {}, [], []
+    for item in manifest.get("driver_crates", []):
+        package, prefix, crate = (item.get(k) if isinstance(item, dict) else None
+                                  for k in ("package", "prefix", "crate"))
+        if not (package in packages and isinstance(prefix, str) and isinstance(crate, str)
+                and DRIVER_PREFIX.fullmatch(prefix) and DRIVER_CRATE.fullmatch(crate)):
+            violations.append(f"driver_crates mal formé : {package} {prefix} → {crate}")
+            continue
+        if (package, prefix) in seen:
+            violations.append(f"collision : driver_crates {package} {prefix} déclaré "
+                              f"{seen.count((package, prefix)) + 1} fois")
+        seen.append((package, prefix))
+        drivers.setdefault((package, prefix), crate)
+    return drivers, violations
 
 
 def read_json(root: str, relative: str) -> Any:
@@ -178,10 +215,12 @@ def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int,
     resources = manifest.get("resources", [])
     entries = [(e, False) for e in files] + [(e, True) for e in resources]
     violations = revision_violations(root, manifest)
+    drivers, driver_violations = driver_crates(manifest)
+    violations += driver_violations
 
     # Différence de casse et cible non miroir.
     for entry, resource in entries:
-        want, got = expected_target(entry, resource), entry["rust_target"]
+        want, got = expected_target(entry, resource, drivers), entry["rust_target"]
         if got != want:
             kind = "différence de casse" if got.lower() == want.lower() else "cible non miroir"
             violations.append(f"{kind} : {entry['package']} {entry['path']} → {got} (attendu {want})")
@@ -210,7 +249,8 @@ def check(root: str, php_src: dict[str, str]) -> tuple[list[str], int, int, int,
     targets = {e["rust_target"] for e, _ in entries}
     lowered = {t.lower() for t in targets}
     crates = sorted({e["package"].split("/", 1)[1] for e, _ in entries}
-                    | {p["package"].split("/", 1)[1] for p in manifest.get("packages", [])})
+                    | {p["package"].split("/", 1)[1] for p in manifest.get("packages", [])}
+                    | set(drivers.values()))
     # Une entrée qui n'est pas un objet {rust_target, reason} est rapportée sous sa forme JSON.
     declared = [p["rust_target"] if isinstance(p, dict) and isinstance(p.get("rust_target"), str)
                 else json.dumps(p, ensure_ascii=False) for p in manifest.get("project_files", [])]

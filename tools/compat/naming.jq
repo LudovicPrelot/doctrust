@@ -69,8 +69,11 @@ def representation($php):
     | if (.package | IN(ported[])) and .status == "in_combination" then
         $files[.name] as $f
         | {name, kind, package, rule: "mirrored", rust_target: $f.rust_target,
-           rust_path: ("doctrust_\(.package | sub("^doctrine/"; ""))::"
-             + ($f.rust_target | sub("^crates/[a-z]+/src/"; "") | sub("\\.rs$"; "") | gsub("/"; "::"))
+           # La crate est celle de la cible : celle du paquet, ou celle d'un pilote
+           # (driver_crates, docs/moteur-rust.md § R3.1).
+           rust_path: (((($f.rust_target | capture("^crates/(?<crate>[a-z][a-z0-9-]*)/src/(?<module>.+)\\.rs$"))
+               // error("naming: cible Rust hors convention : \($f.rust_target)"))
+             | "doctrust_\(.crate | gsub("-"; "_"))::\(.module | gsub("/"; "::"))")
              + "::" + (.name | split("\\") | last)),
            methods: ([$methods[] | method($s.name)] | sort_by(.php))}
       elif .status == "in_combination" then

@@ -56,6 +56,52 @@ Créer `crates/driver-sqlite` et `crates/driver-postgres`, nommées `orm-driver-
 
 Pour SQLite, démarrer avec une connexion en mémoire pour les tests élémentaires et un fichier temporaire pour les tests à plusieurs connexions. Activer les contraintes de clés étrangères par connexion. Tester explicitement l’attente liée à un écrivain concurrent. Pour PostgreSQL, utiliser une instance de test isolée avec DSN injecté et rôles de test, configurer les délais du pool et vérifier le comportement sous isolation par défaut. Les paramètres sensibles sont fournis par l’environnement de test. [Écrivains et transactions SQLite](https://www.sqlite.org/lang_transaction.html) · [Contraintes SQLite](https://www.sqlite.org/foreignkeys.html)
 
+Livré par DOCT-21 (sous-tâches DOCT-94 à DOCT-97). Les paquets s’appellent `doctrust-driver-sqlite` et `doctrust-driver-postgres` (convention DOCT-55). Leurs miroirs `src/Driver/SQLite3/{Driver,Connection,Result}.rs` et `src/Driver/PgSQL/{Driver,Connection,Result}.rs` sont déclarés dans `contracts/compat/php/file-map.json` grâce à la clé `driver_crates`, qui étend K1.2. Les fichiers propres sont `bind.rs`, `decode.rs`, `error.rs` et `timer.rs` (`TokioTimer`). SQLx est épinglé en `=0.9.1`, sans ses fonctionnalités par défaut : seules `runtime-tokio` et `sqlite` ou `postgres` sont activées. Le verrou fige `libsqlite3-sys` 0.40.0, qui embarque SQLite 3.54.1, et Tokio 1.54.1.
+
+- **Connexion.** `Driver` implémente `pool::Connector` : délai de connexion via `tokio::time::timeout`, compteur `opened()`.
+- **Session.** `Connection` implémente `Driver::Connection` et `pool::Recover`. Elle suit l’état de transaction (`Closed`, `Open`, `Unknown`) d’après les instructions de contrôle envoyées par `transaction.rs`. L’état passe à `Unknown` dans trois cas :
+  - pendant l’attente de toute instruction de contrôle, pour qu’un futur lâché (délai, `select!`) laisse la session à remettre en état ;
+  - après l’échec d’un `COMMIT` ou d’un `ROLLBACK` ;
+  - pour toute autre forme de contrôle : `START TRANSACTION`, `COMMIT AND CHAIN`, `ROLLBACK WORK TO`, plusieurs instructions, savepoint hors transaction.
+
+  `reset` envoie `ROLLBACK` dès que la session est sale ou que l’état n’est pas `Closed`, puis `ping`. Il tolère l’absence de transaction : `SQLITE_ERROR` en SQLite, simple avertissement en PostgreSQL. La journalisation du SQL par SQLx est coupée (`disable_statement_logging`).
+- **Délais.** Le `time_limit` d’un bail n’abandonne que le futur côté client : la requête continue côté moteur (ni `sqlite3_interrupt`, ni `CancelRequest`, ni `statement_timeout`), garde ses verrous, et le `ping` de la remise en état l’attend. L’annulation côté serveur est reportée à R3.3.
+- **Résultat.** `Result` emprunte la connexion pendant le flux SQLx et marque la session au drop si le flux n’est pas épuisé. Une erreur du flux est terminale. `buffer_capacity` vaut 32 lignes en SQLite (taille du canal du worker, fixée explicitement) et 1 en PostgreSQL (lecture ligne à ligne sur la socket).
+- **Erreurs.** La cause d’une erreur moteur est une `EngineFault` (catégorie, code étendu SQLite ou SQLSTATE, contrainte en PostgreSQL), sans message ni détail du moteur : aucune valeur liée n’apparaît dans `Display` ni `Debug`.
+- **SQLite.** Les clés étrangères sont actives à chaque connexion et `busy_timeout` vaut 5 s par défaut. `SQLITE_BUSY` donne `Timeout` ; `SQLITE_LOCKED`, conflit interne à la connexion qu’une attente ne lève pas, donne `Driver`. Un fichier passe en WAL ; `:memory:` sert une connexion seule.
+- **PostgreSQL.** Les `NULL` sont liés typés. `Driver` masque le DSN dans `Debug` (hôte, port et base seulement). `NUMERIC` est refusé avant exécution (`Unsupported`) : le décimal PostgreSQL est reporté à R3.3.
+
+Les tests `tests/round_trip.rs` des deux crates couvrent les points suivants :
+
+- `acquire → begin → bind → stream → rollback`, avec une relecture depuis une nouvelle session ;
+- un flux abandonné remis en état sur la même connexion ;
+- un `BEGIN` lâché après un premier poll, annulé par le pool : l’emprunteur suivant écrit hors transaction ;
+- une transaction lâchée, annulée par le pool ;
+- une clé en double rendue en `ConstraintViolation` expurgée ;
+- les requêtes non prises en charge, refusées avant exécution ;
+- en SQLite seulement : les clés étrangères sur chaque connexion, et l’attente d’un écrivain concurrent (≥ 250 ms) puis `Timeout` ;
+- en PostgreSQL seulement : l’isolation par défaut `read committed`, le délai d’acquisition du pool, et le rôle non privilégié.
+
+Le schéma est celui de `ledger-v1`. Des tests de mutation font échouer les scénarios d’abandon et de remise en état : drop sans marquage, `reset` sans `ROLLBACK`, et état non pessimiste pendant un `BEGIN`.
+
+L’instance PostgreSQL de test est fournie par `tools/db/postgres-test.sh` (et `.ps1`) : `up`, `env` et `down`. Elle tourne sur l’image `postgres:18.3-trixie`, sur un tmpfs et un réseau dédié, avec des mots de passe aléatoires. Le rôle `doctrust_test` n’a ni `SUPERUSER`, ni `CREATEDB`, ni `CREATEROLE`. L’URL est écrite dans un fichier d’environnement en mode 600, dans un dossier de l’utilisateur (`$XDG_RUNTIME_DIR`, sinon `~/.cache`). Ce fichier est créé exclusivement, jamais à travers un lien, et transmis par `--env-file`, jamais en argument. Le mot de passe administrateur passe par un `mktemp` supprimé à la sortie. Chaque test crée puis supprime son propre schéma. Sans `ORM_TEST_POSTGRES_URL`, les tests PostgreSQL s’annoncent ignorés. Avec la feature `test-postgres`, ils échouent en le disant.
+
+- **TLS.** Désactivé par défaut. La feature opt-in `tls` active `sqlx/tls-rustls-ring` (rustls 0.23.48) ; `cargo check` passe avec elle.
+- **MSRV.** `rust-version = "1.94"`, celle de SQLx 0.9.1, vérifiée par `cargo check` sous rustc 1.94.1 (`RUSTUP_TOOLCHAIN` force la chaîne de l’image malgré `rust-toolchain.toml`).
+- **Windows.** La compilation croisée `x86_64-pc-windows-gnu` (mingw-w64) passe pour les deux crates. Le binaire `round_trip` SQLite a été exécuté sur un hôte Windows 11 (10.0.26300) : 7 tests passent. Le huitième lit la fixture `ledger-v1` par le `CARGO_MANIFEST_DIR` du conteneur de compilation, absent de l’hôte. C’est un artefact de la compilation croisée, pas un défaut du pilote. La compilation native MSVC et PostgreSQL sous Windows restent à établir en D6.
+
+Commandes :
+
+```sh
+sh tools/ci/check.sh
+sh tools/db/postgres-test.sh up
+docker run --rm --network doctrust-test --env-file "$(sh tools/db/postgres-test.sh env)" \
+  -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctrust-cargo:/usr/local/cargo/registry \
+  -v "$PWD":/w -w /w rust:1.99.1-bookworm \
+  cargo test --locked -p doctrust-driver-postgres --features test-postgres
+sh tools/db/postgres-test.sh down
+```
+
 ### R3.2 — Définir la frontière du dialecte
 
 Le dialecte expose les placeholders, le quoting d’identifiants, les syntaxes de `RETURNING` et de pagination, ainsi que les capacités effectivement testées. Réserver le SQL généré à partir de métadonnées validées et de paramètres liés. Garder les cas de clés générées et de nombres de lignes affectées sur la connexion dont ils proviennent. Tester la clé retournée pour deux sessions concurrentes. Si un pilote requiert un repli pour une récupération d’identifiant, le repli doit respecter la même connexion et les mêmes garanties documentées.

@@ -146,6 +146,71 @@ test_project_file_collisions() {
   expect "fichier propre déclaré deux fois" 1 "collision : fichier propre crates/orm/src/value.rs déclaré 2 fois"
 }
 
+# --- R3.1.a : crates de pilotes déclarées dans driver_crates ---------------------
+
+# driver <paquet> <préfixe> <crate> : une répartition de driver_crates.
+driver() {
+  printf '{"package": "%s", "prefix": "%s", "crate": "%s"}' "$1" "$2" "$3"
+}
+
+# dtree <nom> <entrées> <driver_crates> : arbre de base avec doctrine/dbal et ses pilotes.
+dtree() {
+  T="$TMP/$1"
+  mkdir -p "$T/contracts/compat/php" "$T/crates/dbal/src" "$T/crates/driver-sqlite/src/Driver/SQLite3" \
+    "$T/php/dbal/src/Driver/SQLite3/Exception"
+  printf '{"schema_version": 2, "packages": [{"package": "doctrine/dbal"}], "files": [%s], "resources": [], "project_files": [%s], "driver_crates": [%s]}\n' \
+    "$2" "${4:-}" "$3" > "$T/contracts/compat/php/file-map.json"
+  : > "$T/crates/dbal/src/lib.rs"
+  : > "$T/crates/driver-sqlite/src/lib.rs"
+  : > "$T/crates/driver-sqlite/src/Driver/SQLite3/Driver.rs"
+  : > "$T/php/dbal/src/Driver/SQLite3/Driver.php"
+  : > "$T/php/dbal/src/Driver/SQLite3/Exception/Busy.php"
+}
+
+dentry() { # dentry <chemin PHP> <cible Rust> <statut> : ligne doctrine/dbal.
+  printf '{"package": "doctrine/dbal", "path": "%s", "rust_target": "%s", "status": "%s", "tests": []}' "$1" "$2" "$3"
+}
+
+DRIVERS="$(driver doctrine/dbal src/Driver/SQLite3/ driver-sqlite)"
+DBASE="$(dentry src/Driver/SQLite3/Driver.php crates/driver-sqlite/src/Driver/SQLite3/Driver.rs ported), $(dentry src/Driver/SQLite3/Exception/Busy.php crates/driver-sqlite/src/Driver/SQLite3/Exception/Busy.rs pending)"
+
+drun() {
+  OUT=$(sh "$SCRIPT" --root "$TMP/$1" --php-src "doctrine/dbal=php/dbal" 2>&1)
+  RC=$?
+}
+
+test_driver_crate_mirror_passes() {
+  dtree drv "$DBASE" "$DRIVERS" "$(own crates/driver-sqlite/src/bind.rs)"
+  : > "$T/crates/driver-sqlite/src/bind.rs"
+  drun drv
+  expect "miroir de pilote dans sa crate : rc 0, fichier propre de la crate admis" 0 \
+    "check-map: ok (2 lignes, 0 ressources, 1 fichiers Rust miroirs, 1 fichiers propres)"
+}
+
+test_driver_mirror_left_in_package_crate() {
+  dtree drvpkg "$(dentry src/Driver/SQLite3/Driver.php crates/dbal/src/Driver/SQLite3/Driver.rs pending), $(dentry src/Driver/SQLite3/Exception/Busy.php crates/driver-sqlite/src/Driver/SQLite3/Exception/Busy.rs pending)" "$DRIVERS"
+  drun drvpkg
+  expect "source d'un pilote ciblée hors de sa crate" 1 \
+    "cible non miroir : doctrine/dbal src/Driver/SQLite3/Driver.php → crates/dbal/src/Driver/SQLite3/Driver.rs (attendu crates/driver-sqlite/src/Driver/SQLite3/Driver.rs)"
+}
+
+test_driver_crate_orphan_file() {
+  dtree drvorphan "$DBASE" "$DRIVERS"
+  : > "$T/crates/driver-sqlite/src/Driver/SQLite3/Orphan.rs"
+  drun drvorphan
+  expect "fichier de crate de pilote sans ligne" 1 \
+    "ligne manquante : crates/driver-sqlite/src/Driver/SQLite3/Orphan.rs n'est la cible d'aucune entrée"
+}
+
+test_driver_crates_shape() {
+  dtree drvshape "$DBASE" "$DRIVERS, $(driver doctrine/dbal Driver/PgSQL/ driver-postgres), $(driver doctrine/dbal src/Driver/X/ Driver_X), $(driver doctrine/other src/Driver/Y/ driver-y), $(driver doctrine/dbal src/Driver/SQLite3/ driver-lite)"
+  drun drvshape
+  expect "préfixe hors de src/ ou sans / final" 1 "driver_crates mal formé : doctrine/dbal Driver/PgSQL/ → driver-postgres"
+  expect "crate hors convention" 1 "driver_crates mal formé : doctrine/dbal src/Driver/X/ → Driver_X"
+  expect "paquet absent du manifeste" 1 "driver_crates mal formé : doctrine/other src/Driver/Y/ → driver-y"
+  expect "préfixe déclaré deux fois" 1 "collision : driver_crates doctrine/dbal src/Driver/SQLite3/ déclaré 2 fois"
+}
+
 test_current_tree_passes() {
   OUT=$(sh "$SCRIPT" 2>&1)
   RC=$?
@@ -167,6 +232,10 @@ test_declared_project_file_absent
 test_declared_project_file_on_disk_case
 test_project_file_shape
 test_project_file_collisions
+test_driver_crate_mirror_passes
+test_driver_mirror_left_in_package_crate
+test_driver_crate_orphan_file
+test_driver_crates_shape
 test_current_tree_passes
 
 printf '\n%s passed, %s failed\n' "$passed" "$failed"
