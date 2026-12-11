@@ -9,7 +9,9 @@
 
 use doctrust_dbal::pool::{Pool, Recover};
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{Column, DbErrorKind, Operation, Platform, Row, Value, ValueType};
+use doctrust_dbal::{
+    Column, DbErrorKind, ErrorMessage, Operation, Platform, Row, Value, ValueType,
+};
 use doctrust_driver_postgres::Driver::PgSQL::Driver::Driver;
 use doctrust_driver_postgres::TokioTimer;
 use std::future::Future;
@@ -334,6 +336,12 @@ async fn a_duplicate_key_is_a_redacted_constraint_violation() {
         let error = transaction.rollback_after(failure).await;
         assert_eq!(error.kind(), DbErrorKind::ConstraintViolation);
         assert_eq!(error.code(), Some("23505"));
+        assert_eq!(error.message(), ErrorMessage::ErrorConstraint);
+        let message = error.to_string();
+        assert!(
+            message.contains("contrainte ledger_entry_pkey violée"),
+            "{message}"
+        );
         assert!(error.cleanup().is_none(), "rollback confirmé");
         let cause = error.causes().next().expect("cause du serveur").to_string();
         assert!(cause.contains("ledger_entry_pkey"), "{cause}");

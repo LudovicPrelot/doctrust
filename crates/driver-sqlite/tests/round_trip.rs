@@ -5,7 +5,9 @@
 
 use doctrust_dbal::pool::{Pool, Recover};
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{Column, DbErrorKind, Operation, Platform, Row, Value, ValueType};
+use doctrust_dbal::{
+    Column, DbErrorKind, ErrorMessage, Operation, Platform, Row, Value, ValueType,
+};
 use doctrust_driver_sqlite::Driver::SQLite3::Driver::Driver;
 use doctrust_driver_sqlite::TokioTimer;
 use std::num::NonZeroUsize;
@@ -294,6 +296,7 @@ async fn a_concurrent_writer_waits_then_times_out() {
         .await
         .expect_err("verrou tenu");
     assert_eq!(error.kind(), DbErrorKind::Timeout);
+    assert_eq!(error.message(), ErrorMessage::SqliteBusy);
     assert_eq!(
         error.code().map(|c| c.parse::<i64>().unwrap() & 0xff),
         Some(5)

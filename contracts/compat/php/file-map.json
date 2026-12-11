@@ -14801,6 +14801,10 @@
         {
             "rust_target": "crates/driver-sqlite/src/timer.rs",
             "reason": "minuteur Tokio du pool, sans source Doctrine (docs/moteur-rust.md § R3.1)"
+        },
+        {
+            "rust_target": "crates/dbal/src/message.rs",
+            "reason": "catalogue unique des messages d'erreur à clé stable et gabarit paramétré, sans source Doctrine (docs/moteur-rust.md § R2.3, DOCT-99)"
         }
     ],
     "driver_crates": [

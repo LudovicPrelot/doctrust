@@ -34,6 +34,7 @@ pub mod Statement;
 pub mod conversion;
 pub mod decimal;
 pub mod error;
+pub mod message;
 pub mod pool;
 pub mod row;
 pub mod transaction;
@@ -42,7 +43,8 @@ pub mod value;
 pub use decimal::Decimal;
 pub use error::{
     ColumnError, CommitOutcome, ConversionError, ConversionErrorKind, DbError, DbErrorKind,
-    Operation, QueryError,
+    EngineFault, Operation, QueryError,
 };
+pub use message::{Description, ErrorMessage, Param};
 pub use row::{Column, Row};
 pub use value::{Platform, Typed, Value, ValueType};

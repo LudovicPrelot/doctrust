@@ -2,38 +2,14 @@
 //! Fichier propre au projet, sans source Doctrine.
 //!
 //! La catégorie portable vient du SQLSTATE ; le code est porté par [`DbError::code`].
-//! La cause jointe est une [`EngineFault`] qui garde le SQLSTATE et le nom de la
+//! La cause jointe est l'[`EngineFault`] commune du DBAL, qui garde le SQLSTATE et le nom de la
 //! contrainte, jamais le message ni le détail du serveur : PostgreSQL y recopie les
 //! valeurs en cause (`Key (id)=(…) already exists`).
 
-use doctrust_dbal::{ConversionError, DbError, DbErrorKind, Operation, Platform};
+use doctrust_dbal::{
+    ConversionError, DbError, DbErrorKind, EngineFault, ErrorMessage, Operation, Platform,
+};
 use std::fmt;
-
-/// Cause d'une [`DbError`] rapportée par le serveur ou par SQLx, sans message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineFault {
-    /// Famille de l'échec côté SQLx : `database`, `io`, `protocol`, `tls`, `decode`…
-    pub category: &'static str,
-    /// SQLSTATE, s'il y en a un.
-    pub code: Option<String>,
-    /// Contrainte en cause (nom de schéma, sans valeur).
-    pub constraint: Option<String>,
-}
-
-impl fmt::Display for EngineFault {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "PostgreSQL : échec {}", self.category)?;
-        if let Some(code) = &self.code {
-            write!(f, ", SQLSTATE {code}")?;
-        }
-        match &self.constraint {
-            Some(constraint) => write!(f, ", contrainte {constraint}"),
-            None => Ok(()),
-        }
-    }
-}
-
-impl std::error::Error for EngineFault {}
 
 /// Dialecte d'une requête différent de celui du pilote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +19,7 @@ pub struct WrongDialect {
 
 impl fmt::Display for WrongDialect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "requête {} envoyée au pilote PostgreSQL", self.found)
+        ErrorMessage::DriverWrongDialect.write(f, &[&self.found, &Platform::Postgres])
     }
 }
 
@@ -58,11 +34,8 @@ pub struct UnsupportedColumn {
 
 impl fmt::Display for UnsupportedColumn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "colonne {} : type PostgreSQL {} non pris en charge",
-            self.position, self.type_name
-        )
+        ErrorMessage::FetchUnsupportedColumn
+            .write(f, &[&self.position, &Platform::Postgres, &self.type_name])
     }
 }
 
@@ -107,11 +80,14 @@ pub(crate) fn from_sqlx(operation: Operation, error: sqlx::Error) -> DbError {
     if let Some(code) = &code {
         db_error = db_error.with_code(code.clone());
     }
-    db_error.with_source(EngineFault {
-        category,
-        code,
-        constraint,
-    })
+    let mut fault = EngineFault::new(Platform::Postgres, category);
+    if let Some(code) = code {
+        fault = fault.with_code(code);
+    }
+    if let Some(constraint) = constraint {
+        fault = fault.with_constraint(constraint);
+    }
+    db_error.with_source(fault)
 }
 
 /// Conversion refusée par la matrice de R2 pendant `operation`.

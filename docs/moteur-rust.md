@@ -40,6 +40,27 @@ Distinguer **annulé avec certitude**, **validé** et **issue inconnue** quand l
 
 Livré par DOCT-89 à DOCT-93 dans `crates/dbal`. `transaction.rs` (fichier propre) emprunte la session de `BEGIN` à `COMMIT` ou `ROLLBACK`. Le flux ouvert emprunte la transaction et une unité imbriquée (`savepoint`, `SAVEPOINT spN`) emprunte l’unité englobante : finaliser avec un flux ou un savepoint ouvert ne compile pas (doctests `compile_fail`). Un savepoint lâché sans finalisation interdit le `commit` de l’unité englobante (`TransactionState`) mais pas son `rollback`. Une transaction lâchée signale sa session (`Recover::invalidate`) ; le pool l’annule par `Recover::reset` avant tout nouvel emprunt, ou l’écarte. `rollback_after` attend le rollback d’un chemin d’erreur et joint son échec à l’erreur d’origine. `DbError` porte l’opération, la catégorie portable, le code moteur, la chaîne des causes, l’erreur de nettoyage et l’issue d’un `COMMIT` en échec : `RolledBack` si le moteur l’a refusé, `Unknown` si la connexion est perdue (session invalidée, nouvelle connexion pour vérifier). Seuls `SerializationFailure` et `Deadlock` sont transitoires ; rien n’est relancé implicitement. Les instructions de transaction sont communes à SQLite et PostgreSQL.
 
+**Catalogue des messages.** Livré par DOCT-99 dans `crates/dbal/src/message.rs` (fichier propre).
+
+- **Le catalogue.** Tout texte d’erreur du DBAL et des pilotes vient de `ErrorMessage`, un enum à variantes sans données, équivalent d’un enum PHP adossé à une chaîne. Chaque cas déclare, en une ligne de la macro `catalogue!` :
+  - une clé stable `dbal.<domaine>.<cas>`, destinée aussi à la façade PHP ;
+  - un gabarit en français, à marqueurs `%s` remplacés dans l’ordre par les paramètres (`%%` produit un `%`) ;
+  - son arité.
+
+  Les tests vérifient l’unicité et le format des clés, et que le nombre de `%s` de chaque gabarit égale son arité.
+- **Les paramètres.** Ce sont des identifiants : opération, catégorie, moteur, code, contrainte, position, nom de colonne ou de type. Jamais une valeur liée, un fragment de SQL ni un message du moteur.
+- **Les libellés.** `Operation`, `DbErrorKind` et les catégories de conversion s’affichent par leur libellé français (« validation de la transaction », « connexion perdue »), jamais par leur nom Debug.
+- **Le choix du message.** `DbError::message()` est la seule décision de wording. Elle retient le premier cas ciblé qui s’applique :
+  1. issue du commit inconnue, avec sa catégorie réelle et l’action « vérifier l’état depuis une nouvelle connexion » ;
+  2. catégorie transitoire (« la transaction entière peut être rejouée ») ;
+  3. commit refusé par une contrainte nommée (contrainte différée), puis tout autre commit refusé ;
+  4. base SQLite verrouillée, y compris à l’ouverture ;
+  5. délai d’acquisition sans cause moteur (pool saturé ou connexion trop lente) ;
+  6. contrainte nommée (un nom vide n’en est pas une).
+
+  À défaut, elle retient le générique `%s : %s` (opération, catégorie). Le code moteur et l’échec du nettoyage s’ajoutent en suffixe. `DbError::describe()` rend le message avec ses paramètres ; un libellé y reste une clé (`Param::Label`), pour une traduction par la façade. Les fragments qui suivent un message principal (code, nettoyage, détail de la cause, type reçu) et leur ordre sont documentés dans `message.rs`.
+- **La cause moteur.** Elle est une `EngineFault` commune au DBAL : moteur, famille, code (SQLSTATE ou code SQLite) et contrainte. Les pilotes la construisent et n’ont plus aucun texte propre.
+
 ### R2.4 — Écrire le contrat exécutable sans serveur
 
 Créer `crates/dbal/tests/dbal_contract.rs` et `crates/dbal/tests/support/fake.rs`. Ranger les scénarios réutilisés par R3 dans `tests/contracts/dbal.rs` à la racine du workspace. Le faux pilote étroit permet de simuler successivement une lecture lente, une erreur après plusieurs lignes, une interruption de consommateur, un échec SQL suivi d’un rollback et un commit d’issue inconnue. Vérifier également l’accès à une colonne par index, les noms ambigus, les `NULL` typés, les entiers aux bornes et la différence entre résultat vide et ligne dont les champs sont nuls.
@@ -67,8 +88,8 @@ Livré par DOCT-21 (sous-tâches DOCT-94 à DOCT-97). Les paquets s’appellent 
   `reset` envoie `ROLLBACK` dès que la session est sale ou que l’état n’est pas `Closed`, puis `ping`. Il tolère l’absence de transaction : `SQLITE_ERROR` en SQLite, simple avertissement en PostgreSQL. La journalisation du SQL par SQLx est coupée (`disable_statement_logging`).
 - **Délais.** Le `time_limit` d’un bail n’abandonne que le futur côté client : la requête continue côté moteur (ni `sqlite3_interrupt`, ni `CancelRequest`, ni `statement_timeout`), garde ses verrous, et le `ping` de la remise en état l’attend. L’annulation côté serveur est reportée à R3.3.
 - **Résultat.** `Result` emprunte la connexion pendant le flux SQLx et marque la session au drop si le flux n’est pas épuisé. Une erreur du flux est terminale. `buffer_capacity` vaut 32 lignes en SQLite (taille du canal du worker, fixée explicitement) et 1 en PostgreSQL (lecture ligne à ligne sur la socket).
-- **Erreurs.** La cause d’une erreur moteur est une `EngineFault` (catégorie, code étendu SQLite ou SQLSTATE, contrainte en PostgreSQL), sans message ni détail du moteur : aucune valeur liée n’apparaît dans `Display` ni `Debug`.
-- **SQLite.** Les clés étrangères sont actives à chaque connexion et `busy_timeout` vaut 5 s par défaut. `SQLITE_BUSY` donne `Timeout` ; `SQLITE_LOCKED`, conflit interne à la connexion qu’une attente ne lève pas, donne `Driver`. Un fichier passe en WAL ; `:memory:` sert une connexion seule.
+- **Erreurs.** La cause d’une erreur moteur est l’`EngineFault` commune du DBAL (moteur, famille, code étendu SQLite ou SQLSTATE, contrainte en PostgreSQL ; DOCT-99), sans message ni détail du moteur : aucune valeur liée n’apparaît dans `Display` ni `Debug`.
+- **SQLite.** Les clés étrangères sont actives à chaque connexion et `busy_timeout` vaut 5 s par défaut. `SQLITE_BUSY` donne `Timeout` ; `SQLITE_BUSY_SNAPSHOT` (instantané périmé, sans attente) donne `SerializationFailure`, transitoire (DOCT-99) ; `SQLITE_LOCKED`, conflit interne à la connexion qu’une attente ne lève pas, donne `Driver`. Un fichier passe en WAL ; `:memory:` sert une connexion seule.
 - **PostgreSQL.** Les `NULL` sont liés typés. `Driver` masque le DSN dans `Debug` (hôte, port et base seulement). `NUMERIC` est refusé avant exécution (`Unsupported`) : le décimal PostgreSQL est reporté à R3.3.
 
 Les tests `tests/round_trip.rs` des deux crates couvrent les points suivants :
