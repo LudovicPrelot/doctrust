@@ -51,6 +51,21 @@ EOF
   fi
 }
 
+# R3.1.a : un type calqué dans une crate de pilote prend le chemin de module de
+# cette crate (tiret changé en soulignement), pas celui du paquet.
+test_rust_path_follows_a_driver_crate() {
+  jq '(.files[] | select(.path == "src/Fake/Builder.php") | .rust_target) = "crates/orm-driver/src/Fake/Builder.rs"' \
+    "$FIXTURES/file-map.json" > "$TMP/driver-map.json"
+  if ! sh "$SCRIPT" "$FIXTURES/profile.json" "$FIXTURES/surface.json" "$TMP/driver-map.json" > "$TMP/driver.json" 2>"$TMP/stderr"; then
+    ko "naming.sh réussit avec une cible de crate de pilote" "$(tail -n 3 "$TMP/stderr")"
+    return
+  fi
+  got=$(jq -r '.symbols[] | select(.name == "Doctrine\\ORM\\Fake\\Builder") | .rust_path' "$TMP/driver.json")
+  if [ "$got" = "doctrust_orm_driver::Fake::Builder::Builder" ]; then
+    ok "cible dans une crate de pilote : chemin de module de cette crate"
+  else ko "cible dans une crate de pilote : chemin de module de cette crate" "$got"; fi
+}
+
 test_naming_covers_every_profile_symbol() {
   want=$(jq -r '.symbols[].name' "$PROFILE" | sort)
   got=$(jq -r '.symbols[].name' "$NAMING" | sort -u)
@@ -116,6 +131,7 @@ TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
 test_rules_on_the_synthetic_profile
+test_rust_path_follows_a_driver_crate
 if [ -f "$NAMING" ]; then
   test_naming_covers_every_profile_symbol
   test_mirrored_symbols_have_a_file_map_target

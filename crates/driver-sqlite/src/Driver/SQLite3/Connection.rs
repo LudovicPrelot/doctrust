@@ -1,0 +1,249 @@
+//! Miroir de `src/Driver/SQLite3/Connection.php` (doctrine/dbal @ 1b56fbfb22704712786fea81ff4bb156fcc6427e).
+//!
+//! Statut `ported` dans `contracts/compat/php/file-map.json` : la session SQLite
+//! concrétise `Driver::Connection` (`exec`, `query`) et `pool::Recover` du contrat R2.
+//! Aucune parité avec la connexion PHP n'est revendiquée.
+//!
+//! Remise en état (docs/moteur-rust.md § R2.3 et R3.1) : la session suit la transaction
+//! ouverte par les instructions de contrôle que lui envoie `transaction.rs` (`BEGIN`,
+//! `COMMIT`, `ROLLBACK`, savepoints). L'état devient inconnu pendant l'attente d'une
+//! instruction de contrôle (futur lâché), après un `COMMIT` ou un `ROLLBACK` en échec, et
+//! pour toute autre forme de contrôle. Un flux abandonné, une transaction lâchée ou un état
+//! non clos la signale ; la remise en état envoie alors `ROLLBACK` et vérifie la
+//! connexion (`ping`). Ce `ROLLBACK` peut ne trouver aucune transaction (déjà close, ou
+//! annulée d'office par SQLite après SQLITE_FULL, IOERR…) : SQLite le signale par
+//! `SQLITE_ERROR`, qui est accepté.
+
+use super::Result::Result as SqliteResult;
+use crate::bind::bind;
+use crate::error;
+use doctrust_dbal::pool::Recover;
+use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
+use doctrust_dbal::Query::Query;
+use doctrust_dbal::{DbError, Operation};
+use sqlx::sqlite::SqliteConnection;
+use sqlx::Connection as _;
+
+/// Chemin de la source PHP dans son paquet.
+pub const SOURCE: &str = "src/Driver/SQLite3/Connection.php";
+
+/// Fichier Rust effectivement compilé pour ce module (contrôle de chemin et de casse).
+#[doc(hidden)]
+pub const MIRROR_FILE: &str = file!();
+
+/// Chemin de module Rust de ce miroir.
+#[doc(hidden)]
+pub const MIRROR_MODULE: &str = module_path!();
+
+/// État de la transaction tel que la session l'a suivi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionState {
+    Closed,
+    Open,
+    /// Un `COMMIT` ou un `ROLLBACK` a échoué : la transaction peut être close ou non.
+    Unknown,
+}
+
+/// Instruction de contrôle de transaction reconnue dans le SQL envoyé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    /// `BEGIN` (et ses modes SQLite) : ouvre la transaction.
+    Begin,
+    /// `COMMIT`, `END` ou `ROLLBACK` seuls : la ferment.
+    End,
+    /// Forme imbriquée émise par `transaction.rs` (`SAVEPOINT spN`, `RELEASE SAVEPOINT spN`,
+    /// `ROLLBACK TO SAVEPOINT spN`) : ne change rien dans une transaction ouverte.
+    Nested,
+    /// Autre forme de contrôle, ou plusieurs instructions : l'état devient inconnu.
+    Ambiguous,
+    Other,
+}
+
+const CONTROL_KEYWORDS: [&str; 8] = [
+    "BEGIN",
+    "START",
+    "COMMIT",
+    "END",
+    "ROLLBACK",
+    "ABORT",
+    "SAVEPOINT",
+    "RELEASE",
+];
+
+impl Control {
+    fn of(sql: &str) -> Self {
+        let statement = sql.trim().trim_end_matches(';');
+        if statement.contains(';') {
+            return Control::Ambiguous;
+        }
+        let words: Vec<String> = statement
+            .split_whitespace()
+            .take(5)
+            .map(str::to_ascii_uppercase)
+            .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        match words.as_slice() {
+            ["BEGIN"] | ["BEGIN", "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"] => Control::Begin,
+            ["COMMIT"] | ["END"] | ["ROLLBACK"] => Control::End,
+            ["SAVEPOINT", _] | ["RELEASE", "SAVEPOINT", _] | ["ROLLBACK", "TO", "SAVEPOINT", _] => {
+                Control::Nested
+            }
+            [first, ..] if CONTROL_KEYWORDS.contains(first) => Control::Ambiguous,
+            _ => Control::Other,
+        }
+    }
+
+    /// État de transaction après l'instruction, d'après l'état antérieur et son issue.
+    fn after(self, before: TransactionState, succeeded: bool) -> TransactionState {
+        match (self, succeeded) {
+            (Control::Begin, true) => TransactionState::Open,
+            (Control::Begin, false) => before,
+            (Control::End, true) => TransactionState::Closed,
+            (Control::End, false) => TransactionState::Unknown,
+            (Control::Nested, _) if before == TransactionState::Open => TransactionState::Open,
+            (Control::Nested | Control::Ambiguous, _) => TransactionState::Unknown,
+            (Control::Other, _) => before,
+        }
+    }
+}
+
+/// Session SQLite exclusive.
+#[derive(Debug)]
+pub struct Connection {
+    connection: SqliteConnection,
+    row_buffer: usize,
+    /// Flux abandonné avant sa fin ou session invalidée : à remettre en état.
+    dirty: bool,
+    transaction: TransactionState,
+}
+
+impl Connection {
+    pub(crate) fn new(connection: SqliteConnection, row_buffer: usize) -> Self {
+        Self {
+            connection,
+            row_buffer,
+            dirty: false,
+            transaction: TransactionState::Closed,
+        }
+    }
+
+    /// État de la transaction suivi par la session.
+    pub fn transaction_state(&self) -> TransactionState {
+        self.transaction
+    }
+}
+
+impl DriverConnection for Connection {
+    type Result<'s> = SqliteResult<'s>;
+
+    async fn exec(&mut self, query: Query) -> std::result::Result<u64, DbError> {
+        let control = Control::of(query.getSQL());
+        let bound = bind(Operation::Execute, &query)?;
+        let before = self.transaction;
+        // Pessimiste tant que l'issue n'est pas connue : un futur lâché en cours
+        // d'attente laisse le moteur exécuter l'instruction sans que la session le sache.
+        if control != Control::Other {
+            self.transaction = TransactionState::Unknown;
+        }
+        let outcome = bound
+            .execute(&mut self.connection)
+            .await
+            .map(|done| done.rows_affected())
+            .map_err(|e| error::from_sqlx(Operation::Execute, e));
+        self.transaction = control.after(before, outcome.is_ok());
+        outcome
+    }
+
+    async fn query(&mut self, query: Query) -> std::result::Result<SqliteResult<'_>, DbError> {
+        let bound = bind(Operation::Query, &query)?;
+        let expected = query.expected().cloned();
+        // Emprunts disjoints pour toute la durée du flux : la connexion pour les
+        // lignes, le drapeau pour signaler un abandon.
+        let Self {
+            connection,
+            row_buffer,
+            dirty,
+            ..
+        } = self;
+        Ok(SqliteResult::new(
+            bound.fetch(connection),
+            expected,
+            *row_buffer,
+            dirty,
+        ))
+    }
+}
+
+impl Recover for Connection {
+    fn needs_reset(&self) -> bool {
+        self.dirty || self.transaction != TransactionState::Closed
+    }
+
+    async fn reset(&mut self) -> std::result::Result<(), DbError> {
+        if self.needs_reset() {
+            let rollback = sqlx::query("ROLLBACK").execute(&mut self.connection).await;
+            match rollback {
+                Ok(_) => {}
+                // Aucune transaction active : close par un échec de fin, jamais ouverte, ou
+                // annulée d'office par SQLite (SQLITE_FULL, IOERR, NOMEM, INTERRUPT…).
+                Err(e) if error::engine_code(&e) == Some(error::GENERIC) => {}
+                Err(e) => return Err(error::from_sqlx(Operation::Reset, e)),
+            }
+            self.transaction = TransactionState::Closed;
+        }
+        self.connection
+            .ping()
+            .await
+            .map_err(|e| error::from_sqlx(Operation::Reset, e))?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Control, TransactionState};
+
+    #[test]
+    fn control_statements_are_recognised() {
+        assert_eq!(Control::of("BEGIN"), Control::Begin);
+        assert_eq!(Control::of("begin immediate;"), Control::Begin);
+        assert_eq!(Control::of("COMMIT"), Control::End);
+        assert_eq!(Control::of("ROLLBACK"), Control::End);
+        assert_eq!(Control::of("ROLLBACK TO SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(Control::of("SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(Control::of("RELEASE SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(Control::of("INSERT INTO t VALUES (1)"), Control::Other);
+    }
+
+    #[test]
+    fn other_control_forms_make_the_state_unknown() {
+        for sql in [
+            "ROLLBACK TRANSACTION TO SAVEPOINT sp1",
+            "ROLLBACK WORK TO sp1",
+            "COMMIT AND CHAIN",
+            "START TRANSACTION",
+            "BEGIN TRANSACTION",
+            "SELECT 1; BEGIN",
+        ] {
+            assert_eq!(Control::of(sql), Control::Ambiguous, "{sql}");
+            assert_eq!(
+                Control::of(sql).after(TransactionState::Open, true),
+                TransactionState::Unknown
+            );
+        }
+        assert_eq!(
+            Control::of("SAVEPOINT sp1").after(TransactionState::Closed, true),
+            TransactionState::Unknown,
+            "savepoint hors transaction"
+        );
+        assert_eq!(
+            Control::of("BEGIN").after(TransactionState::Closed, false),
+            TransactionState::Closed
+        );
+    }
+}

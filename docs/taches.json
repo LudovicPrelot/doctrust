@@ -223,10 +223,12 @@
       "requires": [
         "R2.4"
       ],
-      "status": "todo",
+      "status": "done",
       "completion": "SQLite puis PostgreSQL exécutent acquire, bind, stream et rollback sur instances de test.",
-      "evidence": [],
-      "note": null
+      "evidence": [
+        "R3.1 (DOCT-21, sous-tâches DOCT-94 à 97) crates/driver-sqlite et crates/driver-postgres (doctrust-driver-sqlite, doctrust-driver-postgres) sur SQLx =0.9.1 sans fonctionnalités par défaut (runtime-tokio + sqlite | postgres), libsqlite3-sys 0.40.0 (SQLite 3.54.1), Tokio 1.54.1 ; miroirs src/Driver/SQLite3/{Driver,Connection,Result}.rs et src/Driver/PgSQL/{Driver,Connection,Result}.rs déclarés par driver_crates (extension K1.2 : check-map.py, file-map-rules.jq, naming.jq, signatures.php ; check_map_test 25, naming_test 11, file_map_test 33 ok) ; fichiers propres bind.rs, decode.rs, error.rs (EngineFault sans message ni valeur), timer.rs ; tests/round_trip.rs : SQLite 9 tests (acquire, begin, bind, stream, rollback relu d'une autre session ; flux abandonné remis en état sur la même connexion ; transaction lâchée annulée ; BEGIN lâché après un premier poll annulé ; clés étrangères par connexion ; écrivain concurrent attendu ≥250 ms puis Timeout ; clé en double expurgée ; refus avant exécution), PostgreSQL 11 tests sur postgres:18.3-trixie (même parcours, NULL typé seul, isolation read committed, délai d'acquisition du pool, rôle doctrust_test non privilégié et DSN masqué, NUMERIC refusé) ; mutations : drop sans marquage, reset sans ROLLBACK (SQLite et PostgreSQL), état non pessimiste pendant BEGIN, chacune détectée puis fichier restauré ; TLS : cargo check --features tls (rustls 0.23.48) ok ; MSRV : cargo check sous rustc 1.94.1 ok ; Windows : compilation croisée x86_64-pc-windows-gnu ok, round_trip SQLite exécuté sur Windows 11 10.0.26300 : 7/8 (le 8e lit la fixture par le chemin du conteneur de compilation) ; vérification : sh tools/ci/check.sh (fmt, clippy, test ok, 175 tests) run artifacts/R3.1/20261211T094711Z-6430f70, PostgreSQL run artifacts/R3.1/20261211T094716Z-6430f70 (URL par --env-file, absente des preuves), sh tools/compat/check-map.sh ok"
+      ],
+      "note": "Instance PostgreSQL : sh tools/db/postgres-test.sh up|env|down. Commande « Fini » : sh tools/ci/check.sh puis, instance démarrée, docker run --network doctrust-test --env-file \"$(sh tools/db/postgres-test.sh env)\" … cargo test --locked -p doctrust-driver-postgres --features test-postgres. Reportés : décimal PostgreSQL et annulation côté serveur du délai (R3.3), matrice CI avec job sur serveur réel (R3.3), compilation native MSVC (D6). Prochaine tâche : R3.2."
     },
     {
       "id": "R3.2",

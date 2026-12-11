@@ -97,9 +97,11 @@ test_resources_are_inventoried() {
 }
 
 test_rust_target_mirrors_the_php_path() {
-  bad=$(jq -r '.files[] | (.package | sub("^doctrine/"; "")) as $c
-      | select(.rust_target != ("crates/" + $c + "/" + (.path | sub("\\.php$"; ".rs")))) | .path' "$MAP" | head -n 3)
-  if [ -z "$bad" ]; then ok "la cible Rust reprend chemin, casse et nom de base (crates/<paquet>/src/X.rs)"
+  bad=$(jq -r '(.driver_crates // []) as $d | .files[] | . as $e
+      | (([$d[] | select(. as $r | .package == $e.package and ($e.path | startswith($r.prefix)))] | max_by(.prefix | length) | .crate)
+         // (.package | sub("^doctrine/"; ""))) as $c
+      | select(.rust_target != ("crates/" + $c + "/" + (.path | sub("\\.php$"; ".rs")))) | .path' "$MAP" 2>&1 | head -n 3)
+  if [ -z "$bad" ]; then ok "la cible Rust reprend chemin, casse et nom de base (crates/<paquet ou pilote>/src/X.rs)"
   else ko "la cible Rust reprend chemin, casse et nom de base" "$bad"; fi
   dup=$(jq -r '.files[] | .rust_target | ascii_downcase' "$MAP" | sort | uniq -d | head -n 3)
   if [ -z "$dup" ]; then ok "aucune collision de cible Rust indépendamment de la casse"
@@ -222,6 +224,20 @@ test_regeneration_keeps_the_curated_fields() {
   want='["parity","tests/Tests/ORM/FixtureTest.php::testKept","php/src/AbstractQuery.php","pending","crates/orm/tests/fixture.rs::kept",true,"ported","tenu à la main"]'
   if [ "$got" = "$want" ]; then ok "régénération : statut, tests, façade et fichiers propres reconduits ; empreinte changée ramenée à pending, tests gardés"
   else ko "régénération : champs curés reconduits, empreinte changée ramenée à pending" "$got"; fi
+  # R3.1.a : driver_crates est reconduit et fixe la crate des sources qu'il couvre.
+  jq '.driver_crates = [{"package": "doctrine/dbal", "prefix": "src/Driver/", "crate": "driver-any"},
+                        {"package": "doctrine/dbal", "prefix": "src/Driver/SQLite3/", "crate": "driver-lite"}]' \
+    "$MAP" > "$TMP/drivers.json"
+  if ! sh "$SCRIPT" files "$TMP/drivers.json" > "$TMP/regenerated" 2>"$TMP/stderr"; then
+    ko "signatures.sh files <manifeste avec driver_crates> réussit" "$(tail -n 3 "$TMP/stderr")"
+    return
+  fi
+  got=$(jq -c '[(.driver_crates | length),
+      (.files[] | select(.package == "doctrine/dbal" and (.path | IN("src/Driver/SQLite3/Driver.php",
+         "src/Driver/PgSQL/Driver.php", "src/Connection.php"))) | .rust_target)] ' "$TMP/regenerated")
+  want='[2,"crates/dbal/src/Connection.rs","crates/driver-any/src/Driver/PgSQL/Driver.rs","crates/driver-lite/src/Driver/SQLite3/Driver.rs"]'
+  if [ "$got" = "$want" ]; then ok "régénération : driver_crates reconduit, plus long préfixe retenu pour la cible"
+  else ko "régénération : driver_crates reconduit, plus long préfixe retenu pour la cible" "$got"; fi
 }
 
 TMP=$(mktemp -d) || exit 2

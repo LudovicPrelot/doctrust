@@ -335,8 +335,12 @@ if ($mode === 'files') {
     // gardant ses tests, qui restent à rejouer.
     // Les fichiers propres au projet (project_files) ne viennent d'aucune source : ils
     // sont reconduits tels quels.
+    // La répartition des pilotes par crate (driver_crates, docs/moteur-rust.md § R3.1)
+    // est tenue à la main elle aussi : reconduite, elle fixe la crate des sources
+    // qu'elle couvre (plus long préfixe), chemin relatif conservé.
     $previous = [];
     $projectFiles = [];
+    $driverCrates = [];
     if ($argc === 4) {
         is_file($argv[3]) || fail("$argv[3] introuvable", 2);
         $old = json_decode((string) file_get_contents($argv[3]), true, flags: JSON_THROW_ON_ERROR);
@@ -344,7 +348,22 @@ if ($mode === 'files') {
             $previous[$entry['package'] . ' ' . $entry['path']] = $entry;
         }
         $projectFiles = $old['project_files'] ?? [];
+        $driverCrates = $old['driver_crates'] ?? [];
     }
+    $crateOf = static function (string $package, string $path) use ($driverCrates): string {
+        $crate = substr($package, strlen('doctrine/'));
+        $longest = -1;
+        foreach ($driverCrates as $driver) {
+            $prefix = (string) ($driver['prefix'] ?? '');
+            if (($driver['package'] ?? null) === $package && preg_match('#^src/([A-Za-z0-9_]+/)+$#', $prefix) === 1 && str_starts_with($path, $prefix)
+                && strlen($prefix) > $longest) {
+                $crate = (string) $driver['crate'];
+                $longest = strlen($prefix);
+            }
+        }
+
+        return $crate;
+    };
     $curated = static function (array $entry) use ($previous): array {
         $old = $previous[$entry['package'] . ' ' . $entry['path']] ?? null;
         if ($old !== null) {
@@ -361,7 +380,6 @@ if ($mode === 'files') {
     $entries = [];
     $resources = [];
     foreach ($packages as ['package' => $package, 'commit' => $commit]) {
-        $crate = substr($package, strlen('doctrine/'));
         $codes = [];
         foreach (phpFiles($roots[$package]) as $path) {
             $code = $codes[$path] = (string) file_get_contents($roots[$package] . '/' . $path);
@@ -370,7 +388,7 @@ if ($mode === 'files') {
                 'commit' => $commit,
                 'path' => $path,
                 'sha256' => hash('sha256', $code),
-                'rust_target' => 'crates/' . $crate . '/' . substr($path, 0, -4) . '.rs',
+                'rust_target' => 'crates/' . $crateOf($package, $path) . '/' . substr($path, 0, -4) . '.rs',
                 'php_facade' => null,
                 'symbols' => declaredSymbols($code),
                 'status' => 'pending',
@@ -384,7 +402,7 @@ if ($mode === 'files') {
                 'commit' => $commit,
                 'path' => $path,
                 'sha256' => hash('sha256', $content),
-                'rust_target' => 'crates/' . $crate . '/' . $path,
+                'rust_target' => 'crates/' . $crateOf($package, $path) . '/' . $path,
                 'public_path' => publicPath($path, $content),
                 'used_by' => array_keys(array_filter($codes, static fn (string $code): bool => str_contains($code, basename($path)))),
                 'status' => 'pending',
@@ -407,6 +425,7 @@ if ($mode === 'files') {
         'files' => $entries,
         'resources' => $resources,
         'project_files' => $projectFiles,
+        'driver_crates' => $driverCrates,
     ], $json), "\n";
     exit(0);
 }

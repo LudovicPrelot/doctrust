@@ -155,11 +155,11 @@ Livré par DOCT-13 : `rust-toolchain.toml` épingle rustc 1.99.1 avec `rustfmt` 
 État des autres points :
 
 - **Point 2, `--workspace`** : déjà en place, il n’y a rien à faire quand le premier membre arrivera.
-- **Reporté au premier pilote** (le dépôt n’en a aucun) :
-  - la politique de version minimale (point 1) ;
-  - les matrices SQLite seul, PostgreSQL seul et combinaison livrée, avec leurs flags de features et les images et versions des bases ;
-  - un statut visible pour la compilation et un autre pour le test sur serveur réel (point 2) ;
-  - la base ou le schéma par run, le rôle non privilégié, l’URL fournie par l’environnement, le readiness check, les données synthétiques et le fichier SQLite par test (point 3).
+- **Établi par le premier pilote** (DOCT-21, `docs/moteur-rust.md` § R3.1) :
+  - **point 1** : la version minimale des crates de pilotes est `rust-version = "1.94"`, celle de SQLx 0.9.1, vérifiée sous rustc 1.94.1 ;
+  - **point 3** : un schéma par test, le rôle non privilégié `doctrust_test`, l’URL fournie par l’environnement (`ORM_TEST_POSTGRES_URL` via `--env-file`), le readiness check `pg_isready`, des données synthétiques et un fichier SQLite par test (`tools/db/postgres-test.sh`, image `postgres:18.3-trixie`) ;
+  - **test sur serveur réel** : son statut se distingue de la compilation par la feature `test-postgres`. Sans elle, l’absence d’URL est annoncée et ignorée. Avec elle, l’absence d’URL fait échouer le test.
+- **Reporté à R3.3** : la matrice CI SQLite seul, PostgreSQL seul et combinaison livrée, avec un job sur serveur réel distinct des jobs de compilation (point 2).
 - **Reporté à `D6`** : le digest de l’image `rust` et le cache des composants, que `rustup` télécharge aujourd’hui dans chaque conteneur.
 
 ## Pilotage par tâche et passation
