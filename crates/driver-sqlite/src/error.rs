@@ -2,42 +2,25 @@
 //! Fichier propre au projet, sans source Doctrine.
 //!
 //! La catégorie portable vient du code étendu de SQLite ; le code est porté par
-//! [`DbError::code`]. La cause jointe est une [`EngineFault`] qui ne garde ni le message
+//! [`DbError::code`]. La cause jointe est l'[`EngineFault`] commune du DBAL, qui ne garde ni le message
 //! du moteur ni aucun détail : une valeur liée ou un fragment de SQL ne peut pas y
 //! apparaître.
 
-use doctrust_dbal::{ConversionError, DbError, DbErrorKind, Operation, Platform};
+use doctrust_dbal::{
+    ConversionError, DbError, DbErrorKind, EngineFault, ErrorMessage, Operation, Platform,
+};
 use std::fmt;
 
 /// Code primaire `SQLITE_BUSY` : verrou tenu par un autre écrivain au-delà du délai.
 const BUSY: i64 = 5;
+/// Code étendu `SQLITE_BUSY_SNAPSHOT`.
+const BUSY_SNAPSHOT: i64 = 517;
 /// Code primaire `SQLITE_LOCKED` : table verrouillée dans la même connexion partagée.
 const LOCKED: i64 = 6;
 /// Code primaire `SQLITE_CONSTRAINT`.
 const CONSTRAINT: i64 = 19;
 /// Code primaire `SQLITE_ERROR` (erreur générique, dont `ROLLBACK` hors transaction).
 pub(crate) const GENERIC: i64 = 1;
-
-/// Cause d'une [`DbError`] rapportée par le moteur ou par SQLx, sans message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineFault {
-    /// Famille de l'échec côté SQLx : `database`, `io`, `protocol`, `worker`, `decode`…
-    pub category: &'static str,
-    /// Code étendu de SQLite, s'il y en a un.
-    pub code: Option<String>,
-}
-
-impl fmt::Display for EngineFault {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "SQLite : échec {}", self.category)?;
-        match &self.code {
-            Some(code) => write!(f, ", code {code}"),
-            None => Ok(()),
-        }
-    }
-}
-
-impl std::error::Error for EngineFault {}
 
 /// Dialecte d'une requête différent de celui du pilote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +30,7 @@ pub struct WrongDialect {
 
 impl fmt::Display for WrongDialect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "requête {} envoyée au pilote SQLite", self.found)
+        ErrorMessage::DriverWrongDialect.write(f, &[&self.found, &Platform::Sqlite])
     }
 }
 
@@ -61,11 +44,7 @@ pub struct UnknownStorage {
 
 impl fmt::Display for UnknownStorage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "colonne {} : classe de stockage SQLite inconnue",
-            self.position
-        )
+        ErrorMessage::FetchUnknownStorage.write(f, &[&self.position, &Platform::Sqlite])
     }
 }
 
@@ -80,11 +59,7 @@ pub struct UntypedColumn {
 
 impl fmt::Display for UntypedColumn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "colonne {} sans type attendu ni déclaré : schéma attendu requis",
-            self.position
-        )
+        ErrorMessage::FetchUntypedColumn.write(f, &[&self.position])
     }
 }
 
@@ -92,6 +67,11 @@ impl std::error::Error for UntypedColumn {}
 
 /// Catégorie portable d'un code étendu de SQLite.
 pub fn classify(code: i64) -> DbErrorKind {
+    // SQLITE_BUSY_SNAPSHOT : instantané de lecture périmé, signalé sans attente ; la
+    // transaction entière se rejoue, comme après un conflit de sérialisation.
+    if code == BUSY_SNAPSHOT {
+        return DbErrorKind::SerializationFailure;
+    }
     match code & 0xff {
         CONSTRAINT => DbErrorKind::ConstraintViolation,
         BUSY => DbErrorKind::Timeout,
@@ -131,7 +111,11 @@ pub(crate) fn from_sqlx(operation: Operation, error: sqlx::Error) -> DbError {
     if let Some(code) = &code {
         db_error = db_error.with_code(code.clone());
     }
-    db_error.with_source(EngineFault { category, code })
+    let mut fault = EngineFault::new(Platform::Sqlite, category);
+    if let Some(code) = code {
+        fault = fault.with_code(code);
+    }
+    db_error.with_source(fault)
 }
 
 /// Conversion refusée par la matrice de R2 pendant `operation`.
@@ -154,8 +138,13 @@ mod tests {
         for code in [1555, 2067, 787, 1299, 19] {
             assert_eq!(classify(code), DbErrorKind::ConstraintViolation, "{code}");
         }
-        // SQLITE_BUSY, SQLITE_BUSY_SNAPSHOT.
-        for code in [5, 517] {
+        assert_eq!(
+            classify(517),
+            DbErrorKind::SerializationFailure,
+            "BUSY_SNAPSHOT"
+        );
+        // SQLITE_BUSY, SQLITE_BUSY_RECOVERY.
+        for code in [5, 261] {
             assert_eq!(classify(code), DbErrorKind::Timeout, "{code}");
         }
         // SQLITE_ERROR, SQLITE_LOCKED, SQLITE_LOCKED_SHAREDCACHE.

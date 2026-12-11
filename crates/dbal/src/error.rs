@@ -2,8 +2,10 @@
 //!
 //! Module propre au projet, déclaré dans `project_files` de
 //! `contracts/compat/php/file-map.json`. Un message nomme le pilote, les types et les
-//! colonnes, jamais une valeur liée.
+//! colonnes, jamais une valeur liée. Tout texte vient du catalogue
+//! [`ErrorMessage`](crate::message::ErrorMessage).
 
+use crate::message::{Description, ErrorMessage, Param};
 use crate::value::{Platform, ValueType};
 use std::fmt;
 
@@ -23,12 +25,13 @@ pub enum ConversionErrorKind {
 }
 
 impl ConversionErrorKind {
-    fn label(self) -> &'static str {
+    /// Libellé de la catégorie dans le catalogue.
+    pub fn message(self) -> ErrorMessage {
         match self {
-            Self::TypeMismatch => "type incompatible",
-            Self::Overflow => "dépassement",
-            Self::Malformed => "valeur mal formée",
-            Self::Unsupported => "type non pris en charge",
+            Self::TypeMismatch => ErrorMessage::ConversionTypeMismatch,
+            Self::Overflow => ErrorMessage::ConversionOverflow,
+            Self::Malformed => ErrorMessage::ConversionMalformed,
+            Self::Unsupported => ErrorMessage::ConversionUnsupported,
         }
     }
 }
@@ -77,15 +80,10 @@ impl ConversionError {
 
 impl fmt::Display for ConversionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "conversion refusée ({}) : {}, attendu {}",
-            self.kind.label(),
-            self.driver,
-            self.expected
-        )?;
-        match self.found {
-            Some(found) => write!(f, ", reçu {found}"),
+        ErrorMessage::ConversionRejected
+            .write(f, &[&self.kind.message(), &self.driver, &self.expected])?;
+        match &self.found {
+            Some(found) => ErrorMessage::ConversionFound.write(f, &[found]),
             None => Ok(()),
         }
     }
@@ -116,25 +114,21 @@ impl fmt::Display for ColumnError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OutOfRange { index, len } => {
-                write!(f, "colonne {index} hors de la ligne ({len} colonnes)")
+                ErrorMessage::ColumnOutOfRange.write(f, &[index, len])
             }
-            Self::Unknown { name } => write!(f, "colonne inconnue « {name} »"),
+            Self::Unknown { name } => ErrorMessage::ColumnUnknown.write(f, &[name]),
             Self::Ambiguous { name, positions } => {
                 let positions: Vec<String> = positions.iter().map(usize::to_string).collect();
-                write!(
-                    f,
-                    "colonne ambiguë « {name} » : positions {}",
-                    positions.join(", ")
-                )
+                ErrorMessage::ColumnAmbiguous.write(f, &[name, &positions.join(", ")])
             }
             Self::CountMismatch { columns, values } => {
-                write!(f, "{values} valeurs pour {columns} colonnes")
+                ErrorMessage::ColumnCountMismatch.write(f, &[values, columns])
             }
             Self::TypeMismatch {
                 position,
                 expected,
                 found,
-            } => write!(f, "colonne {position} : attendu {expected}, reçu {found}"),
+            } => ErrorMessage::ColumnTypeMismatch.write(f, &[position, expected, found]),
         }
     }
 }
@@ -154,13 +148,10 @@ impl fmt::Display for QueryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidPosition { position } => {
-                write!(
-                    f,
-                    "position de paramètre invalide : {position} (à partir de 1)"
-                )
+                ErrorMessage::QueryInvalidPosition.write(f, &[position])
             }
             Self::MissingParameter { position } => {
-                write!(f, "paramètre {position} non lié")
+                ErrorMessage::QueryMissingParameter.write(f, &[position])
             }
         }
     }
@@ -180,6 +171,29 @@ pub enum Operation {
     Commit,
     Rollback,
     Savepoint,
+}
+
+impl Operation {
+    /// Libellé de l'opération dans le catalogue.
+    pub fn message(self) -> ErrorMessage {
+        match self {
+            Self::Acquire => ErrorMessage::OperationAcquire,
+            Self::Execute => ErrorMessage::OperationExecute,
+            Self::Query => ErrorMessage::OperationQuery,
+            Self::Fetch => ErrorMessage::OperationFetch,
+            Self::Reset => ErrorMessage::OperationReset,
+            Self::Begin => ErrorMessage::OperationBegin,
+            Self::Commit => ErrorMessage::OperationCommit,
+            Self::Rollback => ErrorMessage::OperationRollback,
+            Self::Savepoint => ErrorMessage::OperationSavepoint,
+        }
+    }
+}
+
+impl fmt::Display for Operation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.message().write(f, &[])
+    }
 }
 
 /// Catégorie portable d'une erreur du contrat DBAL : identique pour tous les
@@ -213,7 +227,99 @@ impl DbErrorKind {
     pub fn is_transient(self) -> bool {
         matches!(self, Self::SerializationFailure | Self::Deadlock)
     }
+
+    /// Libellé de la catégorie dans le catalogue.
+    pub fn message(self) -> ErrorMessage {
+        match self {
+            Self::Timeout => ErrorMessage::KindTimeout,
+            Self::Driver => ErrorMessage::KindDriver,
+            Self::BoundExceeded => ErrorMessage::KindBoundExceeded,
+            Self::ConnectionLost => ErrorMessage::KindConnectionLost,
+            Self::ConstraintViolation => ErrorMessage::KindConstraintViolation,
+            Self::SerializationFailure => ErrorMessage::KindSerializationFailure,
+            Self::Deadlock => ErrorMessage::KindDeadlock,
+            Self::TransactionState => ErrorMessage::KindTransactionState,
+        }
+    }
 }
+
+impl fmt::Display for DbErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.message().write(f, &[])
+    }
+}
+
+/// Cause d'une [`DbError`] rapportée par un moteur ou par son client, réduite à des
+/// identifiants : moteur, famille de l'échec, code (SQLSTATE PostgreSQL, code étendu
+/// SQLite) et contrainte nommée. Jamais le message ni le détail du moteur, qui peuvent
+/// recopier des valeurs liées (`Key (id)=(…) already exists`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineFault {
+    platform: Platform,
+    family: &'static str,
+    code: Option<String>,
+    constraint: Option<String>,
+}
+
+impl EngineFault {
+    /// `family` nomme l'origine côté client : `database`, `io`, `protocol`, `decode`…
+    pub fn new(platform: Platform, family: &'static str) -> Self {
+        Self {
+            platform,
+            family,
+            code: None,
+            constraint: None,
+        }
+    }
+
+    pub fn with_code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(code.into());
+        self
+    }
+
+    /// Nom de schéma de la contrainte en cause, sans valeur.
+    pub fn with_constraint(mut self, constraint: impl Into<String>) -> Self {
+        let constraint = constraint.into();
+        // Un nom vide n'est pas une contrainte nommée.
+        self.constraint = (!constraint.is_empty()).then_some(constraint);
+        self
+    }
+
+    pub fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    pub fn family(&self) -> &'static str {
+        self.family
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    pub fn constraint(&self) -> Option<&str> {
+        self.constraint.as_deref()
+    }
+}
+
+impl fmt::Display for EngineFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        ErrorMessage::EngineFault.write(f, &[&self.platform, &self.family])?;
+        if let Some(code) = &self.code {
+            let label = match self.platform {
+                Platform::Postgres => "SQLSTATE",
+                Platform::Sqlite => "code",
+            };
+            ErrorMessage::EngineCode.write(f, &[&label, code])?;
+        }
+        match &self.constraint {
+            Some(constraint) => ErrorMessage::EngineConstraint.write(f, &[constraint]),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for EngineFault {}
 
 /// Issue d'un `COMMIT` en échec ; un `commit` qui rend `Ok` est validé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -310,19 +416,67 @@ impl DbError {
     pub fn causes(&self) -> impl Iterator<Item = &(dyn std::error::Error + 'static)> {
         std::iter::successors(std::error::Error::source(self), |cause| cause.source())
     }
+
+    /// Cause directe rapportée par le moteur, s'il y en a une.
+    pub fn engine_fault(&self) -> Option<&EngineFault> {
+        self.source.as_deref()?.downcast_ref::<EngineFault>()
+    }
+
+    /// Message du catalogue qui décrit cette erreur : le premier cas ciblé qui
+    /// s'applique, à défaut le générique (opération et catégorie).
+    pub fn message(&self) -> ErrorMessage {
+        self.describe().message
+    }
+
+    /// Message et paramètres de cette erreur : seule décision de wording du DBAL.
+    /// Le rendu complet ajoute le code moteur puis l'erreur de nettoyage (voir
+    /// [`crate::message`]).
+    pub fn describe(&self) -> Description<'_> {
+        let operation = Param::Label(self.operation.message());
+        let kind = Param::Label(self.kind.message());
+        let fault = self.engine_fault();
+        let constraint = fault.and_then(EngineFault::constraint);
+        let (message, params) = match (self.commit_outcome, self.kind, constraint) {
+            (Some(CommitOutcome::Unknown), _, _) => {
+                (ErrorMessage::CommitOutcomeUnknown, vec![kind])
+            }
+            (_, kind_, _) if kind_.is_transient() => {
+                (ErrorMessage::ErrorTransient, vec![operation, kind])
+            }
+            (Some(CommitOutcome::RolledBack), DbErrorKind::ConstraintViolation, Some(name)) => {
+                (ErrorMessage::CommitConstraint, vec![Param::Raw(name)])
+            }
+            (Some(CommitOutcome::RolledBack), _, _) => (ErrorMessage::CommitRolledBack, vec![kind]),
+            (None, DbErrorKind::Timeout, _)
+                if fault.is_some_and(|fault| {
+                    fault.platform() == Platform::Sqlite && fault.family() == "database"
+                }) =>
+            {
+                (ErrorMessage::SqliteBusy, vec![operation])
+            }
+            (None, DbErrorKind::Timeout, _)
+                if self.operation == Operation::Acquire && fault.is_none() =>
+            {
+                (ErrorMessage::PoolAcquireTimeout, vec![])
+            }
+            (None, DbErrorKind::ConstraintViolation, Some(name)) => (
+                ErrorMessage::ErrorConstraint,
+                vec![operation, Param::Raw(name)],
+            ),
+            _ => (ErrorMessage::ErrorGeneric, vec![operation, kind]),
+        };
+        Description { message, params }
+    }
 }
 
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "échec de {:?} ({:?})", self.operation, self.kind)?;
+        self.describe().fmt(f)?;
         if let Some(code) = &self.code {
-            write!(f, ", code {code}")?;
-        }
-        if let Some(outcome) = self.commit_outcome {
-            write!(f, ", issue du commit : {outcome:?}")?;
+            ErrorMessage::ErrorCode.write(f, &[code])?;
         }
         if let Some(cleanup) = &self.cleanup {
-            write!(f, " ; nettoyage : {cleanup}")?;
+            ErrorMessage::ErrorCleanup.write(f, &[cleanup])?;
         }
         Ok(())
     }

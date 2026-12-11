@@ -14,7 +14,7 @@
 
 use super::Connection::Connection;
 use doctrust_dbal::pool::Connector;
-use doctrust_dbal::{DbError, DbErrorKind, Operation};
+use doctrust_dbal::{DbError, DbErrorKind, ErrorMessage, Operation, Platform};
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{ConnectOptions as _, Connection as _};
 use std::fmt;
@@ -65,7 +65,7 @@ pub struct InvalidDsn;
 
 impl fmt::Display for InvalidDsn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("DSN PostgreSQL illisible")
+        ErrorMessage::AcquireInvalidDsn.write(f, &[&Platform::Postgres])
     }
 }
 

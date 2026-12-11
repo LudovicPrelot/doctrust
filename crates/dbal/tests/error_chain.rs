@@ -119,6 +119,8 @@ fn transaction_operations_are_named() {
         Operation::Savepoint,
     ] {
         let message = DbError::new(operation, DbErrorKind::Driver).to_string();
-        assert!(message.contains(&format!("{operation:?}")), "{message}");
+        // Libellé français du catalogue, jamais le nom Debug.
+        assert!(message.starts_with(&operation.to_string()), "{message}");
+        assert!(!message.contains(&format!("{operation:?}")), "{message}");
     }
 }
