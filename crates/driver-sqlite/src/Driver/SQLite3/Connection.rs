@@ -9,10 +9,13 @@
 //! `COMMIT`, `ROLLBACK`, savepoints). L'état devient inconnu pendant l'attente d'une
 //! instruction de contrôle (futur lâché), après un `COMMIT` ou un `ROLLBACK` en échec, et
 //! pour toute autre forme de contrôle. Un flux abandonné, une transaction lâchée ou un état
-//! non clos la signale ; la remise en état envoie alors `ROLLBACK` et vérifie la
-//! connexion (`ping`). Ce `ROLLBACK` peut ne trouver aucune transaction (déjà close, ou
-//! annulée d'office par SQLite après SQLITE_FULL, IOERR…) : SQLite le signale par
-//! `SQLITE_ERROR`, qui est accepté.
+//! non clos la signale. La remise en état lit alors l'état réel au moteur
+//! (`sqlite3_get_autocommit`, DOCT-100), qui prime sur l'état suivi : en autocommit, aucun
+//! `ROLLBACK` ; en transaction, `ROLLBACK` puis nouvelle lecture, et la session est
+//! écartée si la transaction survit. Si l'état ne peut être lu, `ROLLBACK` est envoyé et
+//! l'absence de transaction (`SQLITE_ERROR`) acceptée ; en SQLx 0.9.1 ce cas signifie un
+//! worker arrêté, ce `ROLLBACK` échoue aussi et la session est écartée. La connexion est
+//! enfin vérifiée (`ping`).
 
 use super::Result::Result as SqliteResult;
 use crate::bind::bind;
@@ -20,7 +23,7 @@ use crate::error;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{DbError, Operation};
+use doctrust_dbal::{DbError, DbErrorKind, Operation};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection as _;
 
@@ -131,6 +134,53 @@ impl Connection {
     pub fn transaction_state(&self) -> TransactionState {
         self.transaction
     }
+
+    /// État de la transaction lu au moteur (`sqlite3_get_autocommit`) : `Closed` en
+    /// autocommit, `Open` sinon. Jamais `Unknown`. La lecture passe par la file du
+    /// worker de SQLx, après les instructions déjà envoyées. Une erreur (worker de SQLx
+    /// arrêté) porte l'opération de l'appelant.
+    pub async fn engine_transaction_state(
+        &mut self,
+        operation: Operation,
+    ) -> std::result::Result<TransactionState, DbError> {
+        let mut handle = self
+            .connection
+            .lock_handle()
+            .await
+            .map_err(|e| error::from_sqlx(operation, e))?;
+        let raw = handle.as_raw_handle();
+        // SAFETY: `handle` garde le verrou de SQLx pendant l'appel : le worker ne fait
+        // aucun appel FFI sur ce `sqlite3`, qui reste ouvert et non nul tant que le verrou
+        // vit. `sqlite3_get_autocommit` ne fait que lire un drapeau de la connexion.
+        let autocommit = unsafe { libsqlite3_sys::sqlite3_get_autocommit(raw.as_ptr()) };
+        drop(handle);
+        Ok(if autocommit != 0 {
+            TransactionState::Closed
+        } else {
+            TransactionState::Open
+        })
+    }
+}
+
+/// Remise en état décidée d'après l'état lu au moteur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResetAction {
+    /// Le moteur est en autocommit : aucun `ROLLBACK`.
+    Nothing,
+    /// Transaction ouverte au moteur : `ROLLBACK` strict, puis vérification.
+    Rollback,
+    /// État illisible : `ROLLBACK` qui tolère l'absence de transaction.
+    BlindRollback,
+}
+
+impl ResetAction {
+    fn of(engine: Option<TransactionState>) -> Self {
+        match engine {
+            Some(TransactionState::Closed) => ResetAction::Nothing,
+            Some(TransactionState::Open | TransactionState::Unknown) => ResetAction::Rollback,
+            None => ResetAction::BlindRollback,
+        }
+    }
 }
 
 impl DriverConnection for Connection {
@@ -181,13 +231,38 @@ impl Recover for Connection {
 
     async fn reset(&mut self) -> std::result::Result<(), DbError> {
         if self.needs_reset() {
-            let rollback = sqlx::query("ROLLBACK").execute(&mut self.connection).await;
-            match rollback {
-                Ok(_) => {}
-                // Aucune transaction active : close par un échec de fin, jamais ouverte, ou
-                // annulée d'office par SQLite (SQLITE_FULL, IOERR, NOMEM, INTERRUPT…).
-                Err(e) if error::engine_code(&e) == Some(error::GENERIC) => {}
-                Err(e) => return Err(error::from_sqlx(Operation::Reset, e)),
+            let engine = self.engine_transaction_state(Operation::Reset).await.ok();
+            match ResetAction::of(engine) {
+                ResetAction::Nothing => {}
+                ResetAction::Rollback => {
+                    sqlx::query("ROLLBACK")
+                        .execute(&mut self.connection)
+                        .await
+                        .map_err(|e| error::from_sqlx(Operation::Reset, e))?;
+                    // Une session dont la transaction survit au ROLLBACK est écartée.
+                    // Garde non couverte par un test : la provoquer suppose un moteur fautif.
+                    if self.engine_transaction_state(Operation::Reset).await?
+                        != TransactionState::Closed
+                    {
+                        return Err(DbError::new(
+                            Operation::Reset,
+                            DbErrorKind::TransactionState,
+                        ));
+                    }
+                }
+                ResetAction::BlindRollback => {
+                    // Avec SQLx 0.9.1, la lecture n'échoue que si le worker est arrêté :
+                    // ce ROLLBACK échoue alors aussi, et le pool écarte la session.
+                    // La tolérance de SQLITE_ERROR ne vaut que pour un autre échec futur.
+                    let rollback = sqlx::query("ROLLBACK").execute(&mut self.connection).await;
+                    match rollback {
+                        Ok(_) => {}
+                        // Aucune transaction active : close par un échec de fin, jamais
+                        // ouverte, ou annulée d'office par SQLite (SQLITE_FULL, IOERR…).
+                        Err(e) if error::engine_code(&e) == Some(error::GENERIC) => {}
+                        Err(e) => return Err(error::from_sqlx(Operation::Reset, e)),
+                    }
+                }
             }
             self.transaction = TransactionState::Closed;
         }
@@ -206,7 +281,7 @@ impl Recover for Connection {
 
 #[cfg(test)]
 mod tests {
-    use super::{Control, TransactionState};
+    use super::{Control, ResetAction, TransactionState};
 
     #[test]
     fn control_statements_are_recognised() {
@@ -244,6 +319,28 @@ mod tests {
         assert_eq!(
             Control::of("BEGIN").after(TransactionState::Closed, false),
             TransactionState::Closed
+        );
+    }
+
+    #[test]
+    fn the_engine_state_decides_the_reset() {
+        assert_eq!(
+            ResetAction::of(Some(TransactionState::Closed)),
+            ResetAction::Nothing,
+            "autocommit lu au moteur : aucun ROLLBACK"
+        );
+        assert_eq!(
+            ResetAction::of(Some(TransactionState::Open)),
+            ResetAction::Rollback
+        );
+        assert_eq!(
+            ResetAction::of(Some(TransactionState::Unknown)),
+            ResetAction::Rollback
+        );
+        assert_eq!(
+            ResetAction::of(None),
+            ResetAction::BlindRollback,
+            "état illisible : ROLLBACK toléré"
         );
     }
 }
