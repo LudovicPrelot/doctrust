@@ -8,7 +8,8 @@
 //! - active les contraintes de clés étrangères (`PRAGMA foreign_keys = ON` par connexion) ;
 //! - attend un écrivain concurrent au plus `busy_timeout` ; au-delà, l'opération échoue
 //!   en [`DbErrorKind::Timeout`] (`SQLITE_BUSY`) ;
-//! - échoue en [`DbErrorKind::Timeout`] si l'ouverture dépasse `connect_timeout`.
+//! - échoue en [`DbErrorKind::Timeout`] si l'ouverture dépasse `connect_timeout` ;
+//! - porte le rappel de progression qui interrompt une instruction lâchée (DOCT-106).
 //!
 //! [`Driver::memory`] donne une base privée par connexion, pour les tests à une
 //! connexion ; [`Driver::file`] une base partagée en journal WAL, pour les tests à
@@ -107,8 +108,9 @@ impl Driver {
             .await
             .map_err(|_| DbError::new(Operation::Acquire, DbErrorKind::Timeout))?
             .map_err(|e| crate::error::from_sqlx(Operation::Acquire, e))?;
+        let session = Connection::open(connection, self.row_buffer).await?;
         self.opened.fetch_add(1, Ordering::SeqCst);
-        Ok(Connection::new(connection, self.row_buffer))
+        Ok(session)
     }
 }
 

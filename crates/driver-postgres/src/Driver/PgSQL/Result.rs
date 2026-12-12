@@ -8,7 +8,8 @@
 //! ligne suivante n'est décodée du protocole qu'à la demande
 //! ([`buffer_capacity`](DriverResult::buffer_capacity) vaut 1). Le tampon de réception
 //! de SQLx (octets) et l'envoi du serveur s'y ajoutent. Une erreur est terminale. Un
-//! flux libéré avant sa fin, ou après une erreur, signale sa session à remettre en état.
+//! flux libéré avant sa fin, ou après une erreur, signale sa session à remettre en état :
+//! la remise en état annule d'abord la requête côté serveur.
 
 use crate::decode;
 use doctrust_dbal::Driver::Result::Result as DriverResult;
@@ -35,8 +36,9 @@ pub struct Result<'s> {
     expected: Option<Arc<[Column]>>,
     columns: Option<Arc<[Column]>>,
     capacity: usize,
-    /// Drapeau de remise en état de la session empruntée.
-    dirty: &'s mut bool,
+    /// Drapeau « instruction lâchée » de la session empruntée : sa remise en état
+    /// annule d'abord la requête côté serveur (DOCT-106).
+    abandoned: &'s mut bool,
     /// Le moteur a signalé la fin du flux.
     exhausted: bool,
     /// Une erreur a été rendue : plus aucune ligne.
@@ -48,14 +50,14 @@ impl<'s> Result<'s> {
         rows: BoxStream<'s, std::result::Result<PgRow, sqlx::Error>>,
         expected: Option<Arc<[Column]>>,
         capacity: usize,
-        dirty: &'s mut bool,
+        abandoned: &'s mut bool,
     ) -> Self {
         Self {
             rows,
             expected,
             columns: None,
             capacity,
-            dirty,
+            abandoned,
             exhausted: false,
             failed: false,
         }
@@ -88,7 +90,7 @@ impl DriverResult for Result<'_> {
 impl Drop for Result<'_> {
     fn drop(&mut self) {
         if !self.exhausted {
-            *self.dirty = true;
+            *self.abandoned = true;
         }
     }
 }

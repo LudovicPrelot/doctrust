@@ -10,6 +10,8 @@
 //! - `search_path` peut viser un schéma isolé ([`Driver::with_search_path`]) ;
 //! - une ouverture au-delà de `connect_timeout` échoue en [`DbErrorKind::Timeout`] ;
 //! - l'isolation est celle du serveur (`read committed` par défaut) ;
+//! - chaque session lit son `pg_backend_pid()` à l'ouverture, cible de l'annulation
+//!   d'une instruction lâchée (DOCT-106) ;
 //! - TLS : désactivé sauf feature `tls` (rustls) et `sslmode` dans le DSN.
 
 use super::Connection::Connection;
@@ -21,6 +23,7 @@ use std::fmt;
 use std::future::Future;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Chemin de la source PHP dans son paquet.
@@ -111,8 +114,12 @@ impl Driver {
             .await
             .map_err(|_| DbError::new(Operation::Acquire, DbErrorKind::Timeout))?
             .map_err(|e| crate::error::from_sqlx(Operation::Acquire, e))?;
+        // Les annulations passent par une connexion annexe aux mêmes options, non
+        // comptée dans `opened` : elle ne porte aucune session.
+        let options = Arc::new(self.options.clone());
+        let session = Connection::open(connection, options, self.connect_timeout).await?;
         self.opened.fetch_add(1, Ordering::SeqCst);
-        Ok(Connection::new(connection))
+        Ok(session)
     }
 }
 
