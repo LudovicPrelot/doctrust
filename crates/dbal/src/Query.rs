@@ -31,6 +31,10 @@ pub struct Query {
 }
 
 impl Query {
+    /// Nombre de paramètres qu'un message `Bind` PostgreSQL transporte (entier non
+    /// signé de 16 bits).
+    pub const POSTGRES_PARAMETER_LIMIT: usize = u16::MAX as usize;
+
     pub fn new(dialect: Platform, sql: impl Into<String>) -> Self {
         Self {
             dialect,
@@ -87,7 +91,10 @@ impl Query {
     /// Contrôle avant exécution des marqueurs du SQL contre les paramètres liés
     /// (docs/moteur-rust.md § R3.2). SQLite : autant de `?` que de paramètres.
     /// PostgreSQL : le plus grand `$n` égale le nombre de paramètres et chaque position
-    /// apparaît. Les marqueurs nommés ou numérotés en SQLite sont refusés.
+    /// apparaît, au plus [`Self::POSTGRES_PARAMETER_LIMIT`] fois. Les marqueurs nommés ou
+    /// numérotés en SQLite sont refusés. La limite de SQLite
+    /// (`SQLITE_MAX_VARIABLE_NUMBER`) dépend de sa compilation : le moteur la fait
+    /// respecter lui-même, en erreur `Driver` sans effet.
     pub fn check_parameters(&self) -> Result<(), QueryError> {
         let mut markers = Markers::default();
         Parser::new(self.dialect).parse(&self.sql, &mut markers);
@@ -111,6 +118,13 @@ impl Query {
                 // `$0` n'existe pas : PostgreSQL numérote à partir de 1.
                 if markers.numbered.contains(&0) {
                     return Err(QueryError::UnsupportedMarker);
+                }
+                // Le message `Bind` porte le nombre de paramètres sur 16 bits.
+                if bound > Self::POSTGRES_PARAMETER_LIMIT {
+                    return Err(QueryError::TooManyParameters {
+                        bound,
+                        limit: Self::POSTGRES_PARAMETER_LIMIT,
+                    });
                 }
                 let declared = markers.numbered.last().copied().unwrap_or(0);
                 if declared != bound {

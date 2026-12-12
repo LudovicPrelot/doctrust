@@ -4,16 +4,22 @@
 //! Le type de chaque colonne est celui du schéma attendu de la [`Query`], à défaut celui
 //! que PostgreSQL déclare pour la colonne. La valeur brute est lue selon le type
 //! PostgreSQL de la colonne (`INT2`/`INT4`/`INT8` en entier de 64 bits, `FLOAT4`/`FLOAT8`
-//! en flottant, `TEXT`/`VARCHAR`/`BPCHAR`/`NAME` en texte, `BOOL`, `BYTEA`), puis
-//! convertie dans le type attendu par la matrice de R2. `NUMERIC` et les autres types
-//! sont refusés en lecture jusqu'à R3.3. Un `NULL` porte le type de sa colonne.
+//! en flottant, `TEXT`/`VARCHAR`/`BPCHAR`/`NAME` en texte, `BOOL`, `BYTEA`, `NUMERIC` en
+//! décimal exact), puis convertie dans le type attendu par la matrice de R2. Les autres
+//! types sont refusés en lecture. Un `NULL` porte le type de sa colonne.
+//!
+//! `NUMERIC` exige un schéma attendu : SQLx ne rend pas la précision ni l'échelle
+//! déclarées de la colonne, et le décimal du contrat les porte dans son type
+//! (docs/moteur-rust.md § R3.3).
 //!
 //! [`Query`]: doctrust_dbal::Query::Query
 
 use crate::error;
+use crate::numeric;
 use doctrust_dbal::conversion;
 use doctrust_dbal::{
-    Column, ColumnError, DbError, DbErrorKind, Operation, Platform, Row, Value, ValueType,
+    Column, ColumnError, ConversionError, DbError, DbErrorKind, Operation, Platform, Row, Value,
+    ValueType,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Column as _, Row as _, TypeInfo as _, ValueRef as _};
@@ -36,7 +42,8 @@ pub(crate) fn column_type(name: &str) -> Option<ValueType> {
 }
 
 /// Valeur brute de la colonne `index`, selon son type PostgreSQL ; `None` pour `NULL`.
-fn raw(row: &PgRow, index: usize) -> Result<Option<Value>, DbError> {
+/// `expected` qualifie le refus d'un `NUMERIC` sans décimal du contrat.
+fn raw(row: &PgRow, index: usize, expected: ValueType) -> Result<Option<Value>, DbError> {
     let value = row
         .try_get_raw(index)
         .map_err(|e| error::from_sqlx(Operation::Fetch, e))?;
@@ -44,6 +51,19 @@ fn raw(row: &PgRow, index: usize) -> Result<Option<Value>, DbError> {
         return Ok(None);
     }
     let type_name = row.columns()[index].type_info().name().to_owned();
+    if type_name == "NUMERIC" {
+        return match numeric::decode(value) {
+            Ok(Ok(decimal)) => Ok(Some(Value::Decimal(decimal))),
+            Ok(Err(kind)) => Err(error::conversion(
+                Operation::Fetch,
+                ConversionError::new(kind, Platform::Postgres, expected, None),
+            )),
+            Err(format) => Err(error::from_sqlx(
+                Operation::Fetch,
+                sqlx::Error::Decode(format),
+            )),
+        };
+    }
     let decoded = match type_name.as_str() {
         "BOOL" => row.try_get::<bool, _>(index).map(Value::Boolean),
         "INT2" => row
@@ -114,11 +134,13 @@ pub(crate) fn row(
     let values = columns
         .iter()
         .enumerate()
-        .map(|(index, column)| match raw(row, index)? {
-            None => Ok(Value::Null(column.value_type())),
-            Some(raw) => conversion::decode(Platform::Postgres, column.value_type(), raw)
-                .map_err(|e| error::conversion(Operation::Fetch, e)),
-        })
+        .map(
+            |(index, column)| match raw(row, index, column.value_type())? {
+                None => Ok(Value::Null(column.value_type())),
+                Some(raw) => conversion::decode(Platform::Postgres, column.value_type(), raw)
+                    .map_err(|e| error::conversion(Operation::Fetch, e)),
+            },
+        )
         .collect::<Result<Vec<_>, _>>()?;
     Row::new(columns, values).map_err(fetch_error)
 }

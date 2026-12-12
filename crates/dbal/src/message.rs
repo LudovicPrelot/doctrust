@@ -117,6 +117,7 @@ catalogue! {
     QueryParameterCount => ("dbal.query.parameter_count", "marqueurs déclarés : %s, paramètres liés : %s", 2),
     QueryUnusedParameter => ("dbal.query.unused_parameter", "paramètre %s lié mais absent du SQL", 1),
     QueryUnsupportedMarker => ("dbal.query.unsupported_marker", "marqueur nommé ou numéroté non pris en charge", 0),
+    QueryTooManyParameters => ("dbal.query.too_many_parameters", "paramètres liés : %s, au plus %s pour ce moteur : découper la requête", 2),
     // Pilotes.
     DriverWrongDialect => ("dbal.driver.wrong_dialect", "requête %s envoyée au pilote %s", 2),
     FetchUnknownStorage => ("dbal.fetch.unknown_storage", "colonne %s : classe de stockage %s inconnue", 2),
