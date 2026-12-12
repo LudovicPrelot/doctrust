@@ -8,6 +8,7 @@
 
 use doctrust_dbal::{
     ConversionError, DbError, DbErrorKind, EngineFault, ErrorMessage, Operation, Platform,
+    QueryError,
 };
 use std::fmt;
 
@@ -92,6 +93,24 @@ pub(crate) fn from_sqlx(operation: Operation, error: sqlx::Error) -> DbError {
 
 /// Conversion refusée par la matrice de R2 pendant `operation`.
 pub(crate) fn conversion(operation: Operation, error: ConversionError) -> DbError {
+    DbError::new(operation, DbErrorKind::Driver).with_source(error)
+}
+
+/// Échec de `SELECT LASTVAL()` : `55000` (`object_not_in_prerequisite_state`, aucun
+/// `nextval` dans la session) devient `NoIdentityValue`, comme dans Doctrine.
+pub(crate) fn last_insert_id(error: sqlx::Error) -> DbError {
+    let error = from_sqlx(Operation::LastInsertId, error);
+    if error.code() != Some("55000") {
+        return error;
+    }
+    DbError::new(Operation::LastInsertId, DbErrorKind::NoIdentityValue)
+        .with_code("55000")
+        .with_source(EngineFault::new(Platform::Postgres, "database").with_code("55000"))
+}
+
+/// Marqueurs du SQL incohérents avec les paramètres liés, refusés avant exécution
+/// (docs/moteur-rust.md § R3.2).
+pub(crate) fn malformed(operation: Operation, error: QueryError) -> DbError {
     DbError::new(operation, DbErrorKind::Driver).with_source(error)
 }
 

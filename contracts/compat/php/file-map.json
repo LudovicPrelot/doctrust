@@ -10290,7 +10290,7 @@
                     "name": "Doctrine\\DBAL\\Platforms\\AbstractPlatform"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -10978,7 +10978,7 @@
                     "name": "Doctrine\\DBAL\\Platforms\\PostgreSQLPlatform"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -11106,7 +11106,7 @@
                     "name": "Doctrine\\DBAL\\Platforms\\SQLitePlatform"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -11666,7 +11666,7 @@
                     "name": "Doctrine\\DBAL\\SQL\\Parser"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -11714,7 +11714,7 @@
                     "name": "Doctrine\\DBAL\\SQL\\Parser\\Visitor"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -14753,6 +14753,10 @@
         {
             "rust_target": "crates/dbal/src/error.rs",
             "reason": "erreurs du modèle des valeurs, sans source Doctrine (docs/moteur-rust.md § R2.1)"
+        },
+        {
+            "rust_target": "crates/dbal/src/identifier.rs",
+            "reason": "identifiant SQL validé, seule entrée du SQL généré par le DBAL, sans source Doctrine (docs/moteur-rust.md § R3.2)"
         },
         {
             "rust_target": "crates/dbal/src/pool.rs",

@@ -55,7 +55,9 @@ impl Statement {
         if let Some(position) = (1..=self.params.len()).find(|p| !self.params.contains_key(p)) {
             return Err(QueryError::MissingParameter { position });
         }
-        Ok(Query::new(self.dialect, self.sql.clone())
-            .with_params(self.params.values().cloned().collect()))
+        let query = Query::new(self.dialect, self.sql.clone())
+            .with_params(self.params.values().cloned().collect());
+        query.check_parameters()?;
+        Ok(query)
     }
 }

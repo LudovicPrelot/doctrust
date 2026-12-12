@@ -142,6 +142,14 @@ pub enum QueryError {
     InvalidPosition { position: usize },
     /// Position non liée alors qu'une position plus grande l'est.
     MissingParameter { position: usize },
+    /// Identifiant refusé pour la génération de SQL ; le nom n'est pas repris.
+    InvalidIdentifier,
+    /// Le SQL déclare `declared` paramètres, `bound` sont liés.
+    ParameterCount { declared: usize, bound: usize },
+    /// Position liée qu'aucun marqueur `$n` n'utilise (PostgreSQL).
+    UnusedParameter { position: usize },
+    /// Marqueur nommé, ou numéroté en SQLite : non pris en charge.
+    UnsupportedMarker,
 }
 
 impl fmt::Display for QueryError {
@@ -153,6 +161,14 @@ impl fmt::Display for QueryError {
             Self::MissingParameter { position } => {
                 ErrorMessage::QueryMissingParameter.write(f, &[position])
             }
+            Self::InvalidIdentifier => ErrorMessage::QueryInvalidIdentifier.write(f, &[]),
+            Self::ParameterCount { declared, bound } => {
+                ErrorMessage::QueryParameterCount.write(f, &[declared, bound])
+            }
+            Self::UnusedParameter { position } => {
+                ErrorMessage::QueryUnusedParameter.write(f, &[position])
+            }
+            Self::UnsupportedMarker => ErrorMessage::QueryUnsupportedMarker.write(f, &[]),
         }
     }
 }
@@ -171,6 +187,8 @@ pub enum Operation {
     Commit,
     Rollback,
     Savepoint,
+    /// Lecture de la clé générée par la dernière insertion de la session.
+    LastInsertId,
 }
 
 impl Operation {
@@ -186,6 +204,7 @@ impl Operation {
             Self::Commit => ErrorMessage::OperationCommit,
             Self::Rollback => ErrorMessage::OperationRollback,
             Self::Savepoint => ErrorMessage::OperationSavepoint,
+            Self::LastInsertId => ErrorMessage::OperationLastInsertId,
         }
     }
 }
@@ -216,6 +235,9 @@ pub enum DbErrorKind {
     Deadlock,
     /// Opération refusée dans l'état courant de la transaction.
     TransactionState,
+    /// Aucune clé générée à lire sur la session (Doctrine
+    /// `Driver\Exception\NoIdentityValue`).
+    NoIdentityValue,
 }
 
 impl DbErrorKind {
@@ -239,6 +261,7 @@ impl DbErrorKind {
             Self::SerializationFailure => ErrorMessage::KindSerializationFailure,
             Self::Deadlock => ErrorMessage::KindDeadlock,
             Self::TransactionState => ErrorMessage::KindTransactionState,
+            Self::NoIdentityValue => ErrorMessage::KindNoIdentityValue,
         }
     }
 }

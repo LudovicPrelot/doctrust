@@ -210,6 +210,18 @@ impl<C: Connector, T: Timer> Lease<'_, C, T> {
             None => Err(DbError::new(Operation::Query, DbErrorKind::Timeout)),
         }
     }
+
+    /// Clé générée par la dernière insertion de la session empruntée (§ R3.2). La
+    /// lecture passe par la même session que l'insertion ; abandonnée en cours, elle
+    /// laisse la session à remettre en état comme `exec`.
+    #[allow(non_snake_case)]
+    pub async fn lastInsertId(&mut self) -> Result<i64, DbError> {
+        let session = self.session.as_mut().expect("bail sans session");
+        self.tainted = true;
+        let outcome = session.lastInsertId().await;
+        self.tainted = false;
+        outcome
+    }
 }
 
 impl<C: Connector, T: Timer> Lease<'_, C, T> {

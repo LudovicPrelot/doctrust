@@ -71,6 +71,7 @@ catalogue! {
     OperationCommit => ("dbal.operation.commit", "validation de la transaction", 0),
     OperationRollback => ("dbal.operation.rollback", "annulation de la transaction", 0),
     OperationSavepoint => ("dbal.operation.savepoint", "point de sauvegarde", 0),
+    OperationLastInsertId => ("dbal.operation.last_insert_id", "lecture de la clé générée", 0),
     // Libellés des catégories portables.
     KindTimeout => ("dbal.kind.timeout", "délai dépassé", 0),
     KindDriver => ("dbal.kind.driver", "échec du pilote", 0),
@@ -80,6 +81,7 @@ catalogue! {
     KindSerializationFailure => ("dbal.kind.serialization_failure", "conflit de sérialisation", 0),
     KindDeadlock => ("dbal.kind.deadlock", "interblocage", 0),
     KindTransactionState => ("dbal.kind.transaction_state", "opération refusée dans l'état de la transaction", 0),
+    KindNoIdentityValue => ("dbal.kind.no_identity_value", "aucune clé générée sur cette session", 0),
     // Erreur d'opération : générique, puis ciblés.
     ErrorGeneric => ("dbal.error.generic", "%s : %s", 2),
     ErrorTransient => ("dbal.error.transient", "%s : %s ; la transaction entière peut être rejouée", 2),
@@ -111,6 +113,10 @@ catalogue! {
     // Requêtes mal formées.
     QueryInvalidPosition => ("dbal.query.invalid_position", "position de paramètre invalide : %s (à partir de 1)", 1),
     QueryMissingParameter => ("dbal.query.missing_parameter", "paramètre %s non lié", 1),
+    QueryInvalidIdentifier => ("dbal.query.invalid_identifier", "identifiant SQL invalide : vide, avec un caractère NUL ou de plus de 63 octets", 0),
+    QueryParameterCount => ("dbal.query.parameter_count", "marqueurs déclarés : %s, paramètres liés : %s", 2),
+    QueryUnusedParameter => ("dbal.query.unused_parameter", "paramètre %s lié mais absent du SQL", 1),
+    QueryUnsupportedMarker => ("dbal.query.unsupported_marker", "marqueur nommé ou numéroté non pris en charge", 0),
     // Pilotes.
     DriverWrongDialect => ("dbal.driver.wrong_dialect", "requête %s envoyée au pilote %s", 2),
     FetchUnknownStorage => ("dbal.fetch.unknown_storage", "colonne %s : classe de stockage %s inconnue", 2),

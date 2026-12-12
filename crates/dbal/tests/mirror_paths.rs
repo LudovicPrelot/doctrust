@@ -62,6 +62,54 @@ fn driver_connection_and_result_mirror_their_nested_paths() {
 }
 
 #[test]
+fn platforms_mirror_their_nested_paths() {
+    use doctrust_dbal::Platforms::{
+        AbstractPlatform as a, PostgreSQLPlatform as p, SQLitePlatform as s,
+    };
+    for (name, m) in [
+        (
+            "AbstractPlatform",
+            (a::SOURCE, a::MIRROR_FILE, a::MIRROR_MODULE),
+        ),
+        (
+            "PostgreSQLPlatform",
+            (p::SOURCE, p::MIRROR_FILE, p::MIRROR_MODULE),
+        ),
+        (
+            "SQLitePlatform",
+            (s::SOURCE, s::MIRROR_FILE, s::MIRROR_MODULE),
+        ),
+    ] {
+        assert_mirror(
+            "doctrine/dbal",
+            &format!("src/Platforms/{name}.php"),
+            m,
+            &format!("crates/dbal/src/Platforms/{name}.rs"),
+            &format!("doctrust_dbal::Platforms::{name}"),
+        );
+    }
+}
+
+#[test]
+fn sql_parser_and_visitor_mirror_their_nested_paths() {
+    use doctrust_dbal::SQL::Parser::{self as p, Visitor as v};
+    assert_mirror(
+        "doctrine/dbal",
+        "src/SQL/Parser.php",
+        (p::SOURCE, p::MIRROR_FILE, p::MIRROR_MODULE),
+        "crates/dbal/src/SQL/Parser.rs",
+        "doctrust_dbal::SQL::Parser",
+    );
+    assert_mirror(
+        "doctrine/dbal",
+        "src/SQL/Parser/Visitor.php",
+        (v::SOURCE, v::MIRROR_FILE, v::MIRROR_MODULE),
+        "crates/dbal/src/SQL/Parser/Visitor.rs",
+        "doctrust_dbal::SQL::Parser::Visitor",
+    );
+}
+
+#[test]
 fn result_mirrors_src_result_php() {
     use doctrust_dbal::Result as m;
     assert_mirror(

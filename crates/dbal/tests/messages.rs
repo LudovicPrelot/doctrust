@@ -9,7 +9,7 @@ use doctrust_dbal::{
 };
 use std::collections::HashSet;
 
-const OPERATIONS: [Operation; 9] = [
+const OPERATIONS: [Operation; 10] = [
     Operation::Acquire,
     Operation::Execute,
     Operation::Query,
@@ -19,9 +19,10 @@ const OPERATIONS: [Operation; 9] = [
     Operation::Commit,
     Operation::Rollback,
     Operation::Savepoint,
+    Operation::LastInsertId,
 ];
 
-const KINDS: [DbErrorKind; 8] = [
+const KINDS: [DbErrorKind; 9] = [
     DbErrorKind::Timeout,
     DbErrorKind::Driver,
     DbErrorKind::BoundExceeded,
@@ -30,10 +31,11 @@ const KINDS: [DbErrorKind; 8] = [
     DbErrorKind::SerializationFailure,
     DbErrorKind::Deadlock,
     DbErrorKind::TransactionState,
+    DbErrorKind::NoIdentityValue,
 ];
 
 /// Noms Debug qui ne doivent jamais apparaître dans un message affiché.
-const DEBUG_NAMES: [&str; 19] = [
+const DEBUG_NAMES: [&str; 21] = [
     "Acquire",
     "Execute",
     "Query",
@@ -51,6 +53,8 @@ const DEBUG_NAMES: [&str; 19] = [
     "SerializationFailure",
     "Deadlock",
     "TransactionState",
+    "LastInsertId",
+    "NoIdentityValue",
     "RolledBack",
     "Unknown",
 ];
@@ -113,6 +117,7 @@ fn operations_and_kinds_have_french_labels() {
             "validation de la transaction",
             "annulation de la transaction",
             "point de sauvegarde",
+            "lecture de la clé générée",
         ]
     );
     let kinds: Vec<String> = KINDS.iter().map(ToString::to_string).collect();
@@ -127,6 +132,7 @@ fn operations_and_kinds_have_french_labels() {
             "conflit de sérialisation",
             "interblocage",
             "opération refusée dans l'état de la transaction",
+            "aucune clé générée sur cette session",
         ]
     );
 }
