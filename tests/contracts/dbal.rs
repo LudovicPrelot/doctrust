@@ -49,6 +49,10 @@ const BOUND: usize = 100;
 /// Valeur liée synthétique qui ne doit apparaître dans aucun message d'erreur.
 const SENSITIVE: &str = "valeur-liee-synthetique";
 
+/// Clé synthétique des doublons : PostgreSQL la recopie dans son détail
+/// (`Key (id)=(…) already exists`), qui ne doit apparaître dans aucun message.
+const SENSITIVE_KEY: i64 = 917_331_029;
+
 /// Moteur soumis au contrat : un pilote et son environnement d'exécution.
 pub trait Engine {
     type Connector: Connector;
@@ -78,6 +82,10 @@ pub trait Engine {
 
     /// Connexions physiques ouvertes par ce connecteur.
     fn opened(&self, connector: &Self::Connector) -> usize;
+
+    /// Code moteur d'une clé primaire en double (code étendu SQLite, SQLSTATE
+    /// PostgreSQL), ou `None` si le pilote n'en rapporte pas.
+    fn duplicate_key_code(&self) -> Option<&'static str>;
 }
 
 type EnginePool<E> = Pool<<E as Engine>::Connector, <E as Engine>::Timer>;
@@ -151,6 +159,10 @@ async fn committed_ids<C: Connector, T: Timer>(pool: &Pool<C, T>, platform: Plat
 fn assert_redacted(error: &DbError) {
     let shown = format!("{error} {error:?}");
     assert!(!shown.contains(SENSITIVE), "valeur liée exposée : {shown}");
+    assert!(
+        !shown.contains(&SENSITIVE_KEY.to_string()),
+        "clé liée exposée : {shown}"
+    );
     assert!(!shown.contains("INSERT"), "SQL exposé : {shown}");
 }
 
@@ -284,6 +296,133 @@ pub fn empty_result_differs_from_null_row<E: Engine>(engine: &E) {
             .expect("une ligne, même si ses champs sont nuls");
         assert_eq!(row.values(), [Value::Null(ValueType::Text)]);
         assert!(matches!(nulls.fetchNumeric().await, Ok(None)));
+    });
+}
+
+/// Textes liés contenant quotes, marqueurs, commentaires et UTF-8 : chaque valeur
+/// liée se relit à l'identique. (Les marqueurs écrits dans les littéraux SQL relèvent
+/// des tests `dialect` de R3.2.)
+pub fn quoted_and_utf8_texts_round_trip<E: Engine>(engine: &E) {
+    const TEXTS: [&str; 6] = [
+        "l'apostrophe ''",
+        "\"doubles\" et \\ barre",
+        "-- ; /* */",
+        "$1 ? :nom @x",
+        "éàü 漢字 🦀",
+        "ligne\nà la ligne\ttabulée",
+    ];
+    let p = engine.platform();
+    let pool = pool(engine, 1);
+    engine.block_on(async {
+        let mut lease = pool.acquire().await.expect("emprunt");
+        for (id, text) in (1..).zip(TEXTS) {
+            lease
+                .exec(insert(p, id, text))
+                .await
+                .expect("insertion liée");
+        }
+        let result = lease.query(select_all(p)).await.expect("lecture");
+        let rows = result
+            .fetchAllNumeric(BOUND)
+            .await
+            .expect("lecture complète");
+        let labels: Vec<&Value> = rows
+            .iter()
+            .map(|row| row.get(1).expect("colonne label"))
+            .collect();
+        let expected: Vec<Value> = TEXTS.iter().map(|text| Value::from(*text)).collect();
+        assert_eq!(labels, expected.iter().collect::<Vec<_>>());
+    });
+}
+
+/// Une chaîne vide est une valeur : elle se relit vide, pas nulle.
+pub fn null_differs_from_empty_text<E: Engine>(engine: &E) {
+    let p = engine.platform();
+    let pool = pool(engine, 1);
+    engine.block_on(async {
+        let mut lease = pool.acquire().await.expect("emprunt");
+        lease.exec(insert(p, 1, "")).await.expect("insertion");
+        lease
+            .exec(insert(p, 2, None::<&str>))
+            .await
+            .expect("insertion");
+        let result = lease.query(select_all(p)).await.expect("lecture");
+        let rows = result
+            .fetchAllNumeric(BOUND)
+            .await
+            .expect("lecture complète");
+        assert_eq!(rows.len(), 2);
+        let empty = rows[0].get(1).expect("colonne label");
+        assert!(!empty.is_null(), "chaîne vide relue nulle");
+        assert_eq!(empty, &Value::from(""));
+        assert_eq!(rows[1].get(1), Ok(&Value::Null(ValueType::Text)));
+    });
+}
+
+// --- Erreurs de contrainte ------------------------------------------------------
+
+/// Une clé primaire en double est une violation de contrainte typée : opération,
+/// catégorie, code du moteur, sans valeur liée ni SQL, et sans relance.
+pub fn a_duplicate_key_is_a_typed_constraint_violation<E: Engine>(engine: &E) {
+    let p = engine.platform();
+    let pool = pool(engine, 1);
+    engine.block_on(async {
+        let mut lease = pool.acquire().await.expect("emprunt");
+        lease
+            .exec(insert(p, SENSITIVE_KEY, "un"))
+            .await
+            .expect("insertion");
+        let error = lease
+            .exec(insert(p, SENSITIVE_KEY, SENSITIVE))
+            .await
+            .expect_err("clé primaire en double");
+
+        assert_eq!(error.operation(), Operation::Execute);
+        assert_eq!(error.kind(), DbErrorKind::ConstraintViolation);
+        assert_eq!(error.code(), engine.duplicate_key_code());
+        if engine.duplicate_key_code().is_some() {
+            let fault = error.engine_fault().expect("cause du moteur");
+            assert_eq!(fault.platform(), p);
+        }
+        assert!(!error.is_transient(), "aucune relance à tenter");
+        assert_redacted(&error);
+    });
+}
+
+/// Hors transaction, une erreur d'intégrité au milieu d'un lot n'annule pas les
+/// écritures déjà faites et n'écrit rien elle-même ; la connexion continue le lot et
+/// une deuxième connexion lit le résultat.
+pub fn an_integrity_error_keeps_the_earlier_autocommit_write<E: Engine>(engine: &E) {
+    let p = engine.platform();
+    let pool = pool(engine, 2);
+    engine.block_on(async {
+        let mut writer = pool.acquire().await.expect("emprunt");
+        writer
+            .exec(insert(p, SENSITIVE_KEY, "première"))
+            .await
+            .expect("insertion");
+        let error = writer
+            .exec(insert(p, SENSITIVE_KEY, SENSITIVE))
+            .await
+            .expect_err("clé primaire en double");
+        assert_eq!(error.kind(), DbErrorKind::ConstraintViolation);
+        assert_redacted(&error);
+        writer
+            .exec(insert(p, 2, "suite du lot"))
+            .await
+            .expect("la connexion continue le lot");
+
+        assert_eq!(committed_ids(&pool, p).await, [2, SENSITIVE_KEY]);
+        let mut reader = pool.acquire().await.expect("deuxième emprunt");
+        let result = reader
+            .query(select_label(p, SENSITIVE_KEY))
+            .await
+            .expect("lecture");
+        let rows = result
+            .fetchAllNumeric(BOUND)
+            .await
+            .expect("lecture complète");
+        assert_eq!(rows[0].get(0), Ok(&Value::from("première")));
     });
 }
 
@@ -452,6 +591,43 @@ pub fn a_savepoint_rollback_keeps_the_outer_writes<E: Engine>(engine: &E) {
     });
 }
 
+/// Un échec dans un savepoint, suivi de son rollback : la transaction extérieure
+/// garde les écritures de l'appelant, continue et les valide.
+pub fn a_failed_savepoint_keeps_the_outer_writes<E: Engine>(engine: &E) {
+    let p = engine.platform();
+    let pool = pool(engine, 2);
+    engine.block_on(async {
+        let mut writer = pool.acquire().await.expect("emprunt");
+        let mut transaction = writer.begin(p).await.expect("begin");
+        transaction
+            .exec(insert(p, SENSITIVE_KEY, "extérieure"))
+            .await
+            .expect("insertion");
+        let mut inner = transaction.savepoint().await.expect("savepoint");
+        inner
+            .exec(insert(p, 2, "intérieure, annulée"))
+            .await
+            .expect("insertion dans le savepoint");
+        let failure = inner
+            .exec(insert(p, SENSITIVE_KEY, SENSITIVE))
+            .await
+            .expect_err("clé primaire en double");
+        let error = inner.rollback_after(failure).await;
+        assert_eq!(error.operation(), Operation::Execute);
+        assert_eq!(error.kind(), DbErrorKind::ConstraintViolation);
+        assert!(error.cleanup().is_none(), "rollback du savepoint confirmé");
+        assert_redacted(&error);
+
+        transaction
+            .exec(insert(p, 3, "après"))
+            .await
+            .expect("la transaction extérieure continue");
+        transaction.commit().await.expect("commit");
+        drop(writer);
+        assert_eq!(committed_ids(&pool, p).await, [3, SENSITIVE_KEY]);
+    });
+}
+
 /// Un échec SQL dans une transaction : l'appelant attend le rollback et reçoit
 /// l'erreur d'origine, lisible (opération, catégorie) sans valeur liée ; rien n'est
 /// écrit et la connexion reste utilisable.
@@ -524,32 +700,77 @@ pub fn a_commit_with_unknown_outcome_invalidates_the_session<E: Engine>(engine: 
 
 /// Déclare un test par scénario du contrat pour le moteur donné. Le fichier du
 /// contrat doit être le module `dbal` de la racine de la cible de test.
+///
+/// - `dbal_contract!(engine)` : `engine` implémente [`Engine`], évalué par test.
+/// - `dbal_contract!(optional engine, server_feature = "feature")` : moteur sur
+///   serveur. Hors de cette feature, chaque test est déclaré `#[ignore]` et s'annonce
+///   ignoré au lieu de passer à vide. `engine` est un `Option<E>`, dont le
+///   constructeur échoue explicitement, sous la feature, si le DSN manque.
+/// - `…, without_connection_loss = "raison"` : écart de capacité d'un moteur sans
+///   lien à perdre (SQLite embarqué) ; le scénario d'issue inconnue au `COMMIT` est
+///   déclaré `#[ignore]` avec cette raison, visible dans la sortie de `cargo test`.
 #[macro_export]
 macro_rules! dbal_contract {
-    ($engine:expr) => {
+    (@run (always $engine:expr) $scenario:ident) => {
+        $crate::dbal::$scenario(&$engine)
+    };
+    (@run (optional $engine:expr) $scenario:ident) => {
+        if let Some(engine) = $engine {
+            $crate::dbal::$scenario(&engine)
+        }
+    };
+    (@test $mode:tt (ungated) $scenario:ident $(#[$attr:meta])*) => {
+        #[test]
+        $(#[$attr])*
+        fn $scenario() {
+            $crate::dbal_contract!(@run $mode $scenario);
+        }
+    };
+    (@test $mode:tt (feature $feature:literal) $scenario:ident $(#[$attr:meta])*) => {
+        #[test]
+        #[cfg_attr(
+            not(feature = $feature),
+            ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+        )]
+        $(#[$attr])*
+        fn $scenario() {
+            $crate::dbal_contract!(@run $mode $scenario);
+        }
+    };
+    (@contract $mode:tt $gate:tt $(, $reason:literal)?) => {
         $crate::dbal_contract!(
-            @scenarios $engine;
+            @scenarios $mode $gate;
             columns_are_read_by_position,
             duplicate_names_are_ambiguous_by_name,
             typed_nulls_round_trip,
             integer_bounds_round_trip,
             empty_result_differs_from_null_row,
+            quoted_and_utf8_texts_round_trip,
+            null_differs_from_empty_text,
+            a_duplicate_key_is_a_typed_constraint_violation,
+            an_integrity_error_keeps_the_earlier_autocommit_write,
             the_stream_owns_its_connection_until_freed,
             a_slow_read_is_awaited,
             an_error_after_rows_is_terminal,
             an_interrupted_consumer_leaves_a_usable_connection,
             commit_publishes_and_rollback_discards,
             a_savepoint_rollback_keeps_the_outer_writes,
+            a_failed_savepoint_keeps_the_outer_writes,
             a_sql_failure_is_followed_by_rollback,
-            a_commit_with_unknown_outcome_invalidates_the_session,
+        );
+
+        $crate::dbal_contract!(
+            @test $mode $gate a_commit_with_unknown_outcome_invalidates_the_session
+            $(#[ignore = $reason])?
         );
     };
-    (@scenarios $engine:expr; $($scenario:ident),+ $(,)?) => {
-        $(
-            #[test]
-            fn $scenario() {
-                $crate::dbal::$scenario(&$engine);
-            }
-        )+
+    (@scenarios $mode:tt $gate:tt; $($scenario:ident),+ $(,)?) => {
+        $( $crate::dbal_contract!(@test $mode $gate $scenario); )+
+    };
+    (optional $engine:expr, server_feature = $feature:literal $(,)?) => {
+        $crate::dbal_contract!(@contract (optional $engine) (feature $feature));
+    };
+    ($engine:expr $(, without_connection_loss = $reason:literal)? $(,)?) => {
+        $crate::dbal_contract!(@contract (always $engine) (ungated) $(, $reason)?);
     };
 }

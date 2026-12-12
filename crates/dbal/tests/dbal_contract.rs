@@ -83,6 +83,11 @@ impl Engine for FakeEngine {
     fn opened(&self, connector: &FakeConnector) -> usize {
         connector.opened()
     }
+
+    /// Le faux pilote rend la catégorie sans cause du moteur.
+    fn duplicate_key_code(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 mod sqlite {
