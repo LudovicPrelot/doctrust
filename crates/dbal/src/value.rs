@@ -8,6 +8,9 @@
 //! pas constructible.
 
 use crate::decimal::Decimal;
+use crate::Platforms::AbstractPlatform::AbstractPlatform;
+use crate::Platforms::PostgreSQLPlatform::PostgreSQLPlatform;
+use crate::Platforms::SQLitePlatform::SQLitePlatform;
 use std::fmt;
 
 /// Type attendu d'une valeur, d'un paramètre ou d'une colonne.
@@ -45,6 +48,16 @@ impl fmt::Display for ValueType {
 pub enum Platform {
     Sqlite,
     Postgres,
+}
+
+impl Platform {
+    /// Dialecte du moteur : marqueurs, échappement, pagination et capacités (§ R3.2).
+    pub fn platform(self) -> &'static dyn AbstractPlatform {
+        match self {
+            Platform::Sqlite => &SQLitePlatform,
+            Platform::Postgres => &PostgreSQLPlatform,
+        }
+    }
 }
 
 impl fmt::Display for Platform {

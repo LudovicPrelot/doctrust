@@ -28,12 +28,31 @@ pub mod Driver {
 }
 
 #[allow(non_snake_case)]
+pub mod Platforms {
+    // lib.rs est un fichier mod-rs : les chemins se résolvent dans src/Platforms/.
+    #[path = "AbstractPlatform.rs"]
+    pub mod AbstractPlatform;
+    #[path = "PostgreSQLPlatform.rs"]
+    pub mod PostgreSQLPlatform;
+    #[path = "SQLitePlatform.rs"]
+    pub mod SQLitePlatform;
+}
+
+#[allow(non_snake_case)]
+pub mod SQL {
+    // lib.rs est un fichier mod-rs : les chemins se résolvent dans src/SQL/.
+    #[path = "Parser.rs"]
+    pub mod Parser;
+}
+
+#[allow(non_snake_case)]
 #[path = "Statement.rs"]
 pub mod Statement;
 
 pub mod conversion;
 pub mod decimal;
 pub mod error;
+pub mod identifier;
 pub mod message;
 pub mod pool;
 pub mod row;
@@ -45,6 +64,7 @@ pub use error::{
     ColumnError, CommitOutcome, ConversionError, ConversionErrorKind, DbError, DbErrorKind,
     EngineFault, Operation, QueryError,
 };
+pub use identifier::Identifier;
 pub use message::{Description, ErrorMessage, Param};
 pub use row::{Column, Row};
 pub use value::{Platform, Typed, Value, ValueType};

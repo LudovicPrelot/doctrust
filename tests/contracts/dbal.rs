@@ -91,12 +91,9 @@ fn pool<E: Engine>(engine: &E, size: usize) -> EnginePool<E> {
     )
 }
 
-/// Marqueur du paramètre `n` (à partir de 1) dans le dialecte.
+/// Marqueur du paramètre `n` (à partir de 1), rendu par la plateforme (§ R3.2).
 fn marker(platform: Platform, n: usize) -> String {
-    match platform {
-        Platform::Sqlite => "?".to_owned(),
-        Platform::Postgres => format!("${n}"),
-    }
+    platform.platform().placeholder(n)
 }
 
 fn insert(platform: Platform, id: i64, label: impl Into<Value>) -> Query {

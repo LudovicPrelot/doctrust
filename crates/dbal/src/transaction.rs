@@ -118,6 +118,12 @@ impl<'c, S: Recover> Transaction<'c, S> {
         self.session.query(query).await.map(DbalResult::new)
     }
 
+    /// Clé générée par la dernière insertion, lue dans la transaction.
+    #[allow(non_snake_case)]
+    pub async fn lastInsertId(&mut self) -> Result<i64, DbError> {
+        self.session.lastInsertId().await
+    }
+
     /// Valide la transaction (`COMMIT`) ou le savepoint (`RELEASE SAVEPOINT`), dont
     /// les écritures restent sous le contrôle de l'unité englobante. Refusé
     /// ([`DbErrorKind::TransactionState`]) si une unité imbriquée a été lâchée sans

@@ -8,6 +8,7 @@
 
 use doctrust_dbal::{
     ConversionError, DbError, DbErrorKind, EngineFault, ErrorMessage, Operation, Platform,
+    QueryError,
 };
 use std::fmt;
 
@@ -120,6 +121,12 @@ pub(crate) fn from_sqlx(operation: Operation, error: sqlx::Error) -> DbError {
 
 /// Conversion refusée par la matrice de R2 pendant `operation`.
 pub(crate) fn conversion(operation: Operation, error: ConversionError) -> DbError {
+    DbError::new(operation, DbErrorKind::Driver).with_source(error)
+}
+
+/// Marqueurs du SQL incohérents avec les paramètres liés, refusés avant exécution
+/// (docs/moteur-rust.md § R3.2).
+pub(crate) fn malformed(operation: Operation, error: QueryError) -> DbError {
     DbError::new(operation, DbErrorKind::Driver).with_source(error)
 }
 

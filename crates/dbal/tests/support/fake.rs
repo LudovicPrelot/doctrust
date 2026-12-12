@@ -93,6 +93,9 @@ pub struct FakeSession {
     pub broken: bool,
     /// Table `ledger_entry` partagée, si la session la porte.
     pub ledger: Option<Ledger>,
+    /// Clé de la dernière insertion de cette session ; 0 tant qu'il n'y en a pas
+    /// (comme `sqlite3_last_insert_rowid`).
+    pub last_insert_id: i64,
 }
 
 impl FakeSession {
@@ -217,7 +220,8 @@ impl FakeSession {
             if label.value_type() != ValueType::Text {
                 return Script::Fail(DbErrorKind::Driver);
             }
-            let id = Value::Integer(*id);
+            let key = *id;
+            let id = Value::Integer(key);
             if self.ledger_rows().iter().any(|row| row[0] == id) {
                 return Script::Fail(DbErrorKind::ConstraintViolation);
             }
@@ -226,6 +230,7 @@ impl FakeSession {
                 Some(frame) => frame.rows.push(row),
                 None => self.ledger.as_ref().unwrap().lock().unwrap().push(row),
             }
+            self.last_insert_id = key;
             return Script::Affected(1);
         }
         self.ledger_select(sql, params)
@@ -356,6 +361,16 @@ impl DriverConnection for FakeSession {
                 Err(DbError::new(Operation::Query, DbErrorKind::Driver))
             }
             Script::Fail(kind) => Err(DbError::new(Operation::Query, kind)),
+        })
+    }
+
+    fn lastInsertId(&mut self) -> impl Future<Output = std::result::Result<i64, DbError>> + Send {
+        ready(match self.last_insert_id {
+            0 => Err(DbError::new(
+                Operation::LastInsertId,
+                DbErrorKind::NoIdentityValue,
+            )),
+            key => Ok(key),
         })
     }
 }

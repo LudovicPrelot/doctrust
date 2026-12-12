@@ -175,6 +175,69 @@ impl DriverConnection for Connection {
             dirty,
         ))
     }
+
+    /// Repli Doctrine (`SELECT LASTVAL()`), sur cette même session : dernière valeur
+    /// produite par `nextval` dans la session, quelle que soit la table. Un trigger qui
+    /// tire une autre séquence la fausse ; `INSERT … RETURNING` reste le chemin
+    /// recommandé (docs/moteur-rust.md § R3.2). SQLSTATE `55000` (aucun `nextval` dans la
+    /// session) donne `NoIdentityValue`, comme Doctrine.
+    ///
+    /// Dans une transaction ouverte, un `LASTVAL()` en échec l'avorterait (SQLSTATE
+    /// `25P02` sur toute instruction suivante) : la lecture y est encadrée par le savepoint
+    /// `doctrust_last_insert_id`, annulé en cas d'échec puis relâché, de sorte que la
+    /// transaction de l'appelant reste utilisable. L'état est inconnu pendant l'opération
+    /// et redevient ouvert quand le nettoyage réussit.
+    async fn lastInsertId(&mut self) -> std::result::Result<i64, DbError> {
+        if self.transaction != TransactionState::Open {
+            return lastval(&mut self.connection).await;
+        }
+        self.transaction = TransactionState::Unknown;
+        control(&mut self.connection, "SAVEPOINT doctrust_last_insert_id").await?;
+        let value = lastval(&mut self.connection).await;
+        let mut cleanup = Ok(());
+        if value.is_err() {
+            cleanup = control(
+                &mut self.connection,
+                "ROLLBACK TO SAVEPOINT doctrust_last_insert_id",
+            )
+            .await;
+        }
+        if cleanup.is_ok() {
+            cleanup = control(
+                &mut self.connection,
+                "RELEASE SAVEPOINT doctrust_last_insert_id",
+            )
+            .await;
+        }
+        match (value, cleanup) {
+            (value, Ok(())) => {
+                self.transaction = TransactionState::Open;
+                value
+            }
+            (Ok(_), Err(cleanup)) => Err(cleanup),
+            (Err(error), Err(cleanup)) => Err(error.with_cleanup(cleanup)),
+        }
+    }
+}
+
+/// `SELECT LASTVAL()` sur la session ; `55000` donne `NoIdentityValue`.
+async fn lastval(connection: &mut PgConnection) -> std::result::Result<i64, DbError> {
+    sqlx::query_scalar::<_, i64>("SELECT LASTVAL()")
+        .fetch_one(connection)
+        .await
+        .map_err(error::last_insert_id)
+}
+
+/// Instruction de savepoint propre à `lastInsertId`.
+async fn control(
+    connection: &mut PgConnection,
+    sql: &'static str,
+) -> std::result::Result<(), DbError> {
+    sqlx::query(sql)
+        .execute(connection)
+        .await
+        .map(drop)
+        .map_err(|e| error::from_sqlx(Operation::LastInsertId, e))
 }
 
 impl Recover for Connection {

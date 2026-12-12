@@ -239,10 +239,12 @@
       "requires": [
         "R3.1"
       ],
-      "status": "todo",
+      "status": "done",
       "completion": "Capacités par moteur, déclarations de paramètres, clés générées et syntaxes couvertes par tests.",
-      "evidence": [],
-      "note": null
+      "evidence": [
+        "R3.2 (DOCT-22, sous-tâches DOCT-101 à 104) miroirs ported src/Platforms/{AbstractPlatform,SQLitePlatform,PostgreSQLPlatform}.rs (quoteIdentifier, quoteSingleIdentifier, modifyLimitQuery/doModifyLimitQuery, supportsSavepoints/ReleaseSavepoints/IdentityColumns/Sequences/Schemas ; ajouts placeholder, supports_returning, returning_clause) et src/SQL/Parser.rs + Parser/Visitor.rs (lexeur à la main : littéraux, identifiants, commentaires imbriqués PostgreSQL, chaînes E et dollar, tranches de tableau, marqueurs nommés SQLite y compris :1/$1/@1/#a) ; fichier propre identifier.rs (Identifier non vide, sans NUL, ≤ 63 octets) ; Query::check_parameters refuse avant exécution (ParameterCount, UnusedParameter, UnsupportedMarker dont $0) dans bind des deux pilotes et Statement::query ; Driver::Connection::lastInsertId relayé par Connection, Lease et Transaction, DbErrorKind::NoIdentityValue : SQLite sqlite3_last_insert_rowid sous lock_handle (2e bloc unsafe, SAFETY), PostgreSQL SELECT LASTVAL() (55000 → NoIdentityValue) encadré par un savepoint dans une transaction ouverte ; tests platforms 8, parameters 13, last_insert_id 4, dialect SQLite 9, dialect PostgreSQL 10 sur postgres:18.3-trixie (RETURNING, lastInsertId, deux sessions concurrentes 20 insertions chacune, lignes affectées, pagination exécutée, identifiant échappé avec guillemet et UTF-8, refus sans écriture, savepoint, séquence, identité, transaction poursuivie après un lastInsertId en échec) ; mutations : quoteSingleIdentifier sans doublement, check_parameters court-circuité, lastInsertId SQLite et PostgreSQL par MAX(id), LASTVAL sans savepoint (25P02), chacune détectée puis fichier restauré ; vérification : sh tools/ci/check.sh (fmt, clippy, test ok, 245 tests) run artifacts/R3.2/20261212T154719Z-349c614, PostgreSQL run artifacts/R3.2/20261212T154732Z-349c614 (URL par --env-file, absente des preuves), sh tools/compat/check-map.sh ok"
+      ],
+      "note": "Pilote PostgreSQL : RETURNING est le chemin recommandé, LASTVAL() un repli faussé par un trigger qui tire une autre séquence. Reportés : marqueurs nommés (non pris en charge, refusés), DDL et types des plateformes. Prochaine tâche : R3.3."
     },
     {
       "id": "R3.3",

@@ -10,8 +10,12 @@
 //! Sa forme de débogage ne montre ni le texte SQL ni les valeurs liées : seulement le
 //! dialecte, la longueur du SQL et le type de chaque paramètre.
 
+use crate::error::QueryError;
 use crate::row::Column;
 use crate::value::{Platform, Value, ValueType};
+use crate::SQL::Parser::Parser;
+use crate::SQL::Parser::Visitor::Visitor;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,6 +83,70 @@ impl Query {
     pub fn time_limit(&self) -> Option<Duration> {
         self.time_limit
     }
+
+    /// Contrôle avant exécution des marqueurs du SQL contre les paramètres liés
+    /// (docs/moteur-rust.md § R3.2). SQLite : autant de `?` que de paramètres.
+    /// PostgreSQL : le plus grand `$n` égale le nombre de paramètres et chaque position
+    /// apparaît. Les marqueurs nommés ou numérotés en SQLite sont refusés.
+    pub fn check_parameters(&self) -> Result<(), QueryError> {
+        let mut markers = Markers::default();
+        Parser::new(self.dialect).parse(&self.sql, &mut markers);
+        if markers.unsupported {
+            return Err(QueryError::UnsupportedMarker);
+        }
+        let bound = self.params.len();
+        match self.dialect {
+            Platform::Sqlite => {
+                if !markers.numbered.is_empty() {
+                    return Err(QueryError::UnsupportedMarker);
+                }
+                if markers.positional != bound {
+                    return Err(QueryError::ParameterCount {
+                        declared: markers.positional,
+                        bound,
+                    });
+                }
+            }
+            Platform::Postgres => {
+                // `$0` n'existe pas : PostgreSQL numérote à partir de 1.
+                if markers.numbered.contains(&0) {
+                    return Err(QueryError::UnsupportedMarker);
+                }
+                let declared = markers.numbered.last().copied().unwrap_or(0);
+                if declared != bound {
+                    return Err(QueryError::ParameterCount { declared, bound });
+                }
+                if let Some(position) = (1..=bound).find(|p| !markers.numbered.contains(p)) {
+                    return Err(QueryError::UnusedParameter { position });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Marqueurs relevés par le `Parser`.
+#[derive(Default)]
+struct Markers {
+    positional: usize,
+    numbered: BTreeSet<usize>,
+    unsupported: bool,
+}
+
+impl Visitor for Markers {
+    fn acceptPositionalParameter(&mut self, _sql: &str) {
+        self.positional += 1;
+    }
+
+    fn acceptNamedParameter(&mut self, _sql: &str) {
+        self.unsupported = true;
+    }
+
+    fn accept_numbered_parameter(&mut self, _sql: &str, n: usize) {
+        self.numbered.insert(n);
+    }
+
+    fn acceptOther(&mut self, _sql: &str) {}
 }
 
 impl fmt::Debug for Query {

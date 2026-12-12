@@ -1,8 +1,9 @@
 //! Miroir de `src/Driver/Connection.php` (doctrine/dbal @ 1b56fbfb22704712786fea81ff4bb156fcc6427e).
 //!
 //! Statut `pending` dans `contracts/compat/php/file-map.json` : `exec` et `query`
-//! gardent les noms Doctrine et portent une [`Query`] typée ; les autres méthodes
-//! restent à porter. Aucune parité n'est revendiquée.
+//! gardent les noms Doctrine et portent une [`Query`] typée ; `lastInsertId` (R3.2)
+//! rend un entier, la seule forme de clé générée prise en charge ; les autres
+//! méthodes restent à porter. Aucune parité n'est revendiquée.
 //!
 //! Contrat asynchrone des pilotes (docs/moteur-rust.md § R2.2). Une API asynchrone
 //! unique couvre l'exécution et la lecture : le client PostgreSQL peut céder la main
@@ -48,4 +49,9 @@ pub trait Connection: Send {
         &mut self,
         query: Query,
     ) -> impl Future<Output = std::result::Result<Self::Result<'_>, DbError>> + Send;
+
+    /// Clé générée par la dernière insertion de cette session, lue sur cette même
+    /// session (docs/moteur-rust.md § R3.2). Sans clé à lire :
+    /// [`DbErrorKind::NoIdentityValue`](crate::DbErrorKind::NoIdentityValue).
+    fn lastInsertId(&mut self) -> impl Future<Output = std::result::Result<i64, DbError>> + Send;
 }

@@ -74,6 +74,11 @@ impl<S: DriverConnection> Connection<S> {
         self.session.query(query).await.map(DbalResult::new)
     }
 
+    /// Clé générée par la dernière insertion, lue sur la même session.
+    pub async fn lastInsertId(&mut self) -> Result<i64, DbError> {
+        self.session.lastInsertId().await
+    }
+
     /// Session sous-jacente.
     pub fn session(&self) -> &S {
         &self.session

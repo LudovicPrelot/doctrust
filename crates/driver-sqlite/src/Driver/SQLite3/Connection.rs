@@ -16,6 +16,11 @@
 //! l'absence de transaction (`SQLITE_ERROR`) acceptée ; en SQLx 0.9.1 ce cas signifie un
 //! worker arrêté, ce `ROLLBACK` échoue aussi et la session est écartée. La connexion est
 //! enfin vérifiée (`ping`).
+//!
+//! Clé générée (docs/moteur-rust.md § R3.2) : `lastInsertId` lit
+//! `sqlite3_last_insert_rowid` au moteur, sous le verrou du handle et donc après les
+//! instructions déjà envoyées sur cette connexion, comme `lastInsertRowID()` en PHP.
+//! 0 (aucune insertion sur cette connexion) donne `NoIdentityValue`, comme Doctrine.
 
 use super::Result::Result as SqliteResult;
 use crate::bind::bind;
@@ -160,6 +165,23 @@ impl Connection {
             TransactionState::Open
         })
     }
+
+    /// Rowid de la dernière insertion réussie sur cette connexion, lu au moteur ; 0 si
+    /// aucune. Même file et même verrou que [`Self::engine_transaction_state`].
+    async fn engine_last_insert_rowid(&mut self) -> std::result::Result<i64, DbError> {
+        let mut handle = self
+            .connection
+            .lock_handle()
+            .await
+            .map_err(|e| error::from_sqlx(Operation::LastInsertId, e))?;
+        let raw = handle.as_raw_handle();
+        // SAFETY: `handle` garde le verrou de SQLx pendant l'appel : le worker ne fait
+        // aucun appel FFI sur ce `sqlite3`, qui reste ouvert et non nul tant que le verrou
+        // vit. `sqlite3_last_insert_rowid` ne fait que lire un champ de la connexion.
+        let rowid = unsafe { libsqlite3_sys::sqlite3_last_insert_rowid(raw.as_ptr()) };
+        drop(handle);
+        Ok(rowid)
+    }
 }
 
 /// Remise en état décidée d'après l'état lu au moteur.
@@ -221,6 +243,16 @@ impl DriverConnection for Connection {
             *row_buffer,
             dirty,
         ))
+    }
+
+    async fn lastInsertId(&mut self) -> std::result::Result<i64, DbError> {
+        match self.engine_last_insert_rowid().await? {
+            0 => Err(DbError::new(
+                Operation::LastInsertId,
+                DbErrorKind::NoIdentityValue,
+            )),
+            rowid => Ok(rowid),
+        }
     }
 }
 

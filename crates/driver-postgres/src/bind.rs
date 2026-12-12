@@ -37,6 +37,9 @@ pub(crate) fn bind(operation: Operation, query: &Query) -> Result<Bound, DbError
     if query.dialect() != Platform::Postgres {
         return Err(error::wrong_dialect(operation, query.dialect()));
     }
+    query
+        .check_parameters()
+        .map_err(|e| error::malformed(operation, e))?;
     let mut bound = sqlx::query(AssertSqlSafe(query.getSQL().to_owned()));
     for value in query.getParams() {
         let stored = conversion::bind(Platform::Postgres, value.value_type(), value)
