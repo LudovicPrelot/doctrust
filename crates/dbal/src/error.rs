@@ -150,6 +150,9 @@ pub enum QueryError {
     UnusedParameter { position: usize },
     /// Marqueur nommé, ou numéroté en SQLite : non pris en charge.
     UnsupportedMarker,
+    /// Plus de paramètres liés que le protocole du moteur n'en transporte
+    /// (PostgreSQL : 65535).
+    TooManyParameters { bound: usize, limit: usize },
 }
 
 impl fmt::Display for QueryError {
@@ -169,6 +172,9 @@ impl fmt::Display for QueryError {
                 ErrorMessage::QueryUnusedParameter.write(f, &[position])
             }
             Self::UnsupportedMarker => ErrorMessage::QueryUnsupportedMarker.write(f, &[]),
+            Self::TooManyParameters { bound, limit } => {
+                ErrorMessage::QueryTooManyParameters.write(f, &[bound, limit])
+            }
         }
     }
 }

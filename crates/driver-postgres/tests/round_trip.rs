@@ -383,24 +383,6 @@ async fn the_test_role_is_unprivileged_and_the_dsn_hidden() {
     .await;
 }
 
-/// Décimal (`NUMERIC`) : refusé avant exécution tant que R3.3 ne l'a pas relié.
-#[tokio::test]
-async fn decimals_are_refused_before_execution_for_now() {
-    in_schema(|url, schema| async move {
-        let pool = pool(&url, &schema, 1);
-        let mut lease = pool.acquire().await.expect("acquire");
-        let amount = doctrust_dbal::Decimal::parse("12.50", 10, 2).expect("décimal");
-        let query = Query::new(P, "SELECT $1").with_params(vec![Value::from(amount)]);
-        let error = lease.exec(query).await.expect_err("non relié");
-        assert_eq!(error.kind(), DbErrorKind::Driver);
-        lease
-            .exec(insert(1, "session intacte"))
-            .await
-            .expect("insert");
-    })
-    .await;
-}
-
 /// Sonde un futur une seule fois puis le lâche, comme un délai ou un `select!`.
 fn poll_once<F: Future>(future: F) {
     let mut future = std::pin::pin!(future);

@@ -24,6 +24,7 @@ pub mod Driver {
 mod bind;
 mod decode;
 pub mod error;
+mod numeric;
 pub mod timer;
 
 pub use timer::TokioTimer;

@@ -3,11 +3,12 @@
 //!
 //! Chaque paramètre passe d'abord par la matrice de R2 (`conversion::bind`), qui le
 //! refuse avant toute exécution. Un `NULL` est lié avec le type PostgreSQL de son type
-//! attendu (`BOOL`, `INT8`, `FLOAT8`, `TEXT`, `BYTEA`) : le serveur ne sait pas inférer
-//! celui d'un paramètre seul. Le décimal (`NUMERIC`) n'est pas encore relié à SQLx :
-//! il est refusé avant exécution (`Unsupported`) jusqu'à R3.3.
+//! attendu (`BOOL`, `INT8`, `FLOAT8`, `TEXT`, `BYTEA`, `NUMERIC`) : le serveur ne sait
+//! pas inférer celui d'un paramètre seul. Le décimal est lié en `NUMERIC` par
+//! [`Numeric`], sans perte (docs/moteur-rust.md § R3.3).
 
 use crate::error;
+use crate::numeric::Numeric;
 use doctrust_dbal::conversion;
 use doctrust_dbal::Query::Query;
 use doctrust_dbal::{
@@ -50,13 +51,14 @@ pub(crate) fn bind(operation: Operation, query: &Query) -> Result<Bound, DbError
             Value::Null(ValueType::Float) => bound.bind(None::<f64>),
             Value::Null(ValueType::Text) => bound.bind(None::<String>),
             Value::Null(ValueType::Bytes) => bound.bind(None::<Vec<u8>>),
+            Value::Null(ValueType::Decimal { .. }) => bound.bind(None::<Numeric>),
             Value::Null(other) => return Err(unsupported(operation, other)),
             Value::Boolean(b) => bound.bind(b),
             Value::Integer(n) => bound.bind(n),
             Value::Float(f) => bound.bind(f),
             Value::Text(text) => bound.bind(text),
             Value::Bytes(bytes) => bound.bind(bytes),
-            Value::Decimal(decimal) => return Err(unsupported(operation, decimal.value_type())),
+            Value::Decimal(decimal) => bound.bind(Numeric(decimal)),
         };
     }
     Ok(bound)

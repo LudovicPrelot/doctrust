@@ -191,3 +191,34 @@ fn postgres_nested_comments_hide_their_markers() {
 fn a_dollar_inside_a_sqlite_identifier_is_not_a_marker() {
     assert!(markers(Platform::Sqlite, "SELECT a$b FROM t").is_empty());
 }
+
+/// PostgreSQL : le message `Bind` porte au plus 65535 paramètres. Au-delà, refus avant
+/// exécution ; SQLite laisse sa limite, propre à sa compilation, au moteur.
+#[test]
+fn postgres_refuses_more_parameters_than_bind_carries() {
+    let numbered = |n: usize| {
+        (1..=n)
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let limit = Query::POSTGRES_PARAMETER_LIMIT;
+    assert_eq!(limit, 65535);
+    let sql = format!("SELECT {}", numbered(limit));
+    assert_eq!(check(Platform::Postgres, &sql, limit), Ok(()));
+    let sql = format!("SELECT {}", numbered(limit + 1));
+    let error = check(Platform::Postgres, &sql, limit + 1).expect_err("au-delà de la limite");
+    assert_eq!(
+        error,
+        QueryError::TooManyParameters {
+            bound: limit + 1,
+            limit
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "paramètres liés : 65536, au plus 65535 pour ce moteur : découper la requête"
+    );
+    let sql = format!("SELECT {}", vec!["?"; limit + 1].join(","));
+    assert_eq!(check(Platform::Sqlite, &sql, limit + 1), Ok(()));
+}
