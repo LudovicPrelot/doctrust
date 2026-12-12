@@ -202,6 +202,7 @@ version = "0.1.0"
 dependencies = [
  "doctrust-dbal",
  "futures-core",
+ "libsqlite3-sys",
  "sqlx",
  "tokio",
 ]

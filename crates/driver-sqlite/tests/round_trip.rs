@@ -4,10 +4,12 @@
 //! Données synthétiques, table `ledger_entry` du jeu `ledger-v1`.
 
 use doctrust_dbal::pool::{Pool, Recover};
+use doctrust_dbal::Driver::Connection::Connection as _;
 use doctrust_dbal::Query::Query;
 use doctrust_dbal::{
     Column, DbErrorKind, ErrorMessage, Operation, Platform, Row, Value, ValueType,
 };
+use doctrust_driver_sqlite::Driver::SQLite3::Connection::TransactionState;
 use doctrust_driver_sqlite::Driver::SQLite3::Driver::Driver;
 use doctrust_driver_sqlite::TokioTimer;
 use std::num::NonZeroUsize;
@@ -204,6 +206,12 @@ async fn a_dropped_transaction_is_rolled_back_by_the_pool() {
     let mut again = lease.begin(P).await.expect("nouvelle transaction possible");
     again.exec(insert(2, "reprise")).await.expect("insert");
     again.commit().await.expect("commit");
+    drop(lease);
+    assert_eq!(
+        pool.connector().opened(),
+        1,
+        "transaction annulée sur la même connexion, pas écartée"
+    );
 }
 
 /// Les clés étrangères sont actives sur chaque connexion, et leur violation est une
@@ -364,6 +372,95 @@ fn poll_once<F: std::future::Future>(future: F) {
     let _ = future
         .as_mut()
         .poll(&mut std::task::Context::from_waker(waker));
+}
+
+/// Session SQLite ouverte hors pool, sur une base en mémoire portant `ledger_entry`.
+async fn session() -> doctrust_driver_sqlite::Driver::SQLite3::Connection::Connection {
+    let mut session = Driver::memory().connect().await.expect("connexion");
+    session.exec(Query::new(P, LEDGER)).await.expect("schéma");
+    session
+}
+
+/// L'état lu au moteur prime sur l'état supposé : un savepoint hors transaction rend
+/// l'état suivi inconnu, mais SQLite a bien ouvert une transaction, que la remise en
+/// état annule.
+#[tokio::test]
+async fn reset_rolls_back_the_transaction_the_engine_reports() {
+    let mut session = session().await;
+    session
+        .exec(Query::new(P, "SAVEPOINT sp1"))
+        .await
+        .expect("savepoint");
+    assert_eq!(session.transaction_state(), TransactionState::Unknown);
+    assert_eq!(
+        session
+            .engine_transaction_state(Operation::Execute)
+            .await
+            .expect("état lu"),
+        TransactionState::Open,
+        "SQLite a ouvert une transaction"
+    );
+    session.exec(insert(1, "annulée")).await.expect("insert");
+
+    session.reset().await.expect("remise en état");
+
+    assert_eq!(session.transaction_state(), TransactionState::Closed);
+    assert_eq!(
+        session
+            .engine_transaction_state(Operation::Execute)
+            .await
+            .expect("état lu"),
+        TransactionState::Closed
+    );
+    session
+        .exec(insert(1, "reprise"))
+        .await
+        .expect("la ligne annulée a disparu");
+}
+
+/// Un `COMMIT` en échec rend l'état suivi inconnu alors que le moteur est en
+/// autocommit : la remise en état le constate et garde la connexion.
+#[tokio::test]
+async fn reset_reads_autocommit_after_a_failed_commit() {
+    let mut session = session().await;
+    session
+        .exec(Query::new(P, "COMMIT"))
+        .await
+        .expect_err("aucune transaction à valider");
+    assert_eq!(session.transaction_state(), TransactionState::Unknown);
+    assert!(session.needs_reset());
+    assert_eq!(
+        session
+            .engine_transaction_state(Operation::Execute)
+            .await
+            .expect("état lu"),
+        TransactionState::Closed
+    );
+
+    session.reset().await.expect("remise en état");
+
+    assert!(!session.needs_reset());
+    assert_eq!(session.transaction_state(), TransactionState::Closed);
+}
+
+/// Par le pool, la session dont le `COMMIT` a échoué est remise en état, pas remplacée.
+#[tokio::test]
+async fn the_pool_keeps_a_session_after_a_failed_commit() {
+    let pool = pool(Driver::memory(), 1);
+    let mut lease = pool.acquire().await.expect("acquire");
+    lease
+        .exec(Query::new(P, "COMMIT"))
+        .await
+        .expect_err("aucune transaction à valider");
+    drop(lease);
+    let lease = pool.acquire().await.expect("acquire après remise en état");
+    assert!(!lease.session().needs_reset());
+    drop(lease);
+    assert_eq!(
+        pool.connector().opened(),
+        1,
+        "remise en état, pas remplacement"
+    );
 }
 
 /// Un `BEGIN` lâché en cours d'attente laisse l'état inconnu : la remise en état

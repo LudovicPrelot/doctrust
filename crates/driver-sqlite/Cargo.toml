@@ -9,6 +9,9 @@ description = "Adaptateur SQLite du DBAL Doctrust sur SQLx (docs/moteur-rust.md 
 [dependencies]
 doctrust-dbal = { path = "../dbal" }
 futures-core = { version = "0.3", default-features = false }
+# Version exacte de celle que lie sqlx-sqlite 0.9.1 : un seul SQLite, et le type
+# `sqlite3` de `LockedSqliteHandle::as_raw_handle` (semver-exempt) reste le même.
+libsqlite3-sys = { version = "=0.40.0", default-features = false }
 sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", default-features = false, features = ["rt", "time"] }
 

@@ -12,6 +12,11 @@
 //! non clos la signale ; la remise en état envoie alors `ROLLBACK` et vérifie la
 //! connexion (`ping`). Hors transaction, PostgreSQL répond à ce
 //! `ROLLBACK` par un simple avertissement.
+//!
+//! Contrairement à SQLite (DOCT-100), l'état n'est pas lu au moteur : SQLx 0.9.1 garde
+//! privé l'état de transaction de `ReadyForQuery` (`in_transaction` est `pub(crate)`), et
+//! `is_in_transaction` ne voit que les transactions ouvertes par SQLx. Le `ROLLBACK`
+//! reste donc systématique (docs/moteur-rust.md § R3.1).
 
 use super::Result::Result as PgResult;
 use crate::bind::bind;
