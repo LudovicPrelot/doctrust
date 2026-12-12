@@ -17,6 +17,21 @@
 //! privé l'état de transaction de `ReadyForQuery` (`in_transaction` est `pub(crate)`), et
 //! `is_in_transaction` ne voit que les transactions ouvertes par SQLx. Le `ROLLBACK`
 //! reste donc systématique (docs/moteur-rust.md § R3.1).
+//!
+//! Annulation côté serveur (docs/moteur-rust.md § R3.3, DOCT-106) : une instruction
+//! lâchée (délai dépassé pendant `exec`, flux libéré avant sa fin) continuerait sur le
+//! serveur, et SQLx en attendrait la fin avant tout autre échange. La remise en état
+//! l'annule d'abord par `pg_cancel_backend`, depuis une connexion annexe ouverte avec les
+//! mêmes options et sous le même rôle (aucun privilège requis), puis lit la réponse
+//! qu'elle laisse. Courses résiduelles, toutes pessimistes : une instruction lâchée avant
+//! même son envoi part au premier échange suivant, après l'annulation, qu'elle ne voit
+//! pas, et la remise en état l'attend (borne : délai d'acquisition du pool) ; une
+//! annulation qui tomberait sur l'échange suivant fait échouer la remise en état, et le
+//! pool écarte la session. La connexion annexe occupe un emplacement de
+//! `max_connections` et paie une authentification : sur un serveur saturé, l'annulation
+//! échoue et la session est écartée puis rouverte. Le pid visé est celui d'une session
+//! dont la socket est encore ouverte, donc vivante : il ne peut pas désigner un autre
+//! client.
 
 use super::Result::Result as PgResult;
 use crate::bind::bind;
@@ -24,9 +39,12 @@ use crate::error;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{DbError, Operation};
-use sqlx::postgres::PgConnection;
+use doctrust_dbal::{DbError, DbErrorKind, Operation};
+use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::Connection as _;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// Chemin de la source PHP dans son paquet.
 pub const SOURCE: &str = "src/Driver/PgSQL/Connection.php";
@@ -115,8 +133,12 @@ impl Control {
 #[derive(Debug)]
 pub struct Connection {
     connection: PgConnection,
-    /// Flux abandonné avant sa fin ou session invalidée : à remettre en état.
+    /// Session invalidée (transaction lâchée) : à remettre en état.
     dirty: bool,
+    /// Instruction lâchée (futur d'`exec` abandonné, flux libéré avant sa fin) : elle
+    /// peut tourner encore sur le serveur, la remise en état l'annule d'abord.
+    abandoned: bool,
+    canceller: Canceller,
     transaction: TransactionState,
 }
 
@@ -124,18 +146,89 @@ pub struct Connection {
 /// demande. Le tampon de réception de SQLx (octets du protocole) s'y ajoute.
 pub const ROW_BUFFER: usize = 1;
 
+/// Annulation de la requête en cours d'une session depuis une connexion annexe
+/// (`pg_cancel_backend`), ouverte avec les options de la session et sous son rôle.
+/// SQLx 0.9.1 garde privée la clé du `CancelRequest` du protocole (`process_id`,
+/// `secret_key`).
+pub(crate) struct Canceller {
+    options: Arc<PgConnectOptions>,
+    /// `pg_backend_pid()` de la session, lu à l'ouverture.
+    pid: i32,
+    connect_timeout: Duration,
+}
+
+/// Ni utilisateur ni mot de passe : seul le processus serveur visé.
+impl fmt::Debug for Canceller {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Canceller").field("pid", &self.pid).finish()
+    }
+}
+
+impl Canceller {
+    /// Demande l'annulation de la requête en cours du processus serveur. Un processus
+    /// inactif l'ignore. Une connexion annexe impossible, ou une demande refusée
+    /// (`false`), échoue : le pool écarte la session plutôt que d'attendre sa requête.
+    async fn cancel(&self) -> std::result::Result<(), DbError> {
+        let opening = PgConnection::connect_with(&self.options);
+        let mut side = tokio::time::timeout(self.connect_timeout, opening)
+            .await
+            .map_err(|_| DbError::new(Operation::Reset, DbErrorKind::Timeout))?
+            .map_err(|e| error::from_sqlx(Operation::Reset, e))?;
+        let sent = sqlx::query_scalar::<_, bool>("SELECT pg_cancel_backend($1)")
+            .bind(self.pid)
+            .fetch_one(&mut side)
+            .await;
+        // La connexion annexe ne sert qu'à cette demande ; sa fermeture est sans enjeu.
+        let _ = side.close().await;
+        if sent.map_err(|e| error::from_sqlx(Operation::Reset, e))? {
+            Ok(())
+        } else {
+            Err(DbError::new(Operation::Reset, DbErrorKind::Driver))
+        }
+    }
+}
+
 impl Connection {
-    pub(crate) fn new(connection: PgConnection) -> Self {
-        Self {
+    /// Session sur une connexion ouverte : lit son processus serveur, cible des
+    /// annulations. Une erreur porte l'opération `Acquire`.
+    pub(crate) async fn open(
+        mut connection: PgConnection,
+        options: Arc<PgConnectOptions>,
+        connect_timeout: Duration,
+    ) -> std::result::Result<Self, DbError> {
+        let pid = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
+            .fetch_one(&mut connection)
+            .await
+            .map_err(|e| error::from_sqlx(Operation::Acquire, e))?;
+        Ok(Self {
             connection,
             dirty: false,
+            abandoned: false,
+            canceller: Canceller {
+                options,
+                pid,
+                connect_timeout,
+            },
             transaction: TransactionState::Closed,
-        }
+        })
     }
 
     /// État de la transaction suivi par la session.
     pub fn transaction_state(&self) -> TransactionState {
         self.transaction
+    }
+
+    /// Annule l'instruction lâchée, puis lit la réponse qu'elle laisse sur la
+    /// connexion. SQLx rend l'erreur de la requête annulée (`57014`), ou celle d'une
+    /// requête terminée en échec, au premier échange suivant : une erreur du serveur
+    /// est donc tolérée une fois, et l'échange suivant (`ROLLBACK`, `ping`) part
+    /// d'une connexion prête. Une erreur de transport échoue.
+    async fn cancel_abandoned(&mut self) -> std::result::Result<(), DbError> {
+        self.canceller.cancel().await?;
+        match self.connection.ping().await {
+            Ok(()) | Err(sqlx::Error::Database(_)) => Ok(()),
+            Err(e) => Err(error::from_sqlx(Operation::Reset, e)),
+        }
     }
 }
 
@@ -151,11 +244,15 @@ impl DriverConnection for Connection {
         if control != Control::Other {
             self.transaction = TransactionState::Unknown;
         }
+        // Levé tant que l'instruction est en vol : un futur lâché (délai dépassé) le
+        // laisse levé, et la remise en état annule l'instruction côté serveur.
+        self.abandoned = true;
         let outcome = bound
             .execute(&mut self.connection)
             .await
             .map(|done| done.rows_affected())
             .map_err(|e| error::from_sqlx(Operation::Execute, e));
+        self.abandoned = false;
         self.transaction = control.after(before, outcome.is_ok());
         outcome
     }
@@ -166,13 +263,15 @@ impl DriverConnection for Connection {
         // Emprunts disjoints pour toute la durée du flux : la connexion pour les
         // lignes, le drapeau pour signaler un abandon.
         let Self {
-            connection, dirty, ..
+            connection,
+            abandoned,
+            ..
         } = self;
         Ok(PgResult::new(
             bound.fetch(connection),
             expected,
             ROW_BUFFER,
-            dirty,
+            abandoned,
         ))
     }
 
@@ -242,10 +341,13 @@ async fn control(
 
 impl Recover for Connection {
     fn needs_reset(&self) -> bool {
-        self.dirty || self.transaction != TransactionState::Closed
+        self.dirty || self.abandoned || self.transaction != TransactionState::Closed
     }
 
     async fn reset(&mut self) -> std::result::Result<(), DbError> {
+        if self.abandoned {
+            self.cancel_abandoned().await?;
+        }
         if self.needs_reset() {
             let rollback = sqlx::query("ROLLBACK").execute(&mut self.connection).await;
             // Hors transaction, PostgreSQL répond par un avertissement, pas une erreur.
@@ -257,6 +359,7 @@ impl Recover for Connection {
             .await
             .map_err(|e| error::from_sqlx(Operation::Reset, e))?;
         self.dirty = false;
+        self.abandoned = false;
         Ok(())
     }
 

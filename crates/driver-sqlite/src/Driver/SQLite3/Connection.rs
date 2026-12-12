@@ -17,6 +17,16 @@
 //! worker arrêté, ce `ROLLBACK` échoue aussi et la session est écartée. La connexion est
 //! enfin vérifiée (`ping`).
 //!
+//! Annulation côté moteur (docs/moteur-rust.md § R3.3, DOCT-106) : une instruction lâchée
+//! (délai dépassé pendant `exec`, flux libéré avant sa fin) continuerait dans le fil de
+//! SQLx, et la remise en état l'attendrait. Chaque connexion porte donc un rappel de
+//! progression (`sqlite3_progress_handler` par l'API de SQLx, installé à l'ouverture sous
+//! le verrou du handle, sans bloc unsafe) qui ne lit qu'un drapeau atomique. La remise en
+//! état lève ce drapeau, obtient le verrou du handle, ce qui n'arrive qu'une fois
+//! l'instruction interrompue (`SQLITE_INTERRUPT`) terminée, puis le rabaisse sous ce verrou
+//! avant toute autre instruction. `sqlite3_interrupt` ne convient pas : sous le verrou,
+//! plus rien ne s'exécute ; hors du verrou, le handle pourrait être fermé par le fil.
+//!
 //! Clé générée (docs/moteur-rust.md § R3.2) : `lastInsertId` lit
 //! `sqlite3_last_insert_rowid` au moteur, sous le verrou du handle et donc après les
 //! instructions déjà envoyées sur cette connexion, comme `lastInsertRowID()` en PHP.
@@ -31,6 +41,15 @@ use doctrust_dbal::Query::Query;
 use doctrust_dbal::{DbError, DbErrorKind, Operation};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// Instructions de la machine virtuelle SQLite entre deux lectures du drapeau
+/// d'interruption : une lecture atomique toutes les mille, soit bien moins d'une
+/// milliseconde entre la demande et l'arrêt d'une instruction qui calcule. Pendant
+/// l'attente d'un verrou (`busy_timeout`), le rappel n'est pas appelé : l'instruction
+/// s'arrête au plus tard au terme de cette attente.
+pub const INTERRUPT_CHECK_OPS: i32 = 1000;
 
 /// Chemin de la source PHP dans son paquet.
 pub const SOURCE: &str = "src/Driver/SQLite3/Connection.php";
@@ -120,19 +139,57 @@ impl Control {
 pub struct Connection {
     connection: SqliteConnection,
     row_buffer: usize,
-    /// Flux abandonné avant sa fin ou session invalidée : à remettre en état.
+    /// Session invalidée (transaction lâchée) : à remettre en état.
     dirty: bool,
+    /// Instruction lâchée (futur d'`exec` abandonné, flux libéré avant sa fin) : elle
+    /// peut tourner encore dans le moteur, la remise en état l'interrompt d'abord.
+    abandoned: bool,
+    /// Drapeau lu par le rappel de progression : levé, il interrompt l'instruction.
+    interrupt: Arc<AtomicBool>,
     transaction: TransactionState,
 }
 
 impl Connection {
-    pub(crate) fn new(connection: SqliteConnection, row_buffer: usize) -> Self {
-        Self {
+    /// Session sur une connexion ouverte : installe le rappel de progression qui
+    /// interrompt une instruction lâchée. Une erreur (fil de SQLx arrêté) porte
+    /// l'opération `Acquire`.
+    pub(crate) async fn open(
+        mut connection: SqliteConnection,
+        row_buffer: usize,
+    ) -> std::result::Result<Self, DbError> {
+        let interrupt = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&interrupt);
+        let mut handle = connection
+            .lock_handle()
+            .await
+            .map_err(|e| error::from_sqlx(Operation::Acquire, e))?;
+        // Signal seul : le rappel ne fait que lire le drapeau, `false` interrompt.
+        handle.set_progress_handler(INTERRUPT_CHECK_OPS, move || !flag.load(Ordering::Acquire));
+        drop(handle);
+        Ok(Self {
             connection,
             row_buffer,
             dirty: false,
+            abandoned: false,
+            interrupt,
             transaction: TransactionState::Closed,
-        }
+        })
+    }
+
+    /// Interrompt l'instruction lâchée, si le moteur l'exécute encore. Le verrou du
+    /// handle n'est obtenu qu'après la fin de cette instruction, dans la file du fil de
+    /// SQLx ; le drapeau est rabaissé sous ce verrou, avant toute autre instruction.
+    /// Abandonnée en cours (futur lâché pendant l'attente du verrou), l'interruption
+    /// rabaisse quand même le drapeau, par sa garde : au pire l'instruction lâchée
+    /// n'est pas interrompue, mais aucune instruction suivante ne l'est à tort.
+    /// `abandoned` reste levé jusqu'à la fin de la remise en état, qui la reprend.
+    async fn interrupt_abandoned(&mut self) -> std::result::Result<(), DbError> {
+        let lowered = Lowered(Arc::clone(&self.interrupt));
+        self.interrupt.store(true, Ordering::Release);
+        let handle = self.connection.lock_handle().await;
+        drop(lowered);
+        drop(handle.map_err(|e| error::from_sqlx(Operation::Reset, e))?);
+        Ok(())
     }
 
     /// État de la transaction suivi par la session.
@@ -184,6 +241,16 @@ impl Connection {
     }
 }
 
+/// Garde qui rabaisse le drapeau d'interruption à sa destruction : après le verrou
+/// obtenu, ou si le futur de la remise en état est lâché avant.
+struct Lowered(Arc<AtomicBool>);
+
+impl Drop for Lowered {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// Remise en état décidée d'après l'état lu au moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResetAction {
@@ -217,11 +284,15 @@ impl DriverConnection for Connection {
         if control != Control::Other {
             self.transaction = TransactionState::Unknown;
         }
+        // Levé tant que l'instruction est en vol : un futur lâché (délai dépassé) le
+        // laisse levé, et la remise en état interrompt l'instruction.
+        self.abandoned = true;
         let outcome = bound
             .execute(&mut self.connection)
             .await
             .map(|done| done.rows_affected())
             .map_err(|e| error::from_sqlx(Operation::Execute, e));
+        self.abandoned = false;
         self.transaction = control.after(before, outcome.is_ok());
         outcome
     }
@@ -234,14 +305,14 @@ impl DriverConnection for Connection {
         let Self {
             connection,
             row_buffer,
-            dirty,
+            abandoned,
             ..
         } = self;
         Ok(SqliteResult::new(
             bound.fetch(connection),
             expected,
             *row_buffer,
-            dirty,
+            abandoned,
         ))
     }
 
@@ -258,10 +329,13 @@ impl DriverConnection for Connection {
 
 impl Recover for Connection {
     fn needs_reset(&self) -> bool {
-        self.dirty || self.transaction != TransactionState::Closed
+        self.dirty || self.abandoned || self.transaction != TransactionState::Closed
     }
 
     async fn reset(&mut self) -> std::result::Result<(), DbError> {
+        if self.abandoned {
+            self.interrupt_abandoned().await?;
+        }
         if self.needs_reset() {
             let engine = self.engine_transaction_state(Operation::Reset).await.ok();
             match ResetAction::of(engine) {
@@ -303,6 +377,7 @@ impl Recover for Connection {
             .await
             .map_err(|e| error::from_sqlx(Operation::Reset, e))?;
         self.dirty = false;
+        self.abandoned = false;
         Ok(())
     }
 
