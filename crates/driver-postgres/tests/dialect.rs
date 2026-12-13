@@ -176,6 +176,10 @@ fn the_schema_is_the_commerce_v1_dataset() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn returning_gives_the_generated_key() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -189,6 +193,10 @@ async fn returning_gives_the_generated_key() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn last_insert_id_falls_back_to_lastval_on_the_same_session() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -215,6 +223,10 @@ async fn last_insert_id_falls_back_to_lastval_on_the_same_session() {
 /// La clé lue est celle de la session, pas la dernière de la base : deux sessions
 /// insèrent en alternance, puis en parallèle.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn each_concurrent_session_reads_its_own_key() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 2);
@@ -254,6 +266,10 @@ async fn each_concurrent_session_reads_its_own_key() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn exec_returns_the_rows_affected_on_its_connection() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -275,6 +291,10 @@ async fn exec_returns_the_rows_affected_on_its_connection() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn the_rendered_pagination_runs() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -304,6 +324,10 @@ async fn the_rendered_pagination_runs() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn quoted_and_schema_qualified_identifiers_run() {
     in_schema(|url, schema| async move {
         let platform = P.platform();
@@ -339,6 +363,10 @@ async fn quoted_and_schema_qualified_identifiers_run() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn a_marker_count_mismatch_is_refused_before_execution() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -372,6 +400,10 @@ async fn a_marker_count_mismatch_is_refused_before_execution() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn declared_sequence_identity_and_savepoint_capabilities_run() {
     in_schema(|url, schema| async move {
         let platform = P.platform();
@@ -404,6 +436,10 @@ async fn declared_sequence_identity_and_savepoint_capabilities_run() {
 /// Un `LASTVAL()` en échec n'avorte pas la transaction de l'appelant : elle continue
 /// et ses écritures sont validées.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn a_failed_last_insert_id_keeps_the_transaction_usable() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);

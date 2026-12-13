@@ -41,10 +41,19 @@ else
   has_not "aucun droit d'écriture" ':[[:space:]]*write([[:space:]]|$)|write-all'
   has_not "aucun secret" 'secrets\.'
   images=$(sed -n 's/^[[:space:]]*image:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$WF")
-  if [ "$images" = "rust:$CHANNEL-bookworm" ]; then
-    ok "une seule image, alignée sur rust-toolchain.toml (rust:$CHANNEL-bookworm)"
+  rust_images=$(printf '%s\n' "$images" | grep -v '^postgres:' | sort -u)
+  if [ "$rust_images" = "rust:$CHANNEL-bookworm" ]; then
+    ok "une seule image de job, alignée sur rust-toolchain.toml (rust:$CHANNEL-bookworm)"
   else
-    ko "une seule image, alignée sur rust-toolchain.toml (rust:$CHANNEL-bookworm)" "$(printf '%s' "$images" | tr '\n' ' ')"
+    ko "une seule image de job, alignée sur rust-toolchain.toml (rust:$CHANNEL-bookworm)" "$(printf '%s' "$rust_images" | tr '\n' ' ')"
+  fi
+  # R3.3 : le service PostgreSQL de la CI est celui de l'instance de test locale.
+  PG_IMAGE=$(sed -n 's/^IMAGE=\${DOCTRUST_PG_IMAGE:-\([^}]*\)}.*/\1/p' "$ROOT_DIR/tools/db/postgres-test.sh")
+  pg_images=$(printf '%s\n' "$images" | grep '^postgres:' | sort -u)
+  if [ -n "$PG_IMAGE" ] && [ "$pg_images" = "$PG_IMAGE" ]; then
+    ok "le service PostgreSQL suit tools/db/postgres-test.sh ($PG_IMAGE)"
+  else
+    ko "le service PostgreSQL suit tools/db/postgres-test.sh (${PG_IMAGE:-image introuvable})" "$(printf '%s' "$pg_images" | tr '\n' ' ')"
   fi
   has_not "les actions sont épinglées par SHA" 'uses:[[:space:]]*[^[:space:]]+@([^0-9a-f[:space:]]|[0-9a-f]{0,39}([^0-9a-f]|$))'
   has "un job par contrôle (matrice fmt, clippy, test)" 'control:[[:space:]]*\[[[:space:]]*fmt,[[:space:]]*clippy,[[:space:]]*test[[:space:]]*\]'
@@ -64,6 +73,23 @@ else
   else
     ko "les preuves sont publiées même en échec"
   fi
+  # R3.3 : la compilation (check test, tests PostgreSQL ignorés) et le résultat sur
+  # un serveur réel sont deux statuts distincts.
+  has "un job sur serveur PostgreSQL réel" 'name:[[:space:]]*postgres \(serveur réel\)[[:space:]]*$'
+  has "le job serveur réel appelle check.sh postgres" 'sh tools/ci/check\.sh postgres[[:space:]]*$'
+  has "la version du serveur est lue avant le run" '^[[:space:]]*echo "PG_SERVER_VERSION=\$version" >> "\$GITHUB_ENV"'
+  has "le job serveur réel consigne la version du serveur" '[-]-server "PostgreSQL \$PG_SERVER_VERSION"'
+  has "le rôle de test n'est pas privilégié" 'CREATE ROLE doctrust_test LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+  has "le rôle de test s'authentifie par SCRAM" "'host all doctrust_test all scram-sha-256'"
+  has "un mauvais mot de passe du rôle doit être refusé" 'until ! PGPASSWORD=refuse psql '
+  has "le mot de passe du rôle est masqué dans les journaux" 'echo "::add-mask::\$password"'
+  has "le mot de passe est aussi masqué par l'enregistreur de preuves" '^[[:space:]]*echo "DOCTRUST_PG_PASSWORD=\$password" >> "\$GITHUB_ENV"'
+  has "l'URL passe par GITHUB_ENV" '^[[:space:]]*echo "ORM_TEST_POSTGRES_URL=[^"]*" >> "\$GITHUB_ENV"[[:space:]]*$'
+  url_elsewhere=$(grep -v '^[[:space:]]*#' "$WF" | grep 'ORM_TEST_POSTGRES_URL' | grep -cv '>> "\$GITHUB_ENV"')
+  if [ "$url_elsewhere" -eq 0 ]; then ok "l'URL n'apparaît nulle part ailleurs (ni en argument)"
+  else ko "l'URL n'apparaît nulle part ailleurs (ni en argument)" "$(grep -v '^[[:space:]]*#' "$WF" | grep 'ORM_TEST_POSTGRES_URL' | grep -v '>> "\$GITHUB_ENV"' | head -n 1)"; fi
+  has_not "aucun mot de passe en clair dans le workflow" 'POSTGRES_PASSWORD'
+  has "les preuves du serveur réel ont leur artefact" 'name:[[:space:]]*preuves-postgres[[:space:]]*$'
   # K1.2.e : compilation et check-map sous Linux (sensible à la casse) et Windows.
   has "un job chemins sur Linux et Windows" 'os:[[:space:]]*\[[[:space:]]*ubuntu-latest,[[:space:]]*windows-latest[[:space:]]*\]'
   has "le job chemins tourne sur l'OS de la matrice" 'runs-on:[[:space:]]*\$\{\{ matrix\.os \}\}'

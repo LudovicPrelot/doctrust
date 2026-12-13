@@ -255,9 +255,12 @@
       "requires": [
         "R3.2"
       ],
-      "status": "todo",
+      "status": "done",
       "completion": "Contrat de DBAL complet passé sur SQLite et PostgreSQL, y compris interruption, savepoint et remise en état du pool.",
-      "evidence": [],
+      "evidence": [
+        "R3.3 (DOCT-23, sous-tâches DOCT-105 à 109) : contrat tests/contracts/dbal.rs exécuté depuis crates/driver-sqlite/tests/contract.rs et crates/driver-postgres/tests/contract.rs (DOCT-105) ; lecture longue annulée interrompue côté moteur, rappel de progression SQLite et pg_cancel_backend PostgreSQL (DOCT-106) ; écarts propres au moteur dans tests/engine.rs : limite de paramètres, SQLITE_BUSY_SNAPSHOT, 40001, 40P01, isolation, représentations (DOCT-107) ; mesure du flux tests/stream_memory.rs, pic du tas indépendant du volume 1 000 à 100 000 lignes (DOCT-108) ; CI : check (test) compile et signale ignorés les tests PostgreSQL (round_trip et dialect marqués ignore sans la feature, ils passaient à vide), job distinct postgres (serveur réel) sur service postgres:18.3-trixie, rôle doctrust_test non privilégié authentifié en scram-sha-256 (pg_hba réécrit, mauvais mot de passe refusé), mot de passe aléatoire masqué (::add-mask:: et DOCTRUST_PG_PASSWORD pour l'enregistreur), URL par $GITHUB_ENV seulement, contrôle check.sh postgres qui échoue sans ORM_TEST_POSTGRES_URL ; ACQUIRE_TIMEOUT du contrat porté de 200 ms à 2 s (an_interrupted_consumer_leaves_a_usable_connection échouait par intermittence en Acquire/Timeout sur PostgreSQL) (DOCT-109) ; commande du critère Fini corrigée en doctrust-driver-* ; écart documenté : a_commit_with_unknown_outcome_invalidates_the_session ignoré en SQLite (pas de lien à perdre pendant COMMIT).",
+        "Vérification sous rust:1.99.1-bookworm : sh tools/ci/check.sh (fmt, clippy, test ok, 269 tests ok, 49 ignorés dont les tests PostgreSQL sur serveur) run artifacts/R3.3/20261213T102224Z-5862e2e ; cargo test --locked -p doctrust-driver-sqlite --test contract (21 ok, 1 ignoré) run artifacts/R3.3/20261213T102235Z-5862e2e, puis 20 fois sans échec run artifacts/R3.3/20261213T102350Z-5862e2e ; sh tools/ci/tests/workflow_test.sh (41 ok) run artifacts/R3.3/20261213T102242Z-5862e2e ; sur postgres (PostgreSQL) 18.3 par tools/db/postgres-test.sh : sh tools/ci/check.sh postgres (61 tests ok, 0 ignoré) run artifacts/R3.3/20261213T102245Z-5862e2e et cargo test --locked -p doctrust-driver-postgres --features test-postgres --test contract 20 fois sans échec (23 ok chacune) run artifacts/R3.3/20261213T102255Z-5862e2e, URL par --env-file, absente des preuves (grep) ; étape CI du rôle de test rejouée contre postgres:18.3-trixie en trust (pg_hba réécrit, mauvais mot de passe refusé) ; sh tools/ci/tests/check_test.sh 28 ok (fresh_copy inclut désormais tests/ et contracts/). Le résultat des jobs GitHub se constate sur le run de la PR."
+      ],
       "note": null
     },
     {

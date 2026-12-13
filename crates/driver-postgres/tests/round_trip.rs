@@ -122,6 +122,10 @@ fn the_schema_is_the_ledger_v1_dataset() {
 
 /// acquire → bind → stream → rollback ; une seconde connexion ne voit rien.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn acquire_bind_stream_rollback() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 2);
@@ -195,6 +199,10 @@ async fn acquire_bind_stream_rollback() {
 
 /// Un `NULL` seul est lié avec son type : le serveur n'a pas à l'inférer.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn a_lone_typed_null_needs_no_cast() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -213,6 +221,10 @@ async fn a_lone_typed_null_needs_no_cast() {
 
 /// Un flux abandonné en cours de lecture est remis en état sur la même connexion.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn an_abandoned_stream_is_reset_on_the_same_connection() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -245,6 +257,10 @@ async fn an_abandoned_stream_is_reset_on_the_same_connection() {
 
 /// Une transaction lâchée est annulée avant le prochain emprunt.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn a_dropped_transaction_is_rolled_back_by_the_pool() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -271,6 +287,10 @@ async fn a_dropped_transaction_is_rolled_back_by_the_pool() {
 /// Isolation par défaut : `read committed`, une écriture validée ailleurs devient
 /// visible dans la transaction ouverte (lecture non répétable).
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn the_default_isolation_is_read_committed() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 2);
@@ -301,6 +321,10 @@ async fn the_default_isolation_is_read_committed() {
 
 /// Délais du pool : un emprunt au-delà du délai d'acquisition échoue sans session.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn the_pool_acquire_timeout_is_enforced() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -317,6 +341,10 @@ async fn the_pool_acquire_timeout_is_enforced() {
 /// Doublon de clé : contrainte typée, SQLSTATE, sans la valeur que PostgreSQL recopie
 /// dans son détail ni le SQL.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn a_duplicate_key_is_a_redacted_constraint_violation() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -360,6 +388,10 @@ async fn a_duplicate_key_is_a_redacted_constraint_violation() {
 
 /// Rôle non privilégié, et DSN jamais affiché par le pilote.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn the_test_role_is_unprivileged_and_the_dsn_hidden() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 1);
@@ -395,6 +427,10 @@ fn poll_once<F: Future>(future: F) {
 /// Un `BEGIN` lâché en cours d'attente laisse l'état inconnu : la remise en état
 /// l'annule, et l'emprunteur suivant écrit hors transaction.
 #[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
 async fn an_interrupted_begin_is_rolled_back_by_the_pool() {
     in_schema(|url, schema| async move {
         let pool = pool(&url, &schema, 2);

@@ -21,10 +21,12 @@ ok() { passed=$((passed + 1)); printf 'ok      %s\n' "$1"; }
 ko() { failed=$((failed + 1)); printf 'ECHEC   %s\n' "$1"; [ $# -gt 1 ] && printf '        %s\n' "$2"; }
 
 # Copie jetable du socle (fichiers suivis et non ignorés) : fresh_copy <nom> ; renseigne WORK.
+# tests/ (contrat partagé, allocateur de comptage) et contracts/ (conversions,
+# fixtures, carte des miroirs) sont inclus ou lus par les tests des crates.
 fresh_copy() {
   WORK="$TMP/$1"
   mkdir -p "$WORK"
-  git -C "$ROOT_DIR" ls-files -z --cached --others --exclude-standard -- Cargo.toml Cargo.lock rust-toolchain.toml src crates contracts/compat/php/file-map.json contracts/compat/php/naming.json tools/ci \
+  git -C "$ROOT_DIR" ls-files -z --cached --others --exclude-standard -- Cargo.toml Cargo.lock rust-toolchain.toml src crates tests contracts tools/ci \
     | (cd "$ROOT_DIR" && xargs -0 tar -cf -) | tar -xf - -C "$WORK"
 }
 
@@ -50,6 +52,8 @@ test_current_code_passes_every_control() {
   expect_status "fmt est vert" fmt ok
   expect_status "clippy est vert" clippy ok
   expect_status "test est vert" test ok
+  if printf '%s\n' "$OUT" | grep -q '^check postgres:'; then ko "postgres n'est pas dans le lot par défaut"
+  else ok "postgres n'est pas dans le lot par défaut"; fi
 }
 
 test_a_single_control_can_be_run() {
@@ -118,8 +122,22 @@ test_stale_lockfile_is_refused_not_rewritten() {
   [ "$before" = "$after" ] && ok "Cargo.lock n'est pas réécrit" || ko "Cargo.lock n'est pas réécrit"
 }
 
+# --- R3.3 : le contrôle serveur réel exige son URL ------------------------------
+
+test_postgres_without_url_fails_clearly() {
+  fresh_copy postgres
+  check postgres
+  [ "$RC" -eq 1 ] && ok "check.sh postgres sans URL rend 1" || ko "check.sh postgres sans URL rend 1" "rc=$RC"
+  expect_status "postgres signale l'échec" postgres ECHEC
+  if printf '%s\n' "$OUT" | grep -q 'ORM_TEST_POSTGRES_URL absente'; then ok "le refus nomme la variable manquante"
+  else ko "le refus nomme la variable manquante" "$(printf '%s' "$OUT" | head -n 3)"; fi
+  if printf '%s\n' "$OUT" | grep -Eq '^check (fmt|clippy|test):'; then ko "check.sh postgres ne lance que postgres"
+  else ok "check.sh postgres ne lance que postgres"; fi
+}
+
 test_current_code_passes_every_control
 test_a_single_control_can_be_run
+test_postgres_without_url_fails_clearly
 test_unknown_control_is_refused_before_any_run
 test_misformatted_code_fails_fmt
 test_clippy_warning_fails_clippy

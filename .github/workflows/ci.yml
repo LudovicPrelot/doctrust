@@ -56,6 +56,85 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # R3.3 (docs/moteur-rust.md § R3.3) : le job check (test) compile les tests
+  # PostgreSQL et les signale ignorés ; celui-ci rend le résultat sur un serveur
+  # réel, sous un statut distinct. La feature test-postgres fait échouer les tests
+  # si le serveur manque, au lieu de les ignorer.
+  postgres:
+    name: postgres (serveur réel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: rust:1.99.1-bookworm
+    services:
+      postgres:
+        # Même image que tools/db/postgres-test.sh. Données sur tmpfs. Aucun mot de
+        # passe dans le workflow : l'administrateur n'est joignable que depuis le
+        # réseau du job, et les tests passent par un rôle non privilégié créé
+        # ci-dessous, avec un mot de passe tiré au hasard.
+        image: postgres:18.3-trixie
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Chaîne épinglée
+        run: rustup show active-toolchain && rustc -V && cargo -V
+      - name: Dépendances de l'enregistreur de preuves et client psql
+        run: >-
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          && apt-get update -qq && apt-get install -y -qq --no-install-recommends jq postgresql-client
+      # Comme tools/db/postgres-test.sh up : rôle sans SUPERUSER, CREATEDB ni
+      # CREATEROLE, propriétaire de sa base. pg_hba est réécrit pour exiger
+      # scram-sha-256 de ce rôle, et l'étape vérifie qu'un mauvais mot de passe est
+      # refusé. Le mot de passe est masqué dans les journaux ; DOCTRUST_PG_PASSWORD
+      # le fait aussi masquer par tools/evidence/run.sh. L'URL passe par
+      # $GITHUB_ENV, jamais en argument.
+      - name: Rôle de test non privilégié
+        run: |
+          password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          echo "::add-mask::$password"
+          psql -q -v ON_ERROR_STOP=1 -h postgres -U postgres <<SQL
+          CREATE ROLE doctrust_test LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '$password';
+          CREATE DATABASE doctrust_test OWNER doctrust_test;
+          DO \$\$ BEGIN
+            EXECUTE format('COPY (VALUES (%L), (%L), (%L)) TO %L',
+              'local all all trust', 'host all doctrust_test all scram-sha-256',
+              'host all all all trust', current_setting('hba_file'));
+          END \$\$;
+          SELECT pg_reload_conf();
+          SQL
+          tries=0
+          until ! PGPASSWORD=refuse psql -h postgres -U doctrust_test -d doctrust_test -c 'SELECT 1' >/dev/null 2>&1; do
+            tries=$((tries + 1))
+            [ "$tries" -lt 10 ] || { echo "pg_hba : le mot de passe du rôle de test n'est pas vérifié" >&2; exit 1; }
+            sleep 1
+          done
+          PGPASSWORD=$password psql -q -v ON_ERROR_STOP=1 -h postgres -U doctrust_test -d doctrust_test -c 'SELECT 1' >/dev/null
+          version=$(psql -h postgres -U postgres -tAc 'SHOW server_version')
+          echo "PG_SERVER_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DOCTRUST_PG_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "ORM_TEST_POSTGRES_URL=postgres://doctrust_test:$password@postgres:5432/doctrust_test" >> "$GITHUB_ENV"
+      - name: check postgres
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task ci --toolchain "rust:1.99.1-bookworm"
+          --server "PostgreSQL $PG_SERVER_VERSION"
+          -- sh tools/ci/check.sh postgres
+      - name: Preuves du run
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: preuves-postgres
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
   # K1.2.e (docs/compatibilite-php.md § K1.2 point 3) : les miroirs compilent et
   # check-map passe sous Linux, sensible à la casse, et sous Windows, qui ne l'est
   # pas. Pas de conteneur : la chaîne vient de rust-toolchain.toml via rustup.
