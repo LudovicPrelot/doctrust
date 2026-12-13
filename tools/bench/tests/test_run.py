@@ -1,0 +1,449 @@
+"""Tests de tools/bench/run.py (docs/reference-php-et-memoire.md § X1.2, point 1).
+
+Lancement : sh tools/bench/tests/run_test.sh (Python standard en conteneur).
+Chaque test construit un corpus synthétique minimal dans un dossier temporaire,
+lance le lanceur en processus avec tools/bench/tests/fake_program.py comme
+programme sous test, puis lit le code retour, report.json et les traces.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from typing import Any
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+FAKE = HERE / "fake_program.py"
+sys.path.insert(0, str(HERE.parent))
+
+import run  # noqa: E402
+
+CASES = {
+    "dbal/t.both.json": {"id": "dbal.t.both", "layer": "dbal", "engines": ["sqlite", "postgres"]},
+    "dbal/t.pg-only.json": {"id": "dbal.t.pg-only", "layer": "dbal", "engines": ["postgres"]},
+    "dbal/a.first.json": {"id": "dbal.a.first", "layer": "dbal", "engines": ["sqlite"]},
+    # « x-y.json » précède « x.json » dans l'ordre des fichiers, « dbal.x » précède « dbal.x-y ».
+    "dbal/x-y.json": {"id": "dbal.x-y", "layer": "dbal", "engines": ["sqlite"]},
+    "dbal/x.json": {"id": "dbal.x", "layer": "dbal", "engines": ["sqlite"]},
+    "orm/t.orm.json": {"id": "orm.t.orm", "layer": "orm", "engines": ["sqlite", "postgres"]},
+}
+SECRET_DSN = "postgres://doctrust:motdepasse-synthetique@db:5432/test"
+
+
+def ev(phase: str, event: str, data: Any, step: int | None = None, **extra: Any) -> str:
+    """Ligne d'événement pour le scénario emit ; {case} est remplacé par le faux programme."""
+    envelope: dict = {"v": 1, "case": "{case}", "phase": phase}
+    if step is not None:
+        envelope["step"] = step
+    envelope.update(event=event, data=data)
+    envelope.update(extra)
+    return json.dumps(envelope)
+
+
+START = ev("setup", "lifecycle", {"status": "start"})
+END = ev("cleanup", "lifecycle", {"status": "end"})
+TX0 = ev("run", "tx_state", {"depth": 0}, 0)
+
+
+def alive(pid: int) -> bool:
+    """Vrai si le processus tourne encore ; un zombie (Linux) compte comme arrêté."""
+    stat = pathlib.Path(f"/proc/{pid}/stat")
+    if stat.exists():
+        try:
+            return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+class LauncherTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = pathlib.Path(self._tmp.name)
+        self.fixtures = self.tmp / "fixtures"
+        for rel, case in CASES.items():
+            self.write_case(rel, case)
+        self.out = self.tmp / "out"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write_case(self, rel: str, case: dict) -> None:
+        path = self.fixtures / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(case), encoding="utf-8")
+
+    def launch(self, scenario: str | None, *extra: str, cases: tuple[str, ...] = ("dbal.t.both",),
+               engine: str = "sqlite", layer: str = "dbal", program: str | None = None,
+               program_args: tuple[str, ...] | None = None, out: pathlib.Path | None = None) -> tuple[int, str]:
+        argv = ["contract", "--engine", engine, "--layer", layer,
+                "--fixtures", str(self.fixtures), "--out", str(out or self.out),
+                "--program", program or sys.executable]
+        if program_args is None:
+            program_args = (str(FAKE),) if scenario is None else (str(FAKE), scenario)
+        for arg in program_args:
+            argv.append(f"--program-arg={arg}")
+        for case in cases:
+            argv += ["--case", case]
+        argv += list(extra)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = run.main(argv)
+        return code, err.getvalue()
+
+    def report(self, out: pathlib.Path | None = None) -> dict:
+        return json.loads(((out or self.out) / "report.json").read_text(encoding="utf-8"))
+
+    def only_case(self, out: pathlib.Path | None = None) -> dict:
+        cases = self.report(out)["cases"]
+        self.assertEqual(len(cases), 1, cases)
+        return cases[0]
+
+    def assert_trace(self, scenario: str, expected: str, code: int = 1, *extra: str) -> dict:
+        got, err = self.launch(scenario, *extra)
+        self.assertEqual(got, code, err)
+        case = self.only_case()
+        self.assertEqual(case["trace"], expected, case)
+        return case
+
+    def trace_lines(self, case_id: str = "dbal.t.both") -> list[str]:
+        return (self.out / "traces" / f"{case_id}.jsonl").read_text(encoding="utf-8").splitlines()
+
+    # --- trace conforme ------------------------------------------------------
+
+    def test_complete_trace_is_kept_and_exit_zero(self) -> None:
+        case = self.assert_trace("complete", "complete", 0)
+        self.assertEqual(case["events"], 7)
+        self.assertIsNone(case["problem"])
+        self.assertEqual(case["exit_code"], 0)
+        lines = self.trace_lines()
+        self.assertEqual(len(lines), 7)
+        self.assertEqual(json.loads(lines[0])["data"], {"status": "start"})
+        self.assertIn("é", lines[5])
+        report = self.report()
+        self.assertIsNone(report["aborted"])
+        self.assertEqual(report["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": False})
+
+    def test_line_written_in_pieces_is_reassembled(self) -> None:
+        self.assertEqual(self.assert_trace("split", "complete", 0)["events"], 3)
+
+    def test_crlf_line_endings_are_accepted(self) -> None:
+        self.assertEqual(self.assert_trace("crlf", "complete", 0)["events"], 7)
+
+    def test_events_are_read_while_the_program_runs(self) -> None:
+        seen = threading.Event()
+        original = run.TraceChecker.check
+
+        def spy(checker: run.TraceChecker, raw: bytes) -> None:
+            original(checker, raw)
+            seen.set()
+
+        outcome: dict = {}
+        with mock.patch.object(run.TraceChecker, "check", spy):
+            worker = threading.Thread(target=lambda: outcome.update(code=self.launch("slow")[0]))
+            worker.start()
+            self.assertTrue(seen.wait(1.5), "lifecycle start n'est pas validé pendant l'exécution")
+            self.assertTrue(worker.is_alive(), "le programme (2,5 s) tourne encore")
+            worker.join(15)
+        self.assertEqual(outcome.get("code"), 0)
+
+    # --- lignes invalides ----------------------------------------------------
+
+    def assert_invalid(self, scenario: str, line: int, reason: str) -> None:
+        case = self.assert_trace(scenario, "invalid")
+        self.assertEqual(case["problem"]["line"], line, case)
+        self.assertIn(reason, case["problem"]["reason"])
+        self.assertEqual(case["events"], line - 1)
+
+    def test_invalid_json_is_reported_with_its_line(self) -> None:
+        self.assert_invalid("bad-json", 2, "JSON")
+
+    def test_invalid_utf8_is_reported(self) -> None:
+        self.assert_invalid("bad-utf8", 2, "UTF-8")
+
+    def test_unknown_event_is_reported(self) -> None:
+        self.assert_invalid("unknown-event", 2, "telemetry")
+
+    def test_incomplete_error_data_is_reported(self) -> None:
+        self.assert_invalid("missing-data", 2, "category")
+
+    def test_foreign_case_id_is_reported(self) -> None:
+        self.assert_invalid("foreign-case", 2, "dbal.autre.cas")
+
+    def test_run_event_without_step_is_reported(self) -> None:
+        self.assert_invalid("run-without-step", 2, "step")
+
+    def test_event_after_end_is_reported(self) -> None:
+        self.assert_invalid("after-end", 3, "end")
+
+    def test_valid_lines_before_the_anomaly_are_kept(self) -> None:
+        self.launch("bad-json")
+        self.assertEqual(len(self.trace_lines()), 1)
+
+    def test_each_envelope_and_data_rule_is_enforced(self) -> None:
+        v_true = json.dumps({"v": True, "case": "{case}", "phase": "run", "step": 0,
+                             "event": "tx_state", "data": {"depth": 0}})
+        v_two = v_true.replace("true", "2")
+        rules = [
+            ("premier événement autre que start", [TX0], 1, "premier événement"),
+            ("start hors setup", [ev("run", "lifecycle", {"status": "start"}, 0)], 1, "lifecycle start"),
+            ("second start", [START, START], 2, "lifecycle start"),
+            ("retour de phase", [START, TX0, ev("setup", "tx_state", {"depth": 0})], 3, "phase setup après run"),
+            ("step décroissant", [START, ev("run", "tx_state", {"depth": 0}, 2), ev("run", "tx_state", {"depth": 0}, 1)],
+             3, "step 1 après 2"),
+            ("step hors run", [START, ev("setup", "tx_state", {"depth": 0}, 0)], 2, "step réservé"),
+            ("end hors cleanup", [START, ev("run", "lifecycle", {"status": "end"}, 0)], 2, "lifecycle end"),
+            ("champ d'enveloppe inconnu", [START, ev("run", "tx_state", {"depth": 0}, 0, extra=1)], 2,
+             "champ d'enveloppe inconnu"),
+            ("v booléen", [START, v_true], 2, "v vaut"),
+            ("v à 2", [START, v_two], 2, "v vaut"),
+            ("data non objet", [START, ev("run", "result", [1], 0)], 2, "data est un objet"),
+            ("status inconnu", [START, ev("run", "lifecycle", {"status": "pause"}, 0)], 2, "status inconnu"),
+            ("depth négatif", [START, ev("run", "tx_state", {"depth": -1}, 0)], 2, "depth"),
+            ("depth booléen", [START, ev("run", "tx_state", {"depth": True}, 0)], 2, "depth"),
+            ("result vide", [START, ev("run", "result", {}, 0)], 2, "result"),
+            ("result inconnu", [START, ev("run", "result", {"rowz": []}, 0)], 2, "inconnu : rowz"),
+            ("transient non booléen", [START, ev("run", "error", {"category": "x", "phase": "commit",
+                                                                   "transient": "non"}, 0)], 2, "transient"),
+            ("NaN", [START, ev("run", "result", {"affected": 1}, 0).replace("1}", "NaN}")], 2, "NaN"),
+            ("clé en double", [START, '{"v": 1, "case": "autre.cas", "case": "{case}", "phase": "run", '
+                                      '"step": 0, "event": "tx_state", "data": {"depth": 0}}'], 2, "clé en double"),
+            ("entier géant", [START, "@huge"], 2, "JSON invalide"),
+            ("imbrication profonde", [START, "@deep"], 2, "JSON invalide"),
+        ]
+        for index, (name, lines, line, reason) in enumerate(rules):
+            with self.subTest(name):
+                out = self.tmp / f"out-{index}"
+                code, err = self.launch(None, program_args=(str(FAKE), "emit", *lines, END), out=out)
+                self.assertEqual(code, 1, err)
+                case = self.only_case(out)
+                self.assertEqual(case["trace"], "invalid", case)
+                self.assertEqual(case["problem"]["line"], line, case)
+                self.assertIn(reason, case["problem"]["reason"])
+
+    # --- sorties anormales ---------------------------------------------------
+
+    def test_last_line_without_newline_is_truncated(self) -> None:
+        case = self.assert_trace("truncated", "truncated")
+        self.assertEqual(case["problem"]["line"], 2)
+
+    def test_line_over_the_limit_is_oversized(self) -> None:
+        case = self.assert_trace("oversized", "oversized", 1, "--max-line-bytes", "1024")
+        self.assertEqual(case["problem"]["line"], 2)
+
+    def test_exit_without_end_is_partial(self) -> None:
+        case = self.assert_trace("partial", "partial")
+        self.assertEqual(case["events"], 2)
+
+    def test_non_zero_exit_is_failed_even_with_a_full_trace(self) -> None:
+        case = self.assert_trace("failed", "failed")
+        self.assertEqual(case["exit_code"], 3)
+
+    @unittest.skipIf(os.name == "nt", "signal POSIX")
+    def test_killed_process_is_reported(self) -> None:
+        case = self.assert_trace("killed", "killed")
+        self.assertEqual(case["signal"], 9)
+        self.assertEqual(case["events"], 1)
+
+    def timed(self, scenario: str, *extra: str) -> tuple[dict, float]:
+        began = time.monotonic()
+        case = self.assert_trace(scenario, "timeout", 1, "--timeout", "1", *extra)
+        return case, time.monotonic() - began
+
+    def test_timeout_is_reported_within_bounds(self) -> None:
+        case, elapsed = self.timed("hang")
+        self.assertLess(elapsed, 5)
+        self.assertTrue(case["timed_out"])
+        self.assertEqual(case["events"], 1)
+
+    @unittest.skipIf(os.name == "nt", "contrôle du PID, POSIX")
+    def test_timeout_reaps_the_process(self) -> None:
+        pid_file = self.tmp / "pid"
+        with mock.patch.dict(os.environ, {"FAKE_PID_FILE": str(pid_file)}):
+            self.timed("hang")
+        self.assertFalse(alive(int(pid_file.read_text(encoding="utf-8"))))
+
+    def test_timeout_kills_descendants_holding_the_pipes(self) -> None:
+        pid_file = self.tmp / "pid"
+        with mock.patch.dict(os.environ, {"FAKE_PID_FILE": str(pid_file)}):
+            case, elapsed = self.timed("grandchild")
+        self.assertLess(elapsed, 5)
+        self.assertEqual(case["events"], 1)
+        if os.name != "nt":
+            self.assertFalse(alive(int(pid_file.read_text(encoding="utf-8"))), "petit-enfant encore vivant")
+
+    def test_timeout_in_the_middle_of_a_line_is_timeout(self) -> None:
+        case, _ = self.timed("hang-mid-line")
+        self.assertEqual(case["problem"]["line"], 2)
+        self.assertIn("coupée", case["problem"]["reason"])
+
+    def test_program_closing_stdout_then_hanging_is_a_timeout(self) -> None:
+        case, elapsed = self.timed("close-stdout")
+        self.assertLess(elapsed, 5)
+        self.assertEqual(case["events"], 7)
+
+    def test_stderr_flood_does_not_block_and_stays_out_of_the_trace(self) -> None:
+        case = self.assert_trace("stderr-flood", "complete", 0, "--timeout", "20")
+        self.assertGreater(case["stderr_bytes"], 1_000_000)
+        log = (self.out / "stderr" / "dbal.t.both.log").read_text(encoding="utf-8")
+        self.assertTrue(log.startswith("diagnostic "))
+        self.assertNotIn("diagnostic", "\n".join(self.trace_lines()))
+
+    # --- protocole d'appel ---------------------------------------------------
+
+    def test_arguments_are_passed_literally_without_shell(self) -> None:
+        tricky = "a b; echo pwned $HOME"
+        code, err = self.launch(None, program_args=(str(FAKE), "echo-args", tricky))
+        self.assertEqual(code, 0, err)
+        args = json.loads(json.loads(self.trace_lines()[1])["data"]["key"])
+        self.assertEqual(args[0], tricky)
+        self.assertEqual(pathlib.Path(args[args.index("--case") + 1]).name, "t.both.json")
+        self.assertEqual(args[args.index("--engine") + 1], "sqlite")
+        self.assertEqual(pathlib.Path(args[args.index("--fixtures") + 1]), self.fixtures)
+
+    def test_cases_are_selected_by_layer_and_engine_sorted_by_id(self) -> None:
+        code, err = self.launch("complete", cases=())
+        self.assertEqual(code, 0, err)
+        self.assertEqual([c["id"] for c in self.report()["cases"]],
+                         ["dbal.a.first", "dbal.t.both", "dbal.x", "dbal.x-y"])
+
+    def test_postgres_selection_includes_engine_specific_cases(self) -> None:
+        code, err = self.launch("complete", cases=(), engine="postgres")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([c["id"] for c in self.report()["cases"]], ["dbal.t.both", "dbal.t.pg-only"])
+
+    def test_orm_layer_reads_orm_cases(self) -> None:
+        code, err = self.launch("complete", cases=(), layer="orm")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([c["id"] for c in self.report()["cases"]], ["orm.t.orm"])
+
+    def test_report_records_the_program_as_given(self) -> None:
+        code, err = self.launch("complete")
+        self.assertEqual(code, 0, err)
+        report = self.report()
+        self.assertEqual(report["program"], [sys.executable, str(FAKE), "complete"])
+        self.assertEqual((report["engine"], report["layer"]), ("sqlite", "dbal"))
+
+    # --- secrets -------------------------------------------------------------
+
+    def test_secrets_from_the_environment_never_reach_the_outputs(self) -> None:
+        with mock.patch.dict(os.environ, {"ORM_TEST_POSTGRES_URL": SECRET_DSN}):
+            code, err = self.launch("echo-env")
+        self.assertEqual(code, 1, err)
+        case = self.only_case()
+        self.assertEqual(case["trace"], "invalid")
+        self.assertEqual(case["problem"]["line"], 2)
+        self.assertIn("secret", case["problem"]["reason"])
+        log = (self.out / "stderr" / "dbal.t.both.log").read_text(encoding="utf-8")
+        self.assertIn("connexion refusée : ***", log)
+        for path in self.out.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"motdepasse", path.read_bytes(), path)
+        self.assertNotIn("motdepasse", err)
+
+    def test_secrets_in_program_arguments_are_refused(self) -> None:
+        forms = ["postgres://u:p@h/db", "postgresql://u@h/db?password=s3cret", "host=h user=u password=s3cret",
+                 "--db-password=s3cret", "Authorization: Bearer abc.def"]
+        for index, form in enumerate(forms):
+            with self.subTest(form):
+                code, err = self.launch(None, program_args=(str(FAKE), "complete", form),
+                                        out=self.tmp / f"out-{index}")
+                self.assertEqual(code, 2)
+                self.assertIn("environnement", err)
+                self.assertNotIn("s3cret", err)
+                self.assertFalse((self.tmp / f"out-{index}").exists())
+
+    def test_value_of_a_secret_variable_is_refused_in_arguments(self) -> None:
+        with mock.patch.dict(os.environ, {"DOCTRUST_DB_PASSWORD": "valeur-secrete"}):
+            code, err = self.launch(None, program_args=(str(FAKE), "complete", "x=valeur-secrete"))
+        self.assertEqual(code, 2)
+        self.assertNotIn("valeur-secrete", err)
+
+    # --- codes retour --------------------------------------------------------
+
+    def test_unknown_case_is_a_usage_error(self) -> None:
+        code, err = self.launch("complete", cases=("dbal.absent",))
+        self.assertEqual(code, 2)
+        self.assertIn("dbal.absent", err)
+
+    def test_non_empty_out_is_a_usage_error(self) -> None:
+        self.out.mkdir()
+        (self.out / "ancien.txt").write_text("run précédent", encoding="utf-8")
+        code, err = self.launch("complete")
+        self.assertEqual(code, 2)
+        self.assertIn("vide", err)
+
+    def test_non_finite_timeout_is_a_usage_error(self) -> None:
+        for value in ("nan", "inf", "0"):
+            with self.subTest(value):
+                code, _ = self.launch("complete", "--timeout", value)
+                self.assertEqual(code, 2)
+
+    def test_missing_program_is_an_environment_error(self) -> None:
+        code, err = self.launch("complete", program=str(self.tmp / "absent"))
+        self.assertEqual(code, 3)
+        self.assertIn("programme", err)
+
+    @unittest.skipIf(os.name == "nt", "format exécutable POSIX")
+    def test_launch_failure_is_an_environment_error_with_a_report(self) -> None:
+        broken = self.tmp / "broken"
+        broken.write_bytes(b"\x00\x01 pas un executable\n")
+        broken.chmod(0o755)
+        code, err = self.launch(None, program=str(broken), program_args=())
+        self.assertEqual(code, 3, err)
+        self.assertIn("non lançable", self.report()["aborted"])
+
+    @unittest.skipUnless(os.name == "nt", "cmd.exe n'existe que sous Windows")
+    def test_batch_program_is_refused_on_windows(self) -> None:
+        script = self.tmp / "programme.cmd"
+        script.write_text("@echo off\n", encoding="utf-8")
+        code, err = self.launch(None, program=str(script), program_args=())
+        self.assertEqual(code, 2)
+        self.assertIn("cmd.exe", err)
+
+    def test_missing_fixtures_is_an_environment_error(self) -> None:
+        self.fixtures = self.tmp / "nulle-part"
+        code, err = self.launch("complete")
+        self.assertEqual(code, 3)
+        self.assertIn("fixtures", err)
+
+    def test_case_id_must_match_its_path(self) -> None:
+        self.write_case("dbal/copie.json", {"id": "dbal.t.both", "layer": "dbal", "engines": ["sqlite"]})
+        code, err = self.launch("complete")
+        self.assertEqual(code, 3)
+        self.assertIn("dbal/t.both.json", err)
+
+    def test_endurance_and_compare_are_not_available_yet(self) -> None:
+        for command in ("endurance", "compare"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = run.main([command, "--out", str(self.out)])
+            self.assertEqual(code, 4, command)
+            self.assertIn("X1.4", err.getvalue())
+
+    def test_missing_command_is_a_usage_error(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(run.main([]), 2)
+
+    def test_internal_error_has_its_own_exit_code(self) -> None:
+        with mock.patch.object(run, "run_case", side_effect=RuntimeError("panne simulée")):
+            code, err = self.launch("complete")
+        self.assertEqual(code, 70)
+        self.assertIn("panne simulée", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
