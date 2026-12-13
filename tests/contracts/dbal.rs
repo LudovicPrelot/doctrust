@@ -40,8 +40,14 @@ use std::time::Duration;
 /// Lignes livrées par les flux de faute avant leur échec ou leur fin.
 pub const FAULT_ROWS: i64 = 3;
 
-/// Délai d'acquisition des pools du contrat.
-pub const ACQUIRE_TIMEOUT: Duration = Duration::from_millis(200);
+/// Délai d'acquisition des pools du contrat. Un emprunt qui suit un flux lâché
+/// attend sa remise en état : en PostgreSQL, une annulation par une connexion
+/// annexe, authentification comprise (§ R3.3, DOCT-106). Le délai est donc celui
+/// des tests de lecture longue (`DEADLINE`, 2 s) : à 200 ms, le scénario
+/// `an_interrupted_consumer_leaves_a_usable_connection` échouait par intermittence
+/// en `Acquire`/`Timeout`. Seul `the_stream_owns_its_connection_until_freed`
+/// attend son expiration.
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Borne des lectures complètes du contrat.
 const BOUND: usize = 100;
