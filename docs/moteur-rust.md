@@ -166,6 +166,19 @@ Créer `crates/driver-sqlite/tests/contract.rs` et `crates/driver-postgres/tests
 
 Aucune valeur liée n’apparaît dans `Display` ni `Debug` de ces erreurs, ni dans leurs causes.
 
+Mesure du flux (DOCT-108), par `tests/stream_memory.rs` dans chacune des deux crates. Une projection de deux colonnes (entier, texte synthétique) est générée par le moteur, puis consommée ligne à ligne par `fetchNumeric` sans être retenue. L’allocateur de comptage de `tests/support/counting_alloc.rs`, inclus par `#[path]`, est installé comme `#[global_allocator]` du binaire. Il relève le pic du tas Rust, fils de SQLx compris, entre l’appel `query` et la libération du flux. Pendant un `realloc`, il compte l’ancien bloc et le nouveau ensemble, par prudence. Chaque test d’un binaire qui inclut ce module prend le verrou `exclusive` avant de mesurer, pour que deux mesures ne se chevauchent pas ; le binaire n’en contient aujourd’hui qu’une. Une première passe sert d’échauffement. Mesures en profil `test`, sous rustc 1.99.1, avec SQLite en mémoire et PostgreSQL 18.3 :
+
+| Volume (lignes) | SQLite : émises / tampon / pic du tas | PostgreSQL : émises / tampon / pic du tas |
+| --- | --- | --- |
+| 1 000 | 1 000 / 32 / 8 180 o | 1 000 / 1 / 10 759 o |
+| 10 000 | 10 000 / 32 / 8 180 o | 10 000 / 1 / 10 759 o |
+| 100 000 | 100 000 / 32 / 8 180 o | 100 000 / 1 / 10 759 o |
+| Témoin `fetchAllNumeric(100 000)` | 27 046 792 o | 27 038 499 o |
+
+Le pic ne dépend pas du volume. Le test exige que le pic du plus grand volume ne dépasse celui du plus petit que de 16 Kio au plus. Sur 99 000 lignes d’écart, une rétention de plus de 0,17 octet par ligne est donc détectée ; une rétention plus faible, ou bornée en dessous de 16 Kio, passerait inaperçue. Le test exige aussi que le témoin, qui retient toutes les lignes (environ 270 octets chacune), dépasse dix fois ce pic : le compteur voit bien le tas. La capacité du tampon est comparée aux constantes des pilotes (`DEFAULT_ROW_BUFFER` en SQLite, `ROW_BUFFER` en PostgreSQL). Le tampon de lignes de SQLx (32 lignes pour le canal du worker SQLite) est compris dans le pic. Le tampon de socket PostgreSQL, alloué à la connexion puis réutilisé, est compris dans le niveau de départ.
+
+Le RSS (`VmRSS`, courant, et `VmHWM`, maximum du processus depuis son démarrage, lus dans `/proc/self/status`) est affiché à titre informatif, sans assertion. Il comprend ce que le compteur ne voit pas : les pages que SQLite alloue par son propre `malloc` (cache de pages, file du CTE récursif) et les bibliothèques chargées. Le serveur PostgreSQL garde ses tampons hors du processus. Le pic mesuré vaut pour le profil et la version de SQLx indiqués ; seule la relation entre volumes est vérifiée.
+
 ## R4 — Mapping, hydratation et UnitOfWork
 
 ### R4.1 — Déclarer le mapping et valider sa structure

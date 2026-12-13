@@ -14787,6 +14787,10 @@
             "reason": "SQLSTATE vers catégories portables, cause sans message ni valeur, sans source Doctrine (docs/moteur-rust.md § R3.1)"
         },
         {
+            "rust_target": "crates/driver-postgres/src/numeric.rs",
+            "reason": "décimal exact lié et lu en NUMERIC binaire, sans flottant ni source Doctrine (docs/moteur-rust.md § R3.3)"
+        },
+        {
             "rust_target": "crates/driver-postgres/src/timer.rs",
             "reason": "minuteur Tokio du pool, sans source Doctrine (docs/moteur-rust.md § R3.1)"
         },
