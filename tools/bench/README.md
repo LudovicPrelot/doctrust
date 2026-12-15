@@ -107,6 +107,8 @@ Chaque trace, même anormale, est comparée aux `expect` des opérations du cas,
 - une `error` en phase `cleanup`, pendant la suppression de la base (chemin `""`, la racine du cas), rapportée après les opérations ;
 - un événement d'une étape au-delà des opérations du cas. Une seule entrée est créée, pour la première de ces étapes, et son motif donne leur total.
 
+Les erreurs de `setup` et de `cleanup` sont bornées de la même façon : une seule entrée par phase, pour la première erreur, dont le motif donne leur total.
+
 Chaque attente contrôlée est repérée par un JSON Pointer depuis la racine du cas, par exemple `/operations/2/expect/error/category`. Son statut vaut `match`, `mismatch`, `missing`, `unexpected` ou `not_applicable`.
 
 Le premier écart utile est le premier dans l'ordre des opérations. Une erreur en `setup` passe devant tout, une erreur en `cleanup` passe après tout. Dans une opération, l'ordre est le suivant :
@@ -120,7 +122,7 @@ Une erreur inattendue vient en tête parce qu'elle explique ce qui manque ensuit
 Le premier écart porte :
 - le chemin précis, par exemple `/operations/0/expect/rows/values/1`. Une ligne observée en trop désigne le tableau (`…/rows/values`), et son indice figure dans le motif ;
 - l'étape, le statut et le motif ;
-- des extraits JSON de l'attendu et de l'observé. Quand une ligne diffère, l'extrait est cette ligne ; quand c'est un bloc entier qui manque (`rows`, `state`), l'extrait est l'attente complète. Les extraits sont bornés à 512 caractères et leurs secrets sont masqués.
+- des extraits JSON de l'attendu et de l'observé. Quand une ligne diffère, l'extrait est cette ligne ; quand c'est un bloc entier qui manque (`rows`, `state`), l'extrait est l'attente complète. Pour `state_one_of`, l'attendu est la liste des états admis, et l'observé est l'état restreint aux tables qu'ils nomment. Les extraits sont bornés à 512 caractères et leurs secrets sont masqués.
 
 ## Sorties
 
@@ -139,6 +141,6 @@ Le premier écart porte :
 | 0 | toutes les traces sont complètes et conformes à l'attente |
 | 1 | au moins une trace anormale ou divergente |
 | 2 | usage invalide : argument, délai non fini, cas inconnu, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows |
-| 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), fixtures absentes, illisibles ou mal rangées |
+| 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), fixtures absentes, illisibles ou mal rangées, cas sans `operations` ou dont un `expect` n'a pas la forme lue par le comparateur (voir § Trace et rapport) |
 | 4 | commande non disponible (`endurance`, `compare` : X1.4) |
 | 70 | erreur interne du lanceur, distincte d'une trace anormale |

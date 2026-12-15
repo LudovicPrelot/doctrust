@@ -189,6 +189,18 @@ class CompareTest(unittest.TestCase):
         comparison = self.compare(operations, [ev(0, "result", {"affected": 0})])
         self.assert_first(comparison, "/operations/0/expect/rows", "missing")
 
+    def test_rows_observed_out_of_shape(self) -> None:
+        # check_result ne contrôle pas la forme de rows : le comparateur la constate.
+        operations = [{"op": "query", "expect": {"rows": rows([[1, "un"]])}}]
+        comparison = self.compare(operations, [ev(0, "result", {"rows": [[1, "un"]]})])
+        first = self.assert_first(comparison, "/operations/0/expect/rows", "mismatch")
+        self.assertIn("{columns, values}", first["reason"])
+        comparison = self.compare(operations, [ev(0, "result", {"rows": {"columns": ["id", "label"]}})])
+        self.assert_first(comparison, "/operations/0/expect/rows/values", "missing")
+        # values observé mais hors forme : écart, et non « non observé ».
+        comparison = self.compare(operations, [ev(0, "result", {"rows": {"columns": ["id", "label"], "values": {}}})])
+        self.assert_first(comparison, "/operations/0/expect/rows/values", "mismatch")
+
     # --- état final ----------------------------------------------------------
 
     def test_state_compares_only_the_expected_tables(self) -> None:
@@ -220,6 +232,31 @@ class CompareTest(unittest.TestCase):
         comparison = self.compare(operations, [ev(0, "db_state", {"state": {"ledger_entry": seen([[2, "deux"]])}})])
         first = self.assert_first(comparison, "/operations/0/expect/state_one_of", "mismatch")
         self.assertIn("aucun des 2", first["reason"])
+
+    def test_state_one_of_mismatch_carries_its_excerpts(self) -> None:
+        alternatives = [{"ledger_entry": rows([])}, {"ledger_entry": rows([[1, "un"]])}]
+        operations = [{"op": "state", "expect": {"state_one_of": alternatives}}]
+        state = {"ledger_entry": seen([[2, "deux"]]), "customer": seen([[7, "table-en-plus"]])}
+        first = self.assert_first(self.compare(operations, [ev(0, "db_state", {"state": state})]),
+                                  "/operations/0/expect/state_one_of", "mismatch")
+        self.assertEqual(json.loads(first["expected"]), alternatives)
+        # L'observé est restreint aux tables que nomment les états admis : une table en plus est ignorée.
+        self.assertEqual(json.loads(first["observed"]), {"ledger_entry": seen([[2, "deux"]])})
+
+    def test_state_one_of_without_db_state_is_missing(self) -> None:
+        alternatives = [{"ledger_entry": rows([])}, {"ledger_entry": rows([[1, "un"]])}]
+        comparison = self.compare([{"op": "state", "expect": {"state_one_of": alternatives}}], [])
+        first = self.assert_first(comparison, "/operations/0/expect/state_one_of", "missing")
+        self.assertEqual(json.loads(first["expected"]), alternatives)
+        self.assertIsNone(first["observed"])
+
+    def test_state_one_of_reports_a_missing_table(self) -> None:
+        alternatives = [{"ledger_entry": rows([])}, {"ledger_entry": rows([[1, "un"]])}]
+        operations = [{"op": "state", "expect": {"state_one_of": alternatives}}]
+        comparison = self.compare(operations, [ev(0, "db_state", {"state": {"customer": seen([])}})])
+        first = self.assert_first(comparison, "/operations/0/expect/state_one_of", "mismatch")
+        self.assertIn("/ledger_entry : table absente", first["reason"])
+        self.assertEqual(json.loads(first["observed"]), {})
 
     # --- attentes scalaires --------------------------------------------------
 
@@ -328,6 +365,7 @@ class CompareTest(unittest.TestCase):
         comparison = self.compare(operations, [setup])
         first = self.assert_first(comparison, "/fixture", "unexpected")
         self.assertIsNone(first["step"])
+        self.assertNotIn("au total", first["reason"])
         self.assertEqual(self.status(comparison, "/operations/0/expect/depth"), "missing")
 
     def test_cleanup_error_comes_after_the_operations(self) -> None:
@@ -339,6 +377,20 @@ class CompareTest(unittest.TestCase):
                          ["/operations/0/expect/depth", "/operations/1/expect/affected", ""])
         self.assertEqual(self.status(comparison, ""), "unexpected")
         self.assertIn("cleanup", self.entry(comparison, "")["reason"])
+
+    def test_errors_outside_the_steps_are_reported_once_per_phase(self) -> None:
+        operations = [{"op": "begin", "expect": {"depth": 1}}]
+        failure = {"category": "driver", "phase": "execute"}
+        events = ([ev(0, "error", failure, phase="setup")] * 1000 + [ev(0, "tx_state", {"depth": 1})]
+                  + [ev(0, "error", failure, phase="cleanup")] * 1000)
+        comparison = self.compare(operations, events)
+        self.assertEqual([item["path"] for item in comparison["expectations"]],
+                         ["/fixture", "/operations/0/expect/depth", ""], "une seule entrée par phase")
+        first = self.assert_first(comparison, "/fixture", "unexpected")
+        self.assertIn("1000 erreurs en phase setup au total", first["reason"])
+        self.assertEqual(self.entry(comparison, "/fixture")["reason"], first["reason"])
+        self.assertIn("1000 erreurs en phase cleanup au total", self.entry(comparison, "")["reason"])
+        self.assertEqual(comparison["diverging"], 2)
 
     # --- trace incomplète ou débordante --------------------------------------
 
@@ -387,6 +439,19 @@ class CompareTest(unittest.TestCase):
         first = self.assert_first(comparison, "/operations/0", "unexpected")
         self.assertIn("affected", first["reason"])
         self.assertEqual(self.status(comparison, "/operations/0/expect/affected"), "match")
+
+    def test_db_state_or_error_twice_in_a_step_is_unexpected(self) -> None:
+        operations = [{"op": "state", "expect": {"state": {"ledger_entry": rows([])}}}]
+        state = ev(0, "db_state", {"state": {"ledger_entry": seen([])}})
+        first = self.assert_first(self.compare(operations, [state, state]), "/operations/0", "unexpected")
+        self.assertIn("db_state observé plusieurs fois", first["reason"])
+        # Deux erreurs : la première, cause des suivantes, est celle qui est comparée.
+        operations = [{"op": "exec", "expect": {"error": CONSTRAINT}}]
+        events = [ev(0, "error", CONSTRAINT), ev(0, "error", {"category": "driver", "phase": "execute"})]
+        comparison = self.compare(operations, events)
+        first = self.assert_first(comparison, "/operations/0", "unexpected")
+        self.assertIn("error observé plusieurs fois", first["reason"])
+        self.assertEqual(self.status(comparison, "/operations/0/expect/error/category"), "match")
 
     def test_first_difference_is_the_earliest_step(self) -> None:
         operations = [{"op": "exec", "expect": {"affected": 1}}, {"op": "exec", "expect": {"affected": 1}}]
