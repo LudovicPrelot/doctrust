@@ -18,18 +18,25 @@ n'est complète que si toutes ses lignes sont valides, si elle se termine par
 invalid, truncated, oversized, timeout, killed, failed ou partial. Au délai, l'arbre
 du programme est tué puis attendu.
 
-Sorties dans --out (absent ou vide) : traces/<id>.jsonl (lignes valides),
-stderr/<id>.log et report.json. La comparaison à l'attente du cas relève de X1.2.c :
-le rapport porte "compared": false.
+Chaque trace, même anormale, est ensuite comparée aux `expect` des opérations du cas
+(contracts/fixtures/README.md § Comparaison) : l'attente fait foi, une attente non
+observée est un écart, et seule une variante déclarée pour le moteur lancé est
+vérifiée. Le rapport garde l'état de chaque attente et le premier écart utile, avec
+le chemin de l'attente dans le cas.
 
-Code retour : 0 toutes les traces sont complètes, 1 au moins une trace anormale,
-2 usage invalide, 3 environnement absent (programme ou fixtures), 4 commande non
-disponible, 70 erreur interne du lanceur. Python standard uniquement.
+Sorties dans --out (absent ou vide) : traces/<id>.jsonl (lignes valides),
+stderr/<id>.log et report.json.
+
+Code retour : 0 toutes les traces sont complètes et conformes, 1 au moins une trace
+anormale ou divergente, 2 usage invalide, 3 environnement absent (programme ou
+fixtures), 4 commande non disponible, 70 erreur interne du lanceur. Python standard
+uniquement.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import math
 import os
@@ -42,7 +49,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any, Mapping
+from typing import IO, Any, Iterable, Iterator, Mapping
 from urllib.parse import urlsplit
 
 EXIT_OK = 0
@@ -107,7 +114,11 @@ def is_int(value: Any) -> bool:
 
 
 def environment_secrets(env: Mapping[str, str]) -> list[str]:
-    """Valeurs à ne jamais recopier : variables au nom de secret, DSN et son mot de passe."""
+    """Valeurs à ne jamais recopier : variables au nom de secret, DSN et son mot de passe.
+
+    Chacune figure aussi sous ses formes échappées en JSON (« " », « \\ », contrôles, non-ASCII) :
+    recopiée dans un texte JSON, elle n'apparaît plus en clair dans la ligne ni dans l'extrait.
+    """
     values = set()
     for name, value in env.items():
         if name in DSN_ENV or SECRET_NAME.search(name):
@@ -119,7 +130,9 @@ def environment_secrets(env: Mapping[str, str]) -> list[str]:
                 password = None
             if password:
                 values.add(password)
-    return sorted((value for value in values if len(value) >= 4), key=len, reverse=True)
+    plain = {value for value in values if len(value) >= 4}
+    escaped = {json.dumps(value, ensure_ascii=ascii_only)[1:-1] for value in plain for ascii_only in (False, True)}
+    return sorted(plain | escaped, key=len, reverse=True)
 
 
 def contains_secret(text: str, secrets: list[str]) -> bool:
@@ -281,6 +294,368 @@ DATA_CHECKS = {
     "tx_state": check_tx_state,
     "error": check_error,
 }
+
+
+# --- comparaison à l'attente du cas (contracts/fixtures/README.md § Comparaison) ---
+
+# Taille maximale d'un extrait de valeur dans le rapport : jamais un tableau entier.
+EXCERPT_CHARS = 512
+DIVERGING = ("mismatch", "missing", "unexpected")
+CHECKED = ("match", "mismatch", "missing")
+# Ordre de contrôle dans une étape : l'erreur vient d'abord, car elle explique ce qui manque ensuite.
+EXPECT_ORDER = ("commit_outcome", "affected", "key", "connection", "rows", "depth", "state", "state_one_of")
+RESULT_EXPECTS = ("commit_outcome", "affected", "key", "connection")
+ERROR_FIELDS = ("category", "phase", "constraint", "transient")
+# Variantes moteur : objets indexés par moteur dans l'attente, chaînes simples dans la trace.
+ERROR_VARIANTS = {"sql_state": "postgres", "engine_code": "sqlite"}  # variante → seul moteur qui l'annonce
+MISSING: Any = object()  # valeur non observée, distincte de toute valeur JSON (null compris)
+
+
+def row_key(row: Any) -> str:
+    """Forme textuelle d'une valeur canonique : json.dumps distingue 1, 1.0, true et -0.0."""
+    return json.dumps(row, sort_keys=True, ensure_ascii=False)
+
+
+def canonical_equal(left: Any, right: Any) -> bool:
+    """Égalité de deux valeurs canoniques, par la même règle que le décompte des multisets."""
+    return row_key(left) == row_key(right)
+
+
+def pointer(*parts: Any) -> str:
+    """Fragment de JSON Pointer (RFC 6901) : /operations/2/expect/rows."""
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+
+
+def rows_shape(rows: Any) -> bool:
+    return (isinstance(rows, dict) and rows.get("order") in ("sequence", "multiset")
+            and isinstance(rows.get("columns"), list) and isinstance(rows.get("values"), list))
+
+
+def expect_problem(expect: Any) -> str | None:
+    """Forme minimale que lit le comparateur ; le schéma complet relève de tools/fixtures/validate.py."""
+    if not isinstance(expect, dict):
+        return "expect n'est pas un objet"
+    if "rows" in expect and not rows_shape(expect["rows"]):
+        return "rows sans order, columns ou values"
+    alternatives = expect.get("state_one_of", [])
+    if not isinstance(alternatives, list):
+        return "state_one_of n'est pas une liste"
+    for state in ([expect["state"]] if "state" in expect else []) + alternatives:
+        # Un état vide ne contrôlerait rien : l'attente disparaîtrait en succès silencieux.
+        if not isinstance(state, dict) or not state or not all(rows_shape(rows) for rows in state.values()):
+            return "état vide ou sans tables de lignes (order, columns, values)"
+    error = expect.get("error", {})
+    if not isinstance(error, dict):
+        return "error n'est pas un objet"
+    for field, engine in ERROR_VARIANTS.items():
+        # Une clé hors schéma (« Postgres ») ne serait vérifiée sur aucun moteur.
+        variants = error.get(field)
+        if field in error and (not isinstance(variants, dict) or set(variants) != {engine}
+                               or not isinstance(variants[engine], str)):
+            return f"error.{field} n'est pas un objet indexé par le seul moteur {engine}"
+    return None
+
+
+def public_error(data: dict) -> dict:
+    """Erreur observée sans son message, qui n'est ni comparé ni recopié."""
+    return {key: value for key, value in data.items() if key != "message"}
+
+
+Difference = tuple[str, str, Any, Any, str]  # (suffixe du chemin, statut, attendu, observé, motif)
+
+
+def rows_difference(expected: dict, observed: Any) -> Difference | None:
+    """Premier écart entre des lignes attendues et observées ; None si elles concordent."""
+    if observed is MISSING:
+        return "", "missing", expected, MISSING, "aucune ligne observée"
+    if not isinstance(observed, dict):
+        return "", "mismatch", expected, observed, "lignes observées sans la forme {columns, values}"
+    columns = observed.get("columns", MISSING)
+    if columns is MISSING:
+        return "/columns", "missing", expected["columns"], MISSING, "colonnes non observées"
+    if not canonical_equal(expected["columns"], columns):
+        return "/columns", "mismatch", expected["columns"], columns, "colonnes différentes"
+    wanted, values = expected["values"], observed.get("values", MISSING)
+    if not isinstance(values, list):
+        status = "missing" if values is MISSING else "mismatch"
+        return "/values", status, wanted, values, "valeurs des lignes non observées"
+    if expected["order"] == "multiset":
+        return multiset_difference(wanted, values)
+    for index, (want, got) in enumerate(zip(wanted, values)):
+        if not canonical_equal(want, got):
+            return pointer("values", index), "mismatch", want, got, f"ligne {index} différente"
+    if len(values) < len(wanted):
+        seen = len(values)
+        return (pointer("values", seen), "missing", wanted[seen], MISSING,
+                f"{len(wanted)} lignes attendues, {seen} observées")
+    if len(values) > len(wanted):
+        # Aucune ligne attendue à désigner : le chemin s'arrête au tableau, l'indice observé va au motif.
+        return ("/values", "mismatch", MISSING, values[len(wanted)],
+                f"ligne observée {len(wanted)} en trop : {len(wanted)} attendues, {len(values)} observées")
+    return None
+
+
+def multiset_difference(wanted: list, values: list) -> Difference | None:
+    """Comparaison sans ordre, doublons compris."""
+    remaining = collections.Counter(row_key(row) for row in values)
+    for index, row in enumerate(wanted):
+        key = row_key(row)
+        if remaining[key] == 0:
+            return pointer("values", index), "missing", row, MISSING, "ligne attendue absente (doublons compris)"
+        remaining[key] -= 1
+    for row in values:
+        if remaining[row_key(row)] > 0:
+            return ("/values", "mismatch", MISSING, row,
+                    f"ligne observée en trop : {len(wanted)} attendues, {len(values)} observées")
+    return None
+
+
+def state_difference(expected: dict, observed: dict) -> str | None:
+    """Premier écart d'un état admis, en une phrase ; None s'il concorde."""
+    for table, want in expected.items():
+        if table not in observed:
+            return f"{pointer(table)} : table absente"
+        difference = rows_difference(want, observed[table])
+        if difference is not None:
+            return f"{pointer(table)}{difference[0]} : {difference[4]}"
+    return None
+
+
+class StepObservation:
+    """Ce que la trace a observé pour une opération (événements d'un même step)."""
+
+    def __init__(self, step: int) -> None:
+        self.step = step
+        self.result: dict = {}
+        self.error: dict | None = None
+        self.depth: Any = MISSING
+        self.state: Any = MISSING
+        self.duplicates: list[str] = []
+
+    def duplicate(self, name: str) -> None:
+        if name not in self.duplicates:
+            self.duplicates.append(name)
+
+    def add(self, kind: str, data: dict) -> None:
+        # La dernière valeur fait foi (niveau et état après l'opération) ; la première erreur, cause
+        # des suivantes, est gardée. Toute répétition est un écart : l'observation est ambiguë.
+        if kind == "result":
+            for key, value in data.items():
+                if key in self.result:
+                    self.duplicate(f"result.{key}")
+                self.result[key] = value
+        elif kind == "error":
+            if self.error is not None:
+                self.duplicate("error")
+            else:
+                self.error = data
+        elif kind == "tx_state":
+            if self.depth is not MISSING:
+                self.duplicate("tx_state")
+            self.depth = data["depth"]
+        elif kind == "db_state":
+            if self.state is not MISSING:
+                self.duplicate("db_state")
+            self.state = data["state"]
+
+
+class Comparison:
+    """État de chaque attente d'un cas, dans l'ordre de contrôle, et premier écart utile."""
+
+    def __init__(self, engine: str, secrets: list[str]) -> None:
+        self.engine = engine
+        self.secrets = secrets
+        self.expectations: list[dict] = []
+        self.first: dict | None = None
+        self.first_entry: dict | None = None
+
+    def bound(self, text: str) -> str:
+        # Masquer avant de couper, pour ne jamais couper un secret en deux.
+        text = redact(text, self.secrets)
+        return text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS - 1] + "…"
+
+    def excerpt(self, value: Any) -> str | None:
+        return None if value is MISSING else self.bound(json.dumps(value, ensure_ascii=False))
+
+    def record(self, path: str, step: int | None, status: str, *, at: str | None = None,
+               expected: Any = MISSING, observed: Any = MISSING, reason: str = "") -> dict:
+        entry: dict = {"path": path, "step": step, "status": status}
+        if status in DIVERGING:
+            entry["reason"] = self.bound(reason)
+            if self.first is None:
+                self.first_entry = entry
+                self.first = {"path": path if at is None else at, "step": step, "status": status,
+                              "expected": self.excerpt(expected), "observed": self.excerpt(observed),
+                              "reason": entry["reason"]}
+        self.expectations.append(entry)
+        return entry
+
+    def amend(self, entry: dict, reason: str) -> None:
+        """Complète le motif d'un écart déjà rapporté, premier écart compris."""
+        entry["reason"] = self.bound(reason)
+        if self.first is not None and self.first_entry is entry:
+            self.first["reason"] = entry["reason"]
+
+    def value(self, path: str, step: int, expected: Any, observed: Any) -> None:
+        if observed is MISSING:
+            self.record(path, step, "missing", expected=expected, reason="non observé")
+        elif canonical_equal(expected, observed):
+            self.record(path, step, "match")
+        else:
+            self.record(path, step, "mismatch", expected=expected, observed=observed, reason="valeur différente")
+
+    def rows(self, path: str, step: int, expected: dict, observed: Any) -> None:
+        difference = rows_difference(expected, observed)
+        if difference is None:
+            self.record(path, step, "match")
+            return
+        suffix, status, want, got, reason = difference
+        self.record(path, step, status, at=path + suffix, expected=want, observed=got, reason=reason)
+
+    def state(self, path: str, step: int, expected: dict, observed: Any) -> None:
+        if observed is MISSING:
+            self.record(path, step, "missing", expected=expected, reason="aucun db_state observé")
+            return
+        for table, want in expected.items():
+            if table in observed:
+                self.rows(path + pointer(table), step, want, observed[table])
+            else:
+                self.record(path + pointer(table), step, "missing", expected=want,
+                            reason="table absente de l'état observé")
+
+    def state_one_of(self, path: str, step: int, alternatives: list, observed: Any) -> None:
+        if observed is MISSING:
+            self.record(path, step, "missing", expected=alternatives, reason="aucun db_state observé")
+            return
+        reasons = []
+        for index, alternative in enumerate(alternatives):
+            difference = state_difference(alternative, observed)
+            if difference is None:
+                self.record(path, step, "match")
+                return
+            reasons.append(f"état {index} {difference}")
+        self.record(path, step, "mismatch", reason=f"aucun des {len(alternatives)} états admis ne correspond "
+                                                   f"({' ; '.join(reasons)})")
+
+    def error(self, path: str, step: int, expected: dict, observed: dict | None) -> None:
+        if observed is None:
+            self.record(path, step, "missing", expected=expected, reason="aucune erreur observée")
+            return
+        for field in ERROR_FIELDS:
+            if field in expected:
+                self.value(path + pointer(field), step, expected[field], observed.get(field, MISSING))
+        for field in ERROR_VARIANTS:
+            variants = expected.get(field)
+            for engine, want in (variants.items() if isinstance(variants, dict) else ()):
+                if engine == self.engine:
+                    self.value(path + pointer(field, engine), step, want, observed.get(field, MISSING))
+                else:
+                    self.record(path + pointer(field, engine), step, "not_applicable")
+
+    def operation(self, index: int, operation: dict, observation: StepObservation) -> None:
+        expect = operation.get("expect") or {}
+        base = pointer("operations", index)
+        if "error" in expect:
+            self.error(base + pointer("expect", "error"), index, expect["error"], observation.error)
+        elif observation.error is not None:
+            self.record(base, index, "unexpected", observed=public_error(observation.error),
+                        reason="erreur non attendue")
+        for name in observation.duplicates:
+            self.record(base, index, "unexpected", reason=f"{name} observé plusieurs fois dans l'étape")
+        keys = [key for key in EXPECT_ORDER if key in expect]
+        keys += [key for key in expect if key not in EXPECT_ORDER and key != "error"]
+        for key in keys:
+            path, want = base + pointer("expect", key), expect[key]
+            if key in RESULT_EXPECTS:
+                self.value(path, index, want, observation.result.get(key, MISSING))
+            elif key == "depth":
+                self.value(path, index, want, observation.depth)
+            elif key == "rows":
+                self.rows(path, index, want, observation.result.get("rows", MISSING))
+            elif key == "state":
+                self.state(path, index, want, observation.state)
+            elif key == "state_one_of":
+                self.state_one_of(path, index, want, observation.state)
+            else:
+                self.record(path, index, "missing", expected=want,
+                            reason=f"aucun événement v1 ne porte « {key} » (ORM, R4.5)")
+
+    def report(self) -> dict:
+        diverging = sum(1 for entry in self.expectations if entry["status"] in DIVERGING)
+        return {
+            "verdict": "divergent" if diverging else "conforming",
+            "checked": sum(1 for entry in self.expectations if entry["status"] in CHECKED),
+            "diverging": diverging,
+            "first_diff": self.first,
+            "expectations": self.expectations,
+        }
+
+
+def compare_case(case: dict, engine: str, events: Iterable[dict], secrets: list[str]) -> dict:
+    """Compare une trace (événements v1 déjà validés, dans l'ordre) aux expect du cas.
+
+    Les événements d'une opération partagent son indice (step). Une étape est comparée
+    dès que la suivante commence, puis libérée : un seul db_state est gardé à la fois.
+    Une opération sans événement est comparée à une observation vide (écarts missing).
+    """
+    operations = case["operations"]
+    comparison = Comparison(engine, secrets)
+    compared = 0  # opérations déjà comparées
+    current: StepObservation | None = None
+    # Étapes au-delà des opérations : un seul écart, complété du total, pour borner le rapport.
+    beyond: dict | None = None
+    beyond_steps = 0
+
+    def flush(observation: StepObservation) -> None:
+        nonlocal compared, beyond, beyond_steps
+        for index in range(compared, min(observation.step, len(operations))):
+            comparison.operation(index, operations[index], StepObservation(index))
+        if observation.step < len(operations):
+            comparison.operation(observation.step, operations[observation.step], observation)
+        else:
+            beyond_steps += 1
+            if beyond is None:
+                beyond = comparison.record(
+                    pointer("operations"), observation.step, "unexpected",
+                    reason=f"étape {observation.step} au-delà des {len(operations)} opérations du cas")
+        compared = max(compared, observation.step + 1)
+
+    def finish_run() -> None:
+        nonlocal current, compared
+        if current is not None:
+            flush(current)
+            current = None
+        for index in range(compared, len(operations)):
+            comparison.operation(index, operations[index], StepObservation(index))
+        compared = max(compared, len(operations))
+
+    for event in events:
+        kind, phase = event["event"], event["phase"]
+        if phase != "run":
+            if phase == "cleanup":
+                finish_run()  # plus d'opération après run : ce qui manque est constaté avant le nettoyage
+            if kind == "error":
+                # setup charge le jeu du cas (/fixture) ; cleanup supprime la base : racine du cas ("").
+                comparison.record(pointer("fixture") if phase == "setup" else "", None, "unexpected",
+                                  observed=public_error(event["data"]), reason=f"erreur en phase {phase}")
+            continue
+        if current is not None and current.step != event["step"]:
+            flush(current)
+            current = None
+        if current is None:
+            current = StepObservation(event["step"])
+        current.add(kind, event["data"])
+    finish_run()
+    if beyond is not None and beyond_steps > 1:
+        comparison.amend(beyond, f"{beyond['reason']} ; {beyond_steps} étapes en trop au total")
+    return comparison.report()
+
+
+def read_trace(path: pathlib.Path) -> Iterator[dict]:
+    """Relit en flux les lignes valides conservées par run_case."""
+    with open(path, "rb") as handle:
+        for raw in handle:
+            yield json.loads(raw)
 
 
 def pump_stdout(stream: IO[bytes], items: queue.Queue, limit: int) -> None:
@@ -461,7 +836,8 @@ def run_case(case_id: str, case_path: pathlib.Path, rel: str, args: argparse.Nam
     }
 
 
-def select_cases(fixtures: pathlib.Path, layer: str, engine: str) -> list[tuple[str, pathlib.Path, str]]:
+def select_cases(fixtures: pathlib.Path, layer: str,
+                 engine: str) -> list[tuple[str, pathlib.Path, str, dict]]:
     selected = []
     for path in (fixtures / layer).glob("*.json"):
         rel = path.relative_to(fixtures).as_posix()
@@ -477,9 +853,17 @@ def select_cases(fixtures: pathlib.Path, layer: str, engine: str) -> list[tuple[
         if prefix != layer or rel != f"{prefix}/{rest}.json":
             # Même règle que tools/fixtures/validate.py : un id, un chemin, donc pas de doublon.
             raise FixtureError(f"chemin attendu {prefix}/{rest}.json pour l'id {case_id}, trouvé {rel}")
+        operations = case.get("operations")
+        if not isinstance(operations, list) or not all(isinstance(op, dict) for op in operations):
+            raise FixtureError(f"cas sans liste operations d'objets : {rel}")
+        for index, op in enumerate(operations):
+            problem = expect_problem(op["expect"]) if "expect" in op else None
+            if problem:
+                raise FixtureError(f"attente hors forme dans {rel}, {pointer('operations', index, 'expect')} : "
+                                   f"{problem} (tools/fixtures/validate.sh)")
         if engine in engines:
-            selected.append((case_id, path, rel))
-    return sorted(selected)
+            selected.append((case_id, path, rel, case))
+    return sorted(selected, key=lambda entry: entry[0])
 
 
 def fail(message: str, code: int) -> int:
@@ -487,9 +871,14 @@ def fail(message: str, code: int) -> int:
     return code
 
 
+def passed(result: dict) -> bool:
+    return result["trace"] == "complete" and result["comparison"]["verdict"] == "conforming"
+
+
 def write_report(out: pathlib.Path, args: argparse.Namespace, results: list[dict],
-                 aborted: str | None) -> int:
+                 aborted: str | None) -> None:
     complete = sum(1 for result in results if result["trace"] == "complete")
+    conforming = sum(1 for result in results if result["comparison"]["verdict"] == "conforming")
     report = {
         "schema_version": REPORT_VERSION,
         "command": "contract",
@@ -502,12 +891,11 @@ def write_report(out: pathlib.Path, args: argparse.Namespace, results: list[dict
         "max_line_bytes": args.max_line_bytes,
         "aborted": aborted,
         "cases": results,
-        "summary": {"cases": len(results), "complete": complete,
-                    "abnormal": len(results) - complete, "compared": False},
+        "summary": {"cases": len(results), "complete": complete, "abnormal": len(results) - complete,
+                    "compared": True, "conforming": conforming, "divergent": len(results) - conforming},
     }
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                                      encoding="utf-8")
-    return complete
 
 
 def contract(args: argparse.Namespace) -> int:
@@ -534,7 +922,7 @@ def contract(args: argparse.Namespace) -> int:
     except FixtureError as exc:
         return fail(str(exc), EXIT_ENVIRONMENT)
     if args.case:
-        known = {case_id for case_id, _, _ in cases}
+        known = {entry[0] for entry in cases}
         missing = sorted(set(args.case) - known)
         if missing:
             return fail(f"cas absent de {args.layer}/ ou non prévu pour {args.engine} : {', '.join(missing)}",
@@ -546,17 +934,23 @@ def contract(args: argparse.Namespace) -> int:
     (out / "traces").mkdir(parents=True, exist_ok=True)
     (out / "stderr").mkdir(exist_ok=True)
     results: list[dict] = []
-    for case_id, path, rel in cases:
+    for case_id, path, rel, case in cases:
         try:
             result = run_case(case_id, path, rel, args, program, out, secrets)
         except LaunchError as exc:
             write_report(out, args, results, str(exc))
             return fail(str(exc), EXIT_ENVIRONMENT)
+        # Même anormale, la trace est comparée : ce qu'elle n'a pas atteint est un écart missing.
+        comparison = compare_case(case, args.engine, read_trace(out / "traces" / f"{case_id}.jsonl"), secrets)
+        result["comparison"] = comparison
         results.append(result)
-        print(f"{result['trace']:<10} {case_id} ({result['events']} événements)")
-    complete = write_report(out, args, results, None)
-    print(f"{complete}/{len(results)} traces complètes ; rapport : {out / 'report.json'}")
-    return EXIT_OK if complete == len(results) else EXIT_ABNORMAL
+        first = comparison["first_diff"]
+        where = f" ; premier écart : {first['path']} ({first['status']})" if first else ""
+        print(f"{result['trace']:<10} {comparison['verdict']:<10} {case_id} ({result['events']} événements){where}")
+    write_report(out, args, results, None)
+    ok = sum(1 for result in results if passed(result))
+    print(f"{ok}/{len(results)} cas complets et conformes ; rapport : {out / 'report.json'}")
+    return EXIT_OK if ok == len(results) else EXIT_ABNORMAL
 
 
 def build_parser() -> argparse.ArgumentParser:

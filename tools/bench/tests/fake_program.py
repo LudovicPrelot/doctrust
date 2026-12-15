@@ -6,7 +6,8 @@
 Respecte le protocole d'appel du lanceur (tools/bench/README.md) et rejoue, selon le
 scénario, une trace conforme ou une anomalie précise : ligne découpée, JSON ou UTF-8
 invalide, événement inconnu, sortie partielle, processus tué, blocage, petit-enfant
-qui garde les tubes, secret de l'environnement recopié, flot sur stderr.
+qui garde les tubes, secret de l'environnement recopié, flot sur stderr, ou trace
+complète mais divergente. Le corps complet concorde avec OPERATIONS de test_run.py.
 Python standard uniquement.
 """
 
@@ -50,10 +51,10 @@ def finish(case: str) -> bytes:
     return line(case, "cleanup", "lifecycle", {"status": "end"})
 
 
-def body(case: str) -> list[bytes]:
+def body(case: str, affected: int = 1) -> list[bytes]:
     return [
         line(case, "run", "tx_state", {"depth": 1}, 0),
-        line(case, "run", "result", {"affected": 1}, 1),
+        line(case, "run", "result", {"affected": affected}, 1),
         line(case, "run", "error", {"category": "constraint_violation", "phase": "commit",
                                     "constraint": "foreign_key", "sql_state": "23503",
                                     "transient": False}, 2),
@@ -63,8 +64,8 @@ def body(case: str) -> list[bytes]:
     ]
 
 
-def complete(case: str, end: bytes = b"\n") -> None:
-    for raw in [start(case), *body(case), finish(case)]:
+def complete(case: str, end: bytes = b"\n", affected: int = 1) -> None:
+    for raw in [start(case), *body(case, affected), finish(case)]:
         emit(raw, end)
 
 
@@ -75,14 +76,18 @@ def main(argv: list[str]) -> int:
         complete(case)
     elif scenario == "crlf":
         complete(case, b"\r\n")
+    elif scenario == "divergent":
+        complete(case, affected=2)
     elif scenario == "split":
         emit(start(case))
-        raw = body(case)[0] + b"\n"
+        first, *rest = body(case)
+        raw = first + b"\n"
         for piece in (raw[:7], raw[7:20], raw[20:]):
             OUT.write(piece)
             OUT.flush()
             time.sleep(0.1)
-        emit(finish(case))
+        for raw in [*rest, finish(case)]:
+            emit(raw)
     elif scenario == "bad-json":
         emit(start(case))
         emit(b'{"v": 1, "case": ')
@@ -140,9 +145,10 @@ def main(argv: list[str]) -> int:
         sys.stderr.flush()
         complete(case)
     elif scenario == "echo-args":
-        emit(start(case))
-        emit(line(case, "run", "result", {"key": json.dumps(argv[2:], ensure_ascii=False)}, 0))
-        emit(finish(case))
+        # Les arguments reçus vont sur stderr : la trace reste celle qu'attend le cas.
+        sys.stderr.write(json.dumps(argv[2:], ensure_ascii=False) + "\n")
+        sys.stderr.flush()
+        complete(case)
     elif scenario == "emit":
         # Émet tels quels les arguments placés avant le protocole, {case} remplacé ;
         # @deep, @huge : lignes trop grandes pour passer par l'argv sous Windows.
@@ -157,7 +163,8 @@ def main(argv: list[str]) -> int:
     elif scenario == "slow":
         emit(start(case))
         time.sleep(2.5)
-        emit(finish(case))
+        for raw in [*body(case), finish(case)]:
+            emit(raw)
     elif scenario == "hang-mid-line":
         emit(start(case))
         emit(body(case)[0][:20], b"")
