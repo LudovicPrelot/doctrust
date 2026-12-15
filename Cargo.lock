@@ -183,6 +183,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "doctrust-conformance"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "doctrust-dbal",
+ "doctrust-driver-postgres",
+ "doctrust-driver-sqlite",
+ "libsqlite3-sys",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "doctrust-dbal"
 version = "0.1.0"
 
