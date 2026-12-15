@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/orm", "crates/dbal", "crates/driver-sqlite", "crates/driver-postgres"]
+members = ["crates/orm", "crates/dbal", "crates/driver-sqlite", "crates/driver-postgres", "crates/conformance"]
 resolver = "2"
 
 [workspace.package]

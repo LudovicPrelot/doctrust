@@ -8,6 +8,8 @@ python -I tools/bench/run.py contract --engine sqlite --layer dbal \
 sh tools/bench/tests/run_test.sh        # tests du lanceur, en conteneur
 ```
 
+Pour la couche DBAL, le programme sous test est `doctrust-conformance` (crate `crates/conformance/`, X1.2.b) : `--program target/debug/doctrust-conformance` après `cargo build --locked -p doctrust-conformance`. Il crée une base fraîche par cas et exécute les opérations par l'API publique de `doctrust-dbal`. Son README décrit les événements qu'il émet, ses codes de sortie et ses écarts.
+
 `endurance` et `compare` sont réservées à X1.4 et rendent 4. La comparaison des traces à l'attente du cas arrive en X1.2.c. Jusque-là, le rapport porte `"compared": false`.
 
 ## Protocole d'appel

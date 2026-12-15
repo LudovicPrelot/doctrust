@@ -1,0 +1,24 @@
+[package]
+name = "doctrust-conformance"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.94"
+description = "Programme sous test du lanceur de conformité (docs/reference-php-et-memoire.md § X1.2) : exécute un cas DBAL de contracts/fixtures sur une base fraîche et émet ses observations en JSONL"
+
+[features]
+# Les tests sur serveur réel échouent si ORM_TEST_POSTGRES_URL manque ; sans cette
+# feature, ils sont compilés mais signalés ignorés (même modèle que doctrust-driver-postgres).
+test-postgres = []
+
+[dependencies]
+base64 = "0.22"
+doctrust-dbal = { path = "../dbal" }
+doctrust-driver-postgres = { path = "../driver-postgres" }
+doctrust-driver-sqlite = { path = "../driver-sqlite" }
+# Même version exacte que doctrust-driver-sqlite : seulement pour les noms des codes
+# de résultat SQLite (SQLITE_CONSTRAINT_PRIMARYKEY…), vérifiés à la compilation.
+libsqlite3-sys = { version = "=0.40.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
