@@ -534,8 +534,10 @@ class Comparison:
                 self.record(path, step, "match")
                 return
             reasons.append(f"état {index} {difference}")
-        self.record(path, step, "mismatch", reason=f"aucun des {len(alternatives)} états admis ne correspond "
-                                                   f"({' ; '.join(reasons)})")
+        # L'observé est restreint aux tables que nomment les états admis : une table en plus est ignorée.
+        named = {table: observed[table] for alternative in alternatives for table in alternative if table in observed}
+        self.record(path, step, "mismatch", expected=alternatives, observed=named,
+                    reason=f"aucun des {len(alternatives)} états admis ne correspond ({' ; '.join(reasons)})")
 
     def error(self, path: str, step: int, expected: dict, observed: dict | None) -> None:
         if observed is None:
@@ -605,6 +607,8 @@ def compare_case(case: dict, engine: str, events: Iterable[dict], secrets: list[
     # Étapes au-delà des opérations : un seul écart, complété du total, pour borner le rapport.
     beyond: dict | None = None
     beyond_steps = 0
+    # Erreurs hors étape (setup, cleanup) : de même, une entrée par phase, complétée du total.
+    outside: dict[str, list] = {}  # phase → [entrée, nombre d'erreurs]
 
     def flush(observation: StepObservation) -> None:
         nonlocal compared, beyond, beyond_steps
@@ -634,10 +638,13 @@ def compare_case(case: dict, engine: str, events: Iterable[dict], secrets: list[
         if phase != "run":
             if phase == "cleanup":
                 finish_run()  # plus d'opération après run : ce qui manque est constaté avant le nettoyage
-            if kind == "error":
+            if kind == "error" and phase in outside:
+                outside[phase][1] += 1
+            elif kind == "error":
                 # setup charge le jeu du cas (/fixture) ; cleanup supprime la base : racine du cas ("").
-                comparison.record(pointer("fixture") if phase == "setup" else "", None, "unexpected",
-                                  observed=public_error(event["data"]), reason=f"erreur en phase {phase}")
+                entry = comparison.record(pointer("fixture") if phase == "setup" else "", None, "unexpected",
+                                          observed=public_error(event["data"]), reason=f"erreur en phase {phase}")
+                outside[phase] = [entry, 1]
             continue
         if current is not None and current.step != event["step"]:
             flush(current)
@@ -648,6 +655,9 @@ def compare_case(case: dict, engine: str, events: Iterable[dict], secrets: list[
     finish_run()
     if beyond is not None and beyond_steps > 1:
         comparison.amend(beyond, f"{beyond['reason']} ; {beyond_steps} étapes en trop au total")
+    for phase, (entry, total) in outside.items():
+        if total > 1:
+            comparison.amend(entry, f"{entry['reason']} ; {total} erreurs en phase {phase} au total")
     return comparison.report()
 
 
