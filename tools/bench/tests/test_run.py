@@ -1,9 +1,10 @@
-"""Tests de tools/bench/run.py (docs/reference-php-et-memoire.md § X1.2, point 1).
+"""Tests de tools/bench/run.py (docs/reference-php-et-memoire.md § X1.2, points 1 et 2).
 
 Lancement : sh tools/bench/tests/run_test.sh (Python standard en conteneur).
 Chaque test construit un corpus synthétique minimal dans un dossier temporaire,
 lance le lanceur en processus avec tools/bench/tests/fake_program.py comme
-programme sous test, puis lit le code retour, report.json et les traces.
+programme sous test, puis lit le code retour, report.json et les traces. Le
+comparateur lui-même est testé en mémoire par test_compare.py.
 """
 
 from __future__ import annotations
@@ -27,14 +28,32 @@ sys.path.insert(0, str(HERE.parent))
 
 import run  # noqa: E402
 
+# Attentes que remplit le corps complet de fake_program.py (body).
+OPERATIONS = [
+    {"op": "begin", "expect": {"depth": 1}},
+    {"op": "exec", "sql": "INSERT INTO ledger_entry (id, label) VALUES (?, ?)", "params": [1, "é"],
+     "expect": {"affected": 1}},
+    {"op": "commit", "expect": {"commit_outcome": "rolled_back",
+                                "error": {"category": "constraint_violation", "constraint": "foreign_key",
+                                          "phase": "commit", "sql_state": {"postgres": "23503"},
+                                          "transient": False}}},
+    {"op": "state", "expect": {"state": {"ledger_entry": {"order": "sequence", "columns": ["id", "label"],
+                                                          "values": [[1, "é"]]}}}},
+]
+
+
+def fixture_case(case_id: str, *engines: str) -> dict:
+    return {"id": case_id, "layer": case_id.partition(".")[0], "engines": list(engines), "operations": OPERATIONS}
+
+
 CASES = {
-    "dbal/t.both.json": {"id": "dbal.t.both", "layer": "dbal", "engines": ["sqlite", "postgres"]},
-    "dbal/t.pg-only.json": {"id": "dbal.t.pg-only", "layer": "dbal", "engines": ["postgres"]},
-    "dbal/a.first.json": {"id": "dbal.a.first", "layer": "dbal", "engines": ["sqlite"]},
+    "dbal/t.both.json": fixture_case("dbal.t.both", "sqlite", "postgres"),
+    "dbal/t.pg-only.json": fixture_case("dbal.t.pg-only", "postgres"),
+    "dbal/a.first.json": fixture_case("dbal.a.first", "sqlite"),
     # « x-y.json » précède « x.json » dans l'ordre des fichiers, « dbal.x » précède « dbal.x-y ».
-    "dbal/x-y.json": {"id": "dbal.x-y", "layer": "dbal", "engines": ["sqlite"]},
-    "dbal/x.json": {"id": "dbal.x", "layer": "dbal", "engines": ["sqlite"]},
-    "orm/t.orm.json": {"id": "orm.t.orm", "layer": "orm", "engines": ["sqlite", "postgres"]},
+    "dbal/x-y.json": fixture_case("dbal.x-y", "sqlite"),
+    "dbal/x.json": fixture_case("dbal.x", "sqlite"),
+    "orm/t.orm.json": fixture_case("orm.t.orm", "sqlite", "postgres"),
 }
 SECRET_DSN = "postgres://doctrust:motdepasse-synthetique@db:5432/test"
 
@@ -135,10 +154,13 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("é", lines[5])
         report = self.report()
         self.assertIsNone(report["aborted"])
-        self.assertEqual(report["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": False})
+        self.assertEqual(report["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": True,
+                                             "conforming": 1, "divergent": 0})
+        self.assertEqual(case["comparison"]["verdict"], "conforming")
+        self.assertIsNone(case["comparison"]["first_diff"])
 
     def test_line_written_in_pieces_is_reassembled(self) -> None:
-        self.assertEqual(self.assert_trace("split", "complete", 0)["events"], 3)
+        self.assertEqual(self.assert_trace("split", "complete", 0)["events"], 7)
 
     def test_crlf_line_endings_are_accepted(self) -> None:
         self.assertEqual(self.assert_trace("crlf", "complete", 0)["events"], 7)
@@ -159,6 +181,72 @@ class LauncherTest(unittest.TestCase):
             self.assertTrue(worker.is_alive(), "le programme (2,5 s) tourne encore")
             worker.join(15)
         self.assertEqual(outcome.get("code"), 0)
+
+    # --- comparaison à l'attente ---------------------------------------------
+
+    def test_complete_but_divergent_trace_fails_with_its_first_difference(self) -> None:
+        case = self.assert_trace("divergent", "complete", 1)
+        comparison = case["comparison"]
+        self.assertEqual(comparison["verdict"], "divergent")
+        first = comparison["first_diff"]
+        self.assertEqual((first["path"], first["status"], first["step"]), ("/operations/1/expect/affected", "mismatch", 1))
+        self.assertEqual((first["expected"], first["observed"]), ("1", "2"))
+        self.assertEqual(self.report()["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": True,
+                                                    "conforming": 0, "divergent": 1})
+
+    def test_every_controlled_expectation_is_listed(self) -> None:
+        statuses = {item["path"]: item["status"]
+                    for item in self.assert_trace("complete", "complete", 0)["comparison"]["expectations"]}
+        self.assertEqual(statuses["/operations/2/expect/error/sql_state/postgres"], "not_applicable")
+        self.assertEqual(statuses["/operations/3/expect/state/ledger_entry"], "match")
+
+    def test_sql_state_is_checked_under_postgres(self) -> None:
+        code, err = self.launch("complete", engine="postgres")
+        self.assertEqual(code, 0, err)
+        statuses = {item["path"]: item["status"] for item in self.only_case()["comparison"]["expectations"]}
+        self.assertEqual(statuses["/operations/2/expect/error/sql_state/postgres"], "match")
+
+    def test_abnormal_trace_is_compared_on_its_valid_lines(self) -> None:
+        comparison = self.assert_trace("partial", "partial")["comparison"]
+        self.assertEqual(comparison["verdict"], "divergent")
+        self.assertEqual(comparison["first_diff"]["path"], "/operations/1/expect/affected")
+        self.assertEqual(comparison["first_diff"]["status"], "missing")
+        statuses = {item["path"]: item["status"] for item in comparison["expectations"]}
+        self.assertEqual(statuses["/operations/0/expect/depth"], "match")
+
+    def test_case_without_operations_is_an_environment_error(self) -> None:
+        self.write_case("dbal/t.both.json", {"id": "dbal.t.both", "layer": "dbal", "engines": ["sqlite"]})
+        code, err = self.launch("complete")
+        self.assertEqual(code, 3)
+        self.assertIn("operations", err)
+
+    def test_expectation_out_of_shape_is_an_environment_error(self) -> None:
+        shapes = {
+            "expect non objet": [1],
+            "rows sans order": {"rows": {"columns": ["id"], "values": []}},
+            "état non tabulaire": {"state": {"ledger_entry": [[1]]}},
+            "state_one_of non liste": {"state_one_of": {"ledger_entry": {}}},
+            "variante non indexée": {"error": {"category": "driver", "phase": "execute", "sql_state": "23505"}},
+            "variante d'un moteur inconnu": {"error": {"category": "driver", "phase": "execute",
+                                                       "sql_state": {"Postgres": "23505"}}},
+            "variante au mauvais moteur": {"error": {"category": "driver", "phase": "execute",
+                                                     "engine_code": {"postgres": "SQLITE_BUSY"}}},
+            "variante vide": {"error": {"category": "driver", "phase": "execute", "sql_state": {}}},
+            "variante non textuelle": {"error": {"category": "driver", "phase": "execute",
+                                                 "sql_state": {"postgres": 23505}}},
+            "état vide": {"state": {}},
+            "alternative vide": {"state_one_of": [{}, {"ledger_entry": {"order": "sequence", "columns": ["id"],
+                                                                         "values": []}}]},
+        }
+        for index, (name, expect) in enumerate(shapes.items()):
+            with self.subTest(name):
+                self.write_case("dbal/t.both.json", {"id": "dbal.t.both", "layer": "dbal", "engines": ["sqlite"],
+                                                     "operations": [{"op": "x", "expect": expect}]})
+                out = self.tmp / f"out-{index}"
+                code, err = self.launch("complete", out=out)
+                self.assertEqual(code, 3, err)
+                self.assertIn("/operations/0/expect", err)
+                self.assertFalse(out.exists(), "rien n'est lancé avant que le corpus soit lisible")
 
     # --- lignes invalides ----------------------------------------------------
 
@@ -308,7 +396,8 @@ class LauncherTest(unittest.TestCase):
         tricky = "a b; echo pwned $HOME"
         code, err = self.launch(None, program_args=(str(FAKE), "echo-args", tricky))
         self.assertEqual(code, 0, err)
-        args = json.loads(json.loads(self.trace_lines()[1])["data"]["key"])
+        log = (self.out / "stderr" / "dbal.t.both.log").read_text(encoding="utf-8")
+        args = json.loads(log.splitlines()[0])
         self.assertEqual(args[0], tricky)
         self.assertEqual(pathlib.Path(args[args.index("--case") + 1]).name, "t.both.json")
         self.assertEqual(args[args.index("--engine") + 1], "sqlite")

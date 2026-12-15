@@ -1,16 +1,16 @@
 # Lanceur de conformité
 
-`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test et conserve ses traces (docs/reference-php-et-memoire.md § X1.2). Il n'utilise que la bibliothèque standard de Python.
+`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Il n'utilise que la bibliothèque standard de Python.
 
 ```sh
 python -I tools/bench/run.py contract --engine sqlite --layer dbal \
   --fixtures contracts/fixtures --out artifacts/X1.2/sqlite-dbal --program <exécutable>
-sh tools/bench/tests/run_test.sh        # tests du lanceur, en conteneur
+sh tools/bench/tests/run_test.sh        # tests du lanceur et du comparateur, en conteneur
 ```
 
 Pour la couche DBAL, le programme sous test est `doctrust-conformance` (crate `crates/conformance/`, X1.2.b) : `--program target/debug/doctrust-conformance` après `cargo build --locked -p doctrust-conformance`. Il crée une base fraîche par cas et exécute les opérations par l'API publique de `doctrust-dbal`. Son README décrit les événements qu'il émet, ses codes de sortie et ses écarts.
 
-`endurance` et `compare` sont réservées à X1.4 et rendent 4. La comparaison des traces à l'attente du cas arrive en X1.2.c. Jusque-là, le rapport porte `"compared": false`.
+`endurance` et `compare` sont réservées à X1.4 et rendent 4.
 
 ## Protocole d'appel
 
@@ -57,7 +57,7 @@ Chaque événement tient sur une ligne JSON en UTF-8, terminée par `\n` (`\r\n`
 | `result` | au moins un champ parmi `affected`, `rows`, `key`, `connection`, `commit_outcome` |
 | `error` | `category` et `phase` (phase de l'erreur : `commit`, `execute`…), et facultativement `constraint`, `sql_state`, `engine_code`, `transient` (booléen), `message` |
 
-Les valeurs suivent la canonicalisation de `contracts/fixtures/README.md`. Le lanceur contrôle la forme des événements ; leur contenu est comparé à l'attente en X1.2.c.
+Les valeurs suivent la canonicalisation de `contracts/fixtures/README.md`. Le lanceur contrôle la forme des événements, puis compare leur contenu à l'attente du cas.
 
 ## Trace et rapport
 
@@ -73,7 +73,56 @@ Une trace est `complete` seulement si toutes ses lignes sont valides, si `lifecy
 | `failed` | code de sortie non nul |
 | `partial` | flux terminé sans `lifecycle end` |
 
-Les cas retenus sont les fichiers `<fixtures>/<layer>/*.json` dont `engines` contient le moteur, triés par ID. Comme dans `tools/fixtures/validate.py`, l'ID fixe le chemin : `dbal.savepoint.rollback-child` est rangé dans `dbal/savepoint.rollback-child.json`. Un écart rend le code 3 et exclut les doublons.
+Les cas retenus sont les fichiers `<fixtures>/<layer>/*.json` dont `engines` contient le moteur, triés par ID. Comme dans `tools/fixtures/validate.py`, l'ID fixe le chemin : `dbal.savepoint.rollback-child` est rangé dans `dbal/savepoint.rollback-child.json`. Un écart rend le code 3 et exclut les doublons. Le code 3 sanctionne aussi, avant tout lancement :
+- un cas sans liste `operations` d'objets ;
+- un `expect` sans la forme que lit le comparateur, à savoir un objet dont :
+  - `rows` et les tables de `state` portent `order`, `columns` et `values` ;
+  - `state` et chaque état de `state_one_of` (une liste) nomment au moins une table ;
+  - `sql_state` n'est indexé que par `postgres`, et `engine_code` que par `sqlite`, chacun vers un texte.
+
+La validation complète du corpus reste celle de `tools/fixtures/validate.sh`.
+
+## Comparaison à l'attente
+
+Chaque trace, même anormale, est comparée aux `expect` des opérations du cas, selon `contracts/fixtures/README.md` § Comparaison. Ce qu'elle n'a pas atteint compte comme non observé.
+
+- **L'attente fait foi.** Seuls les champs attendus sont comparés ; `message`, un code moteur non attendu ou une table en plus dans l'état sont ignorés.
+- **Une attente non observée est un écart (`missing`), jamais un succès.** Cela vaut aussi pour `columns` d'un résultat vide, que le DBAL n'expose pas (écart connu de `doctrust-conformance`).
+- **Les événements d'une opération portent son indice (`step`).** Dans une étape, la dernière profondeur et le dernier état font foi, et la première erreur est retenue. Un champ observé deux fois rend l'observation ambiguë : c'est un écart.
+- **Les variantes moteur sont explicites.** `sql_state.postgres` et `engine_code.sqlite` sont vérifiés dans leur moteur, contre `sql_state` et `engine_code` de la trace. La variante d'un autre moteur est listée `not_applicable`.
+
+| Attente | Observation | Comparaison |
+| --- | --- | --- |
+| `affected`, `key`, `connection`, `commit_outcome` | champ de `result` | égalité canonique stricte : `1`, `1.0` et `true` diffèrent, l'échelle d'un `decimal` compte |
+| `depth` | `tx_state` | égalité |
+| `rows` | `result.rows` | `columns` dans l'ordre, puis `values` : `sequence` compare la séquence, `multiset` ignore l'ordre et garde les doublons |
+| `state` | `db_state` | chaque table attendue, comparée comme `rows` |
+| `state_one_of` | `db_state` | l'un des états admis, en entier |
+| `error` | `error` | `category`, `phase`, `constraint` et `transient` s'ils sont attendus, puis les variantes du moteur |
+| attentes ORM (`entity`, `managed`…) | aucun événement v1 | `missing` jusqu'à R4.5 |
+
+Écarts sans attente (`unexpected`) :
+- une `error` sur une opération dont l'attente ne prévoit pas d'erreur (chemin `/operations/<i>`) ;
+- une `error` en phase `setup`, pendant le chargement du jeu (chemin `/fixture`) ;
+- une `error` en phase `cleanup`, pendant la suppression de la base (chemin `""`, la racine du cas), rapportée après les opérations ;
+- un événement d'une étape au-delà des opérations du cas. Une seule entrée est créée, pour la première de ces étapes, et son motif donne leur total.
+
+Chaque attente contrôlée est repérée par un JSON Pointer depuis la racine du cas, par exemple `/operations/2/expect/error/category`. Son statut vaut `match`, `mismatch`, `missing`, `unexpected` ou `not_applicable`.
+
+Le premier écart utile est le premier dans l'ordre des opérations. Une erreur en `setup` passe devant tout, une erreur en `cleanup` passe après tout. Dans une opération, l'ordre est le suivant :
+1. l'erreur ;
+2. les champs observés deux fois ;
+3. `commit_outcome`, `affected`, `key`, `connection`, `rows`, `depth`, `state`, `state_one_of` ;
+4. les attentes sans événement v1 (ORM).
+
+Une erreur inattendue vient en tête parce qu'elle explique ce qui manque ensuite.
+
+Le premier écart porte :
+- le chemin précis, par exemple `/operations/0/expect/rows/values/1`. Une ligne observée en trop désigne le tableau (`…/rows/values`), et son indice figure dans le motif ;
+- l'étape, le statut et le motif ;
+- des extraits JSON de l'attendu et de l'observé. Quand une ligne diffère, l'extrait est cette ligne ; quand c'est un bloc entier qui manque (`rows`, `state`), l'extrait est l'attente complète. Les extraits sont bornés à 512 caractères et leurs secrets sont masqués.
+
+## Sorties
 
 `--out` doit être absent ou vide. Il reçoit :
 - `traces/<id>.jsonl` : les lignes valides lues avant la première anomalie ;
@@ -81,12 +130,14 @@ Les cas retenus sont les fichiers `<fixtures>/<layer>/*.json` dont `engines` con
 - `report.json` :
   - le moteur, la couche et l'argv du programme tel qu'il a été donné, sans l'environnement ;
   - `aborted`, la raison d'un arrêt avant le dernier cas, sinon `null` ;
-  - pour chaque cas : `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes` et `problem` (`line` et `reason`).
+  - pour chaque cas : `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` (`line` et `reason`), et `comparison` ;
+  - `comparison` contient `verdict` (`conforming` ou `divergent`), `checked`, `diverging`, `first_diff` (`path`, `step`, `status`, `expected`, `observed`, `reason`) et `expectations`. Ce dernier liste chaque attente contrôlée : `path`, `step`, `status`, plus `reason` en cas d'écart ;
+  - `summary` : `cases`, `complete`, `abnormal`, `compared: true`, `conforming`, `divergent`.
 
 | Code | Sens |
 | --- | --- |
-| 0 | toutes les traces sont complètes |
-| 1 | au moins une trace anormale |
+| 0 | toutes les traces sont complètes et conformes à l'attente |
+| 1 | au moins une trace anormale ou divergente |
 | 2 | usage invalide : argument, délai non fini, cas inconnu, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows |
 | 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), fixtures absentes, illisibles ou mal rangées |
 | 4 | commande non disponible (`endurance`, `compare` : X1.4) |
