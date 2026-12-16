@@ -10,10 +10,12 @@ comparateur lui-même est testé en mémoire par test_compare.py.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
@@ -46,16 +48,22 @@ def fixture_case(case_id: str, *engines: str) -> dict:
     return {"id": case_id, "layer": case_id.partition(".")[0], "engines": list(engines), "operations": OPERATIONS}
 
 
+# Corpus par défaut : un seul cas DBAL par moteur, que launch() rejoue en sélection complète.
 CASES = {
     "dbal/t.both.json": fixture_case("dbal.t.both", "sqlite", "postgres"),
+    "orm/t.orm.json": fixture_case("orm.t.orm", "sqlite", "postgres"),
+}
+# Cas en plus, écrits par les tests de sélection.
+SELECTION_CASES = {
     "dbal/t.pg-only.json": fixture_case("dbal.t.pg-only", "postgres"),
     "dbal/a.first.json": fixture_case("dbal.a.first", "sqlite"),
     # « x-y.json » précède « x.json » dans l'ordre des fichiers, « dbal.x » précède « dbal.x-y ».
     "dbal/x-y.json": fixture_case("dbal.x-y", "sqlite"),
     "dbal/x.json": fixture_case("dbal.x", "sqlite"),
-    "orm/t.orm.json": fixture_case("orm.t.orm", "sqlite", "postgres"),
 }
 SECRET_DSN = "postgres://doctrust:motdepasse-synthetique@db:5432/test"
+PG_URL = "postgres://doctrust@db:5432/test"  # URL synthétique, sans serveur derrière
+DSN = run.DSN_ENV[0]
 
 
 def ev(phase: str, event: str, data: Any, step: int | None = None, **extra: Any) -> str:
@@ -105,9 +113,15 @@ class LauncherTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(case), encoding="utf-8")
 
-    def launch(self, scenario: str | None, *extra: str, cases: tuple[str, ...] = ("dbal.t.both",),
+    def write_selection_corpus(self) -> None:
+        for rel, case in SELECTION_CASES.items():
+            self.write_case(rel, case)
+
+    def launch(self, scenario: str | None, *extra: str, cases: tuple[str, ...] = (),
                engine: str = "sqlite", layer: str = "dbal", program: str | None = None,
-               program_args: tuple[str, ...] | None = None, out: pathlib.Path | None = None) -> tuple[int, str]:
+               program_args: tuple[str, ...] | None = None, out: pathlib.Path | None = None,
+               pg_url: str | None = PG_URL) -> tuple[int, str]:
+        """Lance run.py en processus ; sous postgres, pg_url fixe ORM_TEST_POSTGRES_URL (None la retire)."""
         argv = ["contract", "--engine", engine, "--layer", layer,
                 "--fixtures", str(self.fixtures), "--out", str(out or self.out),
                 "--program", program or sys.executable]
@@ -119,7 +133,11 @@ class LauncherTest(unittest.TestCase):
             argv += ["--case", case]
         argv += list(extra)
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.dict(os.environ), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            if engine == "postgres" and pg_url is None:
+                os.environ.pop(DSN, None)
+            elif engine == "postgres":
+                os.environ[DSN] = pg_url
             code = run.main(argv)
         return code, err.getvalue()
 
@@ -155,7 +173,8 @@ class LauncherTest(unittest.TestCase):
         report = self.report()
         self.assertIsNone(report["aborted"])
         self.assertEqual(report["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": True,
-                                             "conforming": 1, "divergent": 0})
+                                             "conforming": 1, "divergent": 0, "ignored": 0})
+        self.assertEqual(case["status"], "conforming")
         self.assertEqual(case["comparison"]["verdict"], "conforming")
         self.assertIsNone(case["comparison"]["first_diff"])
 
@@ -191,8 +210,9 @@ class LauncherTest(unittest.TestCase):
         first = comparison["first_diff"]
         self.assertEqual((first["path"], first["status"], first["step"]), ("/operations/1/expect/affected", "mismatch", 1))
         self.assertEqual((first["expected"], first["observed"]), ("1", "2"))
+        self.assertEqual(case["status"], "divergent")
         self.assertEqual(self.report()["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": True,
-                                                    "conforming": 0, "divergent": 1})
+                                                    "conforming": 0, "divergent": 1, "ignored": 0})
 
     def test_every_controlled_expectation_is_listed(self) -> None:
         statuses = {item["path"]: item["status"]
@@ -207,7 +227,9 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(statuses["/operations/2/expect/error/sql_state/postgres"], "match")
 
     def test_abnormal_trace_is_compared_on_its_valid_lines(self) -> None:
-        comparison = self.assert_trace("partial", "partial")["comparison"]
+        case = self.assert_trace("partial", "partial")
+        self.assertEqual(case["status"], "abnormal")
+        comparison = case["comparison"]
         self.assertEqual(comparison["verdict"], "divergent")
         self.assertEqual(comparison["first_diff"]["path"], "/operations/1/expect/affected")
         self.assertEqual(comparison["first_diff"]["status"], "missing")
@@ -404,20 +426,139 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(pathlib.Path(args[args.index("--fixtures") + 1]), self.fixtures)
 
     def test_cases_are_selected_by_layer_and_engine_sorted_by_id(self) -> None:
-        code, err = self.launch("complete", cases=())
+        self.write_selection_corpus()
+        code, err = self.launch("complete")
         self.assertEqual(code, 0, err)
         self.assertEqual([c["id"] for c in self.report()["cases"]],
                          ["dbal.a.first", "dbal.t.both", "dbal.x", "dbal.x-y"])
 
     def test_postgres_selection_includes_engine_specific_cases(self) -> None:
-        code, err = self.launch("complete", cases=(), engine="postgres")
+        self.write_selection_corpus()
+        code, err = self.launch("complete", engine="postgres")
         self.assertEqual(code, 0, err)
         self.assertEqual([c["id"] for c in self.report()["cases"]], ["dbal.t.both", "dbal.t.pg-only"])
 
-    def test_orm_layer_reads_orm_cases(self) -> None:
-        code, err = self.launch("complete", cases=(), layer="orm")
+    def test_orm_layer_is_refused_until_r45(self) -> None:
+        code, err = self.launch("complete", layer="orm")
+        self.assertEqual(code, 4, err)
+        self.assertIn("R4.5", err)
+        self.assertFalse(self.out.exists(), "aucun cas ORM n'est lancé")
+
+    def test_postgres_without_its_url_is_an_environment_error(self) -> None:
+        for index, url in enumerate((None, "", "  ")):
+            with self.subTest(url=url):
+                out = self.tmp / f"out-{index}"
+                code, err = self.launch("complete", engine="postgres", pg_url=url, out=out)
+                self.assertEqual(code, 3, err)
+                self.assertIn(DSN, err)
+                self.assertFalse(out.exists(), "rien n'est lancé sans base PostgreSQL")
+
+    def test_case_needing_an_unsupported_capability_is_ignored(self) -> None:
+        fault = dict(fixture_case("dbal.t.fault", "sqlite", "postgres"), requires=["transactions", "fault-injection"])
+        self.write_case("dbal/t.fault.json", fault)
+        code, err = self.launch("complete")
         self.assertEqual(code, 0, err)
-        self.assertEqual([c["id"] for c in self.report()["cases"]], ["orm.t.orm"])
+        report = self.report()
+        ignored = [case for case in report["cases"] if case["id"] == "dbal.t.fault"]
+        self.assertEqual(len(ignored), 1, report["cases"])
+        self.assertEqual(ignored[0]["status"], "ignored")
+        self.assertEqual(ignored[0]["requires"], ["fault-injection"])
+        self.assertIn("COMMIT", ignored[0]["reason"])
+        self.assertFalse((self.out / "traces" / "dbal.t.fault.jsonl").exists(), "un cas ignoré n'est pas lancé")
+        self.assertEqual((report["summary"]["cases"], report["summary"]["conforming"], report["summary"]["ignored"]),
+                         (2, 1, 1), "un cas ignoré n'est jamais compté réussi")
+        # Sous PostgreSQL, la capacité existe : le cas est lancé.
+        out = self.tmp / "out-pg"
+        code, err = self.launch("complete", engine="postgres", out=out)
+        self.assertEqual(code, 0, err)
+        self.assertEqual({case["id"]: case["status"] for case in self.report(out)["cases"]},
+                         {"dbal.t.both": "conforming", "dbal.t.fault": "conforming"})
+
+    def test_partial_selection_is_an_incomplete_report(self) -> None:
+        self.write_selection_corpus()
+        code, err = self.launch("complete", cases=("dbal.t.both",))
+        self.assertEqual(code, 1, err)
+        self.assertIn("rapport incomplet", err)
+        report = self.report()
+        self.assertEqual(report["selection"], {"mode": "partial", "cases": ["dbal.t.both"]})
+        self.assertEqual(self.only_case()["status"], "conforming")
+
+    def test_case_naming_the_whole_corpus_is_a_full_selection(self) -> None:
+        # La sélection est jugée sur son contenu : nommer chaque cas du moteur couvre tout le corpus.
+        code, err = self.launch("complete", cases=("dbal.t.both",))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.report()["selection"], {"mode": "full", "cases": ["dbal.t.both"]})
+
+    def test_all_ignored_cases_are_an_incomplete_report(self) -> None:
+        self.write_case("dbal/t.both.json", dict(CASES["dbal/t.both.json"], requires=["fault-injection"]))
+        code, err = self.launch("complete")
+        self.assertEqual(code, 1, err)
+        self.assertIn("rapport incomplet", err)
+        self.assertIn("aucun cas contrôlé", err)
+        self.assertEqual(self.only_case()["status"], "ignored")
+
+    def test_summary_counts_follow_case_status(self) -> None:
+        # « failed » : trace entière et attentes concordantes, puis code 3 ; « partial » : trace coupée et divergente.
+        for scenario in ("failed", "partial"):
+            with self.subTest(scenario):
+                out = self.tmp / f"out-{scenario}"
+                code, err = self.launch(scenario, out=out)
+                self.assertEqual(code, 1, err)
+                report = self.report(out)
+                self.assertEqual(report["cases"][0]["status"], "abnormal")
+                summary = report["summary"]
+                self.assertEqual((summary["conforming"], summary["divergent"], summary["abnormal"]), (0, 0, 1),
+                                 "un cas anormal n'est compté ni conforme ni divergent")
+                self.assertEqual(summary["conforming"] + summary["divergent"] + summary["abnormal"]
+                                 + summary["ignored"], summary["cases"])
+
+    def test_report_states_the_selection_and_the_environment(self) -> None:
+        with mock.patch.dict(os.environ, {DSN: SECRET_DSN}):
+            code, err = self.launch("complete")
+        self.assertEqual(code, 0, err)
+        report = self.report()
+        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(report["selection"], {"mode": "full", "cases": ["dbal.t.both"]})
+        environment = report["environment"]
+        self.assertEqual(set(environment), {"os", "os_release", "machine", "python", "program_sha256", "postgres_url"})
+        program = pathlib.Path(shutil.which(sys.executable) or sys.executable)
+        self.assertEqual(environment["program_sha256"], hashlib.sha256(program.read_bytes()).hexdigest())
+        self.assertEqual(environment["postgres_url"], "fournie")
+        self.assertNotIn("motdepasse", (self.out / "report.json").read_text(encoding="utf-8"))
+
+    def test_report_problem_detects_missing_duplicate_foreign_or_empty_cases(self) -> None:
+        launched = {"id": "dbal.a", "status": "conforming", "comparison": {"checked": 3}}
+        ignored = {"id": "dbal.b", "status": "ignored", "reason": "capacité absente"}
+        self.assertIsNone(run.report_problem({"cases": [launched, ignored]}, ["dbal.a", "dbal.b"]))
+        problems = {
+            "cas absent": ([launched], "dbal.b"),
+            "cas en double": ([launched, launched, ignored], "dbal.a"),
+            "cas intrus": ([launched, ignored, dict(launched, id="dbal.z")], "dbal.z"),
+            "rien de contrôlé": ([dict(launched, comparison={"checked": 0}), ignored], "dbal.a"),
+            "sans comparaison": ([dict(launched, comparison=None), ignored], "dbal.a"),
+            "sans statut": ([{key: value for key, value in launched.items() if key != "status"}, ignored], "dbal.a"),
+            "statut inconnu": ([dict(launched, status="ok"), ignored], "dbal.a"),
+            "ignoré sans raison": ([launched, dict(ignored, reason="")], "dbal.b"),
+            "tous ignorés": ([dict(ignored, id="dbal.a"), ignored], "ignorés"),
+        }
+        for name, (cases, culprit) in problems.items():
+            with self.subTest(name):
+                problem = run.report_problem({"cases": cases}, ["dbal.a", "dbal.b"])
+                self.assertIsNotNone(problem)
+                self.assertIn(culprit, problem)
+        for report in ({"cases": "x"}, {"cases": ["x"]}, {}, []):
+            with self.subTest(report=report):
+                self.assertIsNotNone(run.report_problem(report, ["dbal.a"]))
+
+    def test_default_program_is_the_conformance_binary(self) -> None:
+        argv = ["contract", "--engine", "sqlite", "--layer", "dbal", "--fixtures", str(self.fixtures),
+                "--out", str(self.out)]
+        err = io.StringIO()
+        # Depuis un dossier vide : le binaire par défaut se cherche relativement au dossier courant.
+        with contextlib.chdir(self.tmp), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = run.main(argv)
+        self.assertEqual(code, 3, err.getvalue())
+        self.assertIn("target/debug/doctrust-conformance", err.getvalue())
 
     def test_report_records_the_program_as_given(self) -> None:
         code, err = self.launch("complete")
@@ -462,6 +603,12 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn("valeur-secrete", err)
 
     # --- codes retour --------------------------------------------------------
+
+    def test_case_requires_must_be_a_list_of_capabilities(self) -> None:
+        self.write_case("dbal/t.both.json", dict(fixture_case("dbal.t.both", "sqlite"), requires="fault-injection"))
+        code, err = self.launch("complete")
+        self.assertEqual(code, 3, err)
+        self.assertIn("requires", err)
 
     def test_unknown_case_is_a_usage_error(self) -> None:
         code, err = self.launch("complete", cases=("dbal.absent",))

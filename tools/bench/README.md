@@ -3,14 +3,26 @@
 `tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Il n'utilise que la bibliothèque standard de Python.
 
 ```sh
+cargo build --locked -p doctrust-conformance   # programme par défaut : target/debug/doctrust-conformance
 python -I tools/bench/run.py contract --engine sqlite --layer dbal \
-  --fixtures contracts/fixtures --out artifacts/X1.2/sqlite-dbal --program <exécutable>
-sh tools/bench/tests/run_test.sh        # tests du lanceur et du comparateur, en conteneur
+  --fixtures contracts/fixtures --out artifacts/X1.2/sqlite-dbal
+sh tools/bench/tests/run_test.sh               # tests du lanceur et du comparateur, en conteneur
 ```
 
-Pour la couche DBAL, le programme sous test est `doctrust-conformance` (crate `crates/conformance/`, X1.2.b) : `--program target/debug/doctrust-conformance` après `cargo build --locked -p doctrust-conformance`. Il crée une base fraîche par cas et exécute les opérations par l'API publique de `doctrust-dbal`. Son README décrit les événements qu'il émet, ses codes de sortie et ses écarts.
+Sous PostgreSQL, l'URL vient de l'instance de test jetable, par `--env-file`, jamais par l'argv :
 
-`endurance` et `compare` sont réservées à X1.4 et rendent 4.
+```sh
+sh tools/db/postgres-test.sh up
+docker run --rm --network doctrust-test --env-file "$(sh tools/db/postgres-test.sh env)" \
+  -v doctrust-target:/t:ro -v "$PWD":/w -w /w python:3.13-slim \
+  python -I tools/bench/run.py contract --engine postgres --layer dbal \
+  --fixtures contracts/fixtures --out artifacts/X1.2/postgres-dbal --program /t/debug/doctrust-conformance
+sh tools/db/postgres-test.sh down
+```
+
+Le programme sous test est `doctrust-conformance` (crate `crates/conformance/`, X1.2.b), pris par défaut à `target/debug/doctrust-conformance` ; `--program` en désigne un autre. Il crée une base fraîche par cas et exécute les opérations par l'API publique de `doctrust-dbal`. Son README décrit les événements qu'il émet, ses codes de sortie et ses écarts.
+
+`--layer orm` rend 4 sans rien écrire : aucun programme ne rejoue les cas ORM avant R4.5. `endurance` et `compare` sont réservées à X1.4 et rendent 4.
 
 ## Protocole d'appel
 
@@ -21,7 +33,7 @@ Le lanceur démarre le programme une fois par cas, sans shell, avec une base fra
 ```
 
 - Le programme est cherché par `shutil.which`, puis lancé à partir du chemin résolu. Sous Windows, un `.bat` ou un `.cmd` est refusé (code 2), parce que cmd.exe réinterpréterait les arguments.
-- Il hérite de l'environnement du lanceur. Le DSN PostgreSQL passe par `ORM_TEST_POSTGRES_URL`, jamais par l'argv.
+- Il hérite de l'environnement du lanceur. Le DSN PostgreSQL passe par `ORM_TEST_POSTGRES_URL`, jamais par l'argv. `--engine postgres` sans cette variable, ou avec une valeur vide ou faite d'espaces, rend 3 avant tout lancement.
   - Un argument qui porte un secret est refusé (code 2). Les formes reconnues sont celles que masque `tools/evidence/run.sh` : mot de passe d'URL, `password=…`, `--…password…`, jeton `Bearer` ou `Basic`, et valeur d'une variable au nom de secret ou d'`ORM_TEST_POSTGRES_URL`.
   - Ces secrets sont masqués (`***`) dans `stderr/<id>.log`, le fichier entier d'un coup.
   - Une ligne de trace qui en contient un est classée `invalid` et n'est pas recopiée.
@@ -78,9 +90,30 @@ Les cas retenus sont les fichiers `<fixtures>/<layer>/*.json` dont `engines` con
 - un `expect` sans la forme que lit le comparateur, à savoir un objet dont :
   - `rows` et les tables de `state` portent `order`, `columns` et `values` ;
   - `state` et chaque état de `state_one_of` (une liste) nomment au moins une table ;
-  - `sql_state` n'est indexé que par `postgres`, et `engine_code` que par `sqlite`, chacun vers un texte.
+  - `sql_state` n'est indexé que par `postgres`, et `engine_code` que par `sqlite`, chacun vers un texte ;
+- un `requires` qui n'est pas une liste de textes.
 
 La validation complète du corpus reste celle de `tools/fixtures/validate.sh`.
+
+## Cas ignorés
+
+Un cas déclare dans `requires` les capacités dont il dépend. Le lanceur tient la table des capacités qu'un moteur n'offre pas (`UNSUPPORTED` dans `run.py`) : le programme sous test ne peut pas se dispenser d'un cas.
+
+| Moteur | Capacité absente | Raison | Cas concerné |
+| --- | --- | --- | --- |
+| `sqlite` | `fault-injection` | SQLite embarqué : pas de lien à perdre pendant COMMIT (écart documenté de R3.3, `tests/contracts/dbal.rs`) | `dbal.commit.connection-lost` |
+
+Un cas ignoré n'est pas lancé : il n'a ni trace ni `stderr`. Son entrée du rapport se réduit à `id`, `file`, `status: "ignored"`, `requires` (les capacités manquantes) et `reason`. Il ne compte jamais comme conforme, et il ne rend pas non plus le code non nul.
+
+## Sélection et complétude
+
+Sans `--case`, la sélection couvre tout le corpus du moteur (`selection.mode` vaut `full`). Un `--case` qui ne nomme pas tout ce corpus la rend partielle (`partial`) : les cas choisis sont lancés et comparés, mais le rapport ne fait pas foi, et le code vaut 1 avec le message « rapport incomplet ». La sélection est jugée sur son contenu : des `--case` qui nomment chaque cas du moteur forment une sélection complète.
+
+Une fois écrit, `report.json` est relu. Il est incomplet, code 1, si :
+- un cas sélectionné est absent ou figure plusieurs fois, ou un cas hors sélection y figure ;
+- un cas n'a pas de statut connu, ou un cas ignoré n'a pas de raison ;
+- un cas lancé n'a contrôlé aucune attente (`comparison.checked` < 1) ;
+- tous les cas sélectionnés sont ignorés.
 
 ## Comparaison à l'attente
 
@@ -129,18 +162,30 @@ Le premier écart porte :
 `--out` doit être absent ou vide. Il reçoit :
 - `traces/<id>.jsonl` : les lignes valides lues avant la première anomalie ;
 - `stderr/<id>.log`, secrets masqués ;
-- `report.json` :
+- `report.json`, au format `schema_version: 2` :
   - le moteur, la couche et l'argv du programme tel qu'il a été donné, sans l'environnement ;
+  - `environment` : `os`, `os_release`, `machine`, `python`, `program_sha256` (empreinte du programme résolu, `null` s'il est illisible) et `postgres_url`, qui vaut `"fournie"` ou `null`, jamais l'URL ;
+  - `selection` : `mode` (`full` ou `partial`) et `cases`, les IDs sélectionnés ;
   - `aborted`, la raison d'un arrêt avant le dernier cas, sinon `null` ;
-  - pour chaque cas : `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` (`line` et `reason`), et `comparison` ;
+  - pour chaque cas lancé : `status` (`conforming`, `divergent` si la trace est complète, `abnormal` sinon), `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` (`line` et `reason`), et `comparison`. Un cas ignoré a la forme décrite au § Cas ignorés ;
   - `comparison` contient `verdict` (`conforming` ou `divergent`), `checked`, `diverging`, `first_diff` (`path`, `step`, `status`, `expected`, `observed`, `reason`) et `expectations`. Ce dernier liste chaque attente contrôlée : `path`, `step`, `status`, plus `reason` en cas d'écart ;
-  - `summary` : `cases`, `complete`, `abnormal`, `compared: true`, `conforming`, `divergent`.
+  - `summary` : `cases`, le nombre de cas rapportés (moins que `selection.cases` si `aborted` est renseigné) ; `conforming`, `divergent`, `abnormal` et `ignored`, qui comptent les statuts et dont la somme vaut `cases` ; `complete`, les cas lancés dont la trace est complète ; `compared: true`. Un cas anormal dont les attentes concordent n'est compté ni conforme ni divergent.
 
 | Code | Sens |
 | --- | --- |
-| 0 | toutes les traces sont complètes et conformes à l'attente |
-| 1 | au moins une trace anormale ou divergente |
+| 0 | sélection complète, rapport complet, et tous les cas lancés ont une trace complète et conforme (les cas ignorés n'y font pas obstacle) |
+| 1 | au moins une trace anormale ou divergente, ou rapport incomplet, dont un `--case` qui ne couvre pas tout le corpus du moteur |
 | 2 | usage invalide : argument, délai non fini, cas inconnu, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows |
-| 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), fixtures absentes, illisibles ou mal rangées, cas sans `operations` ou dont un `expect` n'a pas la forme lue par le comparateur (voir § Trace et rapport) |
-| 4 | commande non disponible (`endurance`, `compare` : X1.4) |
+| 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL, fixtures absentes, illisibles ou mal rangées, cas sans `operations`, `requires` mal formé, ou `expect` sans la forme lue par le comparateur (voir § Trace et rapport) |
+| 4 | commande ou couche non disponible : `--layer orm` (R4.5), `endurance` et `compare` (X1.4) |
 | 70 | erreur interne du lanceur, distincte d'une trace anormale |
+
+## Écarts attendus sur le corpus
+
+Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqués. Rejeu du corpus DBAL (14 cas) : SQLite donne 11 conformes, 2 divergents et 1 ignoré ; PostgreSQL donne 12 conformes et 2 divergents. Le code vaut donc 1 sur les deux moteurs.
+
+| Cas | Moteur | Premier écart | Cause |
+| --- | --- | --- | --- |
+| `dbal.results.empty-vs-null-row` | tous | `/operations/1/expect/rows/columns` | le DBAL n'expose pas les colonnes d'un résultat vide (écart connu de `doctrust-conformance`) |
+| `dbal.commit.deferred-foreign-key-refused` | `postgres` | `/operations/4/expect/rows/columns` | même cause : la lecture après le COMMIT refusé est vide |
+| `dbal.commit.deferred-foreign-key-refused` | `sqlite` | `/operations/4/expect/rows/values` | la lecture après le COMMIT refusé voit encore la ligne refusée : la transaction reste ouverte alors que l'issue annoncée est `rolled_back` (DOCT-118). Une fois ce défaut corrigé, l'écart de colonnes vides demeure |
