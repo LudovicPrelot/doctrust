@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Lanceur de conformité Doctrust (docs/reference-php-et-memoire.md § X1.2).
 
-    python -I tools/bench/run.py contract --engine <sqlite|postgres> --layer <dbal|orm>
-        --fixtures <dossier> --out <dossier> --program <exécutable> [--program-arg=<arg>]...
+    python -I tools/bench/run.py contract --engine <sqlite|postgres> --layer dbal
+        --fixtures <dossier> --out <dossier> [--program <exécutable>] [--program-arg=<arg>]...
         [--case <id>]... [--timeout <secondes>] [--max-line-bytes <octets>]
     python -I tools/bench/run.py endurance|compare ...   (X1.4 : pas encore disponibles)
 
@@ -24,23 +24,31 @@ observée est un écart, et seule une variante déclarée pour le moteur lancé 
 vérifiée. Le rapport garde l'état de chaque attente et le premier écart utile, avec
 le chemin de l'attente dans le cas.
 
-Sorties dans --out (absent ou vide) : traces/<id>.jsonl (lignes valides),
-stderr/<id>.log et report.json.
+Le programme par défaut est target/debug/doctrust-conformance. Un cas qui requiert une
+capacité absente du moteur (table UNSUPPORTED) n'est pas lancé : il est ignoré avec sa
+raison et ne compte jamais comme réussi. --engine postgres exige ORM_TEST_POSTGRES_URL ;
+--layer orm est refusé jusqu'à R4.5.
 
-Code retour : 0 toutes les traces sont complètes et conformes, 1 au moins une trace
-anormale ou divergente, 2 usage invalide, 3 environnement absent (programme ou
-fixtures), 4 commande non disponible, 70 erreur interne du lanceur. Python standard
-uniquement.
+Sorties dans --out (absent ou vide) : traces/<id>.jsonl (lignes valides),
+stderr/<id>.log et report.json (cas, statut, premier écart, sélection, environnement).
+
+Code retour : 0 tous les cas lancés sont complets et conformes et le rapport couvre tout
+le corpus du moteur, 1 au moins une trace anormale ou divergente, ou un rapport incomplet
+(dont un --case qui ne couvre pas tout le corpus du moteur), 2 usage invalide, 3 environnement absent
+(programme, fixtures, URL PostgreSQL), 4 commande ou couche non disponible, 70 erreur
+interne du lanceur. Python standard uniquement.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import math
 import os
 import pathlib
+import platform
 import queue
 import re
 import shutil
@@ -60,7 +68,8 @@ EXIT_UNAVAILABLE = 4
 EXIT_INTERNAL = 70
 
 FORMAT_VERSION = 1
-REPORT_VERSION = 1
+REPORT_VERSION = 2
+DEFAULT_PROGRAM = "target/debug/doctrust-conformance"  # cargo build --locked -p doctrust-conformance
 DEFAULT_TIMEOUT_S = 60.0
 DEFAULT_MAX_LINE_BYTES = 8 * 1024 * 1024
 # Après l'arrêt forcé, délai laissé aux lignes déjà émises pour être lues.
@@ -83,6 +92,15 @@ UNAVAILABLE = {
     "endurance": "endurance relève de X1.4 (mesures de ressources et d'endurance) : pas encore disponible",
     "compare": "compare relève de X1.4 (comparaison de séries) : pas encore disponible",
 }
+ORM_UNAVAILABLE = "couche orm indisponible jusqu'à R4.5 : aucun cas ORM n'est rejoué"
+# Capacités (requires des cas) qu'un moteur n'offre pas. Un cas qui en dépend n'est pas lancé :
+# il est ignoré avec cette raison et ne compte jamais comme réussi. La table appartient au
+# lanceur : le programme sous test ne peut pas se dispenser d'un cas.
+UNSUPPORTED = {
+    "sqlite": {"fault-injection": "SQLite embarqué : pas de lien à perdre pendant COMMIT "
+                                  "(écart documenté de R3.3, tests/contracts/dbal.rs)"},
+}
+STATUSES = ("conforming", "divergent", "abnormal", "ignored")
 
 # Secrets : mêmes formes que redact() de tools/evidence/run.sh.
 DSN_ENV = ("ORM_TEST_POSTGRES_URL",)
@@ -871,6 +889,9 @@ def select_cases(fixtures: pathlib.Path, layer: str,
             if problem:
                 raise FixtureError(f"attente hors forme dans {rel}, {pointer('operations', index, 'expect')} : "
                                    f"{problem} (tools/fixtures/validate.sh)")
+        requires = case.get("requires", [])
+        if not isinstance(requires, list) or not all(isinstance(item, str) for item in requires):
+            raise FixtureError(f"requires n'est pas une liste de capacités : {rel}")
         if engine in engines:
             selected.append((case_id, path, rel, case))
     return sorted(selected, key=lambda entry: entry[0])
@@ -885,10 +906,78 @@ def passed(result: dict) -> bool:
     return result["trace"] == "complete" and result["comparison"]["verdict"] == "conforming"
 
 
-def write_report(out: pathlib.Path, args: argparse.Namespace, results: list[dict],
-                 aborted: str | None) -> None:
-    complete = sum(1 for result in results if result["trace"] == "complete")
-    conforming = sum(1 for result in results if result["comparison"]["verdict"] == "conforming")
+def case_status(result: dict) -> str:
+    """Statut d'un cas lancé : conforme, divergent (trace complète) ou anormal (trace incomplète)."""
+    if passed(result):
+        return "conforming"
+    return "divergent" if result["trace"] == "complete" else "abnormal"
+
+
+def ignored_reason(case: dict, engine: str) -> tuple[list[str], str] | None:
+    """Capacités requises que le moteur n'offre pas, et la raison qui fait ignorer le cas."""
+    gaps = [capability for capability in case.get("requires", []) if capability in UNSUPPORTED.get(engine, {})]
+    if not gaps:
+        return None
+    return gaps, " ; ".join(UNSUPPORTED[engine][capability] for capability in gaps)
+
+
+def file_sha256(path: str) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def describe_environment(program: str) -> dict:
+    """Ce qui situe le run. Aucune valeur d'environnement : l'URL PostgreSQL n'est que signalée."""
+    return {
+        "os": platform.system(),
+        "os_release": platform.release(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "program_sha256": file_sha256(program),
+        "postgres_url": "fournie" if os.environ.get(DSN_ENV[0], "").strip() else None,
+    }
+
+
+def report_problem(report: Any, selected: list[str]) -> str | None:
+    """Premier défaut qui rend le rapport incomplet ; None s'il couvre chaque cas sélectionné."""
+    cases = report.get("cases") if isinstance(report, dict) else None
+    if not isinstance(cases, list) or not all(isinstance(case, dict) for case in cases):
+        return "liste des cas absente ou mal formée"
+    seen = collections.Counter(case.get("id") for case in cases)
+    for case_id in selected:
+        if seen[case_id] == 0:
+            return f"cas sélectionné absent : {case_id}"
+        if seen[case_id] > 1:
+            return f"cas présent plusieurs fois : {case_id}"
+    foreign = sorted(str(case_id) for case_id in seen if case_id not in set(selected))
+    if foreign:
+        return f"cas hors sélection : {', '.join(foreign)}"
+    for case in cases:
+        if case.get("status") not in STATUSES:
+            return f"statut absent ou inconnu : {case['id']}"
+        if case.get("status") == "ignored":
+            if not case.get("reason"):
+                return f"cas ignoré sans raison : {case['id']}"
+            continue
+        comparison = case.get("comparison")
+        if not isinstance(comparison, dict) or not is_int(comparison.get("checked")) or comparison["checked"] < 1:
+            return f"aucune attente contrôlée : {case['id']}"
+    if cases and all(case.get("status") == "ignored" for case in cases):
+        return "aucun cas contrôlé : tous les cas sélectionnés sont ignorés"
+    return None
+
+
+def write_report(out: pathlib.Path, args: argparse.Namespace, results: list[dict], aborted: str | None,
+                 selection: dict, environment: dict) -> None:
+    # Les compteurs suivent le statut de chaque cas : un cas anormal dont les attentes concordent n'est pas conforme.
+    counts = collections.Counter(result["status"] for result in results)
+    complete = sum(1 for result in results if result["status"] != "ignored" and result["trace"] == "complete")
     report = {
         "schema_version": REPORT_VERSION,
         "command": "contract",
@@ -899,16 +988,21 @@ def write_report(out: pathlib.Path, args: argparse.Namespace, results: list[dict
         "program": [args.program, *args.program_arg],
         "timeout_s": args.timeout,
         "max_line_bytes": args.max_line_bytes,
+        "environment": environment,
+        "selection": selection,
         "aborted": aborted,
         "cases": results,
-        "summary": {"cases": len(results), "complete": complete, "abnormal": len(results) - complete,
-                    "compared": True, "conforming": conforming, "divergent": len(results) - conforming},
+        "summary": {"cases": len(results), "complete": complete, "abnormal": counts["abnormal"],
+                    "compared": True, "conforming": counts["conforming"], "divergent": counts["divergent"],
+                    "ignored": counts["ignored"]},
     }
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                                      encoding="utf-8")
 
 
 def contract(args: argparse.Namespace) -> int:
+    if args.layer == "orm":
+        return fail(ORM_UNAVAILABLE, EXIT_UNAVAILABLE)
     secrets = environment_secrets(os.environ)
     if any(contains_secret(arg, secrets) for arg in [args.program, *args.program_arg]):
         return fail("un DSN, mot de passe ou jeton ne passe jamais par l'argv : le fournir par "
@@ -921,6 +1015,9 @@ def contract(args: argparse.Namespace) -> int:
     fixtures = pathlib.Path(args.fixtures)
     if not (fixtures / args.layer).is_dir():
         return fail(f"dossier de fixtures introuvable : {fixtures / args.layer}", EXIT_ENVIRONMENT)
+    if args.engine == "postgres" and not os.environ.get(DSN_ENV[0], "").strip():
+        return fail(f"--engine postgres exige {DSN_ENV[0]} dans l'environnement "
+                    "(sh tools/db/postgres-test.sh env, passé par --env-file)", EXIT_ENVIRONMENT)
     program = shutil.which(args.program)
     if program is None:
         return fail(f"programme sous test introuvable ou non exécutable : {args.program}", EXIT_ENVIRONMENT)
@@ -931,36 +1028,59 @@ def contract(args: argparse.Namespace) -> int:
         cases = select_cases(fixtures, args.layer, args.engine)
     except FixtureError as exc:
         return fail(str(exc), EXIT_ENVIRONMENT)
+    corpus = [entry[0] for entry in cases]
     if args.case:
-        known = {entry[0] for entry in cases}
-        missing = sorted(set(args.case) - known)
+        missing = sorted(set(args.case) - set(corpus))
         if missing:
             return fail(f"cas absent de {args.layer}/ ou non prévu pour {args.engine} : {', '.join(missing)}",
                         EXIT_USAGE)
         cases = [entry for entry in cases if entry[0] in set(args.case)]
     if not cases:
         return fail(f"aucun cas {args.layer} prévu pour {args.engine}", EXIT_USAGE)
+    selected = [entry[0] for entry in cases]
+    # La sélection est jugée sur son contenu : un --case qui nomme tout le corpus du moteur reste complet.
+    selection = {"mode": "full" if selected == corpus else "partial", "cases": selected}
+    environment = describe_environment(program)
 
     (out / "traces").mkdir(parents=True, exist_ok=True)
     (out / "stderr").mkdir(exist_ok=True)
     results: list[dict] = []
     for case_id, path, rel, case in cases:
+        skip = ignored_reason(case, args.engine)
+        if skip is not None:
+            gaps, reason = skip
+            results.append({"id": case_id, "file": rel, "status": "ignored", "requires": gaps, "reason": reason})
+            print(f"{'ignoré':<21} {case_id} ({reason})")
+            continue
         try:
             result = run_case(case_id, path, rel, args, program, out, secrets)
         except LaunchError as exc:
-            write_report(out, args, results, str(exc))
+            write_report(out, args, results, str(exc), selection, environment)
             return fail(str(exc), EXIT_ENVIRONMENT)
         # Même anormale, la trace est comparée : ce qu'elle n'a pas atteint est un écart missing.
         comparison = compare_case(case, args.engine, read_trace(out / "traces" / f"{case_id}.jsonl"), secrets)
         result["comparison"] = comparison
+        result["status"] = case_status(result)
         results.append(result)
         first = comparison["first_diff"]
         where = f" ; premier écart : {first['path']} ({first['status']})" if first else ""
         print(f"{result['trace']:<10} {comparison['verdict']:<10} {case_id} ({result['events']} événements){where}")
-    write_report(out, args, results, None)
-    ok = sum(1 for result in results if passed(result))
-    print(f"{ok}/{len(results)} cas complets et conformes ; rapport : {out / 'report.json'}")
-    return EXIT_OK if ok == len(results) else EXIT_ABNORMAL
+    write_report(out, args, results, None, selection, environment)
+
+    # Le rapport fait foi seulement s'il couvre chaque cas du corpus du moteur : il est relu tel qu'écrit.
+    report_path = out / "report.json"
+    try:
+        problem = report_problem(json.loads(report_path.read_text(encoding="utf-8")), selected)
+    except (OSError, ValueError) as exc:
+        problem = f"report.json illisible ({exc})"
+    if problem is None and selection["mode"] == "partial":
+        problem = f"sélection partielle par --case ({len(selected)} cas sur {len(corpus)}) : ce rapport ne fait pas foi"
+    counts = collections.Counter(result["status"] for result in results)
+    print(f"{counts['conforming']} conformes, {counts['divergent']} divergents, {counts['abnormal']} anormaux, "
+          f"{counts['ignored']} ignorés sur {len(results)} cas ; rapport : {report_path}")
+    if problem is not None:
+        return fail(f"rapport incomplet : {problem}", EXIT_ABNORMAL)
+    return EXIT_OK if counts["conforming"] + counts["ignored"] == len(results) else EXIT_ABNORMAL
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -971,7 +1091,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--layer", required=True, choices=LAYERS)
     run.add_argument("--fixtures", required=True, type=pathlib.Path, help="racine du corpus (contracts/fixtures)")
     run.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
-    run.add_argument("--program", required=True, help="exécutable du programme sous test")
+    run.add_argument("--program", default=DEFAULT_PROGRAM,
+                     help=f"exécutable du programme sous test (défaut : {DEFAULT_PROGRAM})")
     run.add_argument("--program-arg", action="append", default=[],
                      help="argument fixe placé avant le protocole (répétable ; --program-arg=-x)")
     run.add_argument("--case", action="append", default=[], help="ID d'un cas à exécuter (répétable)")
