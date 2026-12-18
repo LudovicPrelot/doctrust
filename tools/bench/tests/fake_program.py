@@ -21,6 +21,13 @@ import sys
 import time
 
 OUT = sys.stdout.buffer
+ERR = sys.stderr.buffer
+
+
+def diag(text: str) -> None:
+    """Diagnostic sur stderr en UTF-8, comme le vrai programme, quelle que soit la page de code (cp1252 sous Windows)."""
+    ERR.write(text.encode("utf-8"))
+    ERR.flush()
 
 
 def case_id(argv: list[str]) -> str:
@@ -141,13 +148,11 @@ def main(argv: list[str]) -> int:
         time.sleep(60)
         emit(finish(case))
     elif scenario == "stderr-flood":
-        sys.stderr.write("diagnostic " * 200_000)
-        sys.stderr.flush()
+        diag("diagnostic " * 200_000)
         complete(case)
     elif scenario == "echo-args":
         # Les arguments reçus vont sur stderr : la trace reste celle qu'attend le cas.
-        sys.stderr.write(json.dumps(argv[2:], ensure_ascii=False) + "\n")
-        sys.stderr.flush()
+        diag(json.dumps(argv[2:], ensure_ascii=False) + "\n")
         complete(case)
     elif scenario == "emit":
         # Émet tels quels les arguments placés avant le protocole, {case} remplacé ;
@@ -184,14 +189,13 @@ def main(argv: list[str]) -> int:
         emit(start(case))
     elif scenario == "echo-env":
         dsn = os.environ.get("ORM_TEST_POSTGRES_URL", "")
-        sys.stderr.write(f"connexion refusée : {dsn}\n")
-        sys.stderr.flush()
+        diag(f"connexion refusée : {dsn}\n")
         emit(start(case))
         emit(line(case, "run", "error", {"category": "connection_lost", "phase": "connect",
                                          "message": f"échec sur {dsn}"}, 0))
         emit(finish(case))
     else:
-        print(f"scénario inconnu : {scenario}", file=sys.stderr)
+        diag(f"scénario inconnu : {scenario}\n")
         return 64
     return 0
 

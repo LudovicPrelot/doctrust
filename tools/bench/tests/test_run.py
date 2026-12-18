@@ -704,7 +704,9 @@ class LauncherTest(unittest.TestCase):
     # --- secrets -------------------------------------------------------------
 
     def test_secrets_from_the_environment_never_reach_the_outputs(self) -> None:
-        with mock.patch.dict(os.environ, {"ORM_TEST_POSTGRES_URL": SECRET_DSN}):
+        # PYTHONIOENCODING impose au faux programme la page de code de Windows, même sous Linux :
+        # son diagnostic doit rester en UTF-8, comme celui du vrai programme.
+        with mock.patch.dict(os.environ, {"ORM_TEST_POSTGRES_URL": SECRET_DSN, "PYTHONIOENCODING": "cp1252"}):
             code, err = self.launch("echo-env")
         self.assertEqual(code, 1, err)
         case = self.only_case()
