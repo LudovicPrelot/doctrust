@@ -98,8 +98,36 @@ Interface à implémenter et tester.
 
 ```sh
 python tools/bench/run.py contract --engine sqlite --layer dbal --fixtures contracts/fixtures --out artifacts/X1.2/sqlite-dbal
-python tools/bench/run.py contract --engine postgres --layer orm --fixtures contracts/fixtures --out artifacts/X1.2/pg-orm
+python tools/bench/run.py contract --engine postgres --layer dbal --fixtures contracts/fixtures --out artifacts/X1.2/postgres-dbal
 ```
+
+La couche ORM est rejouée à partir de R4.5. D'ici là, `--layer orm` rend 4 sans rien lancer.
+
+Livré par DOCT-24 (sous-tâches DOCT-111 à DOCT-115 et DOCT-117). L'usage, le format des événements, les règles de comparaison et les codes de sortie sont décrits dans `tools/bench/README.md`.
+
+- **Lanceur.** `tools/bench/run.py contract`, en Python standard (3.11 ou plus), lit au fil de l'eau le JSONL typé du programme sous test (format v1). Il classe chaque trace : complète, invalide, tronquée, trop longue, hors délai, tuée, en échec ou partielle. Il la compare ensuite aux attentes du cas et garde le premier écart utile, avec des extraits bornés et dont les secrets sont masqués. `endurance` et `compare` rendent 4 jusqu'à X1.4.
+- **Programme sous test.** `doctrust-conformance` (`crates/conformance/`) exécute un cas DBAL sur une base fraîche, par l'API publique de `doctrust-dbal`. Sous PostgreSQL, le cas de coupure au `COMMIT` passe par l'injection de panne de R3.3. Sous SQLite, le lanceur l'ignore et en donne la raison.
+- **Rapport.** `report.json` donne :
+  - le statut de chaque cas : conforme, divergent, anormal ou ignoré ;
+  - l'environnement, dont l'empreinte du programme, l'URL PostgreSQL n'étant jamais recopiée ;
+  - la sélection.
+
+  Il ne fait foi que s'il couvre tout le corpus du moteur.
+- **Résultat.** Sur les 14 cas DBAL :
+  - SQLite : 11 conformes, 2 divergents et 1 ignoré ;
+  - PostgreSQL 18.3 : 12 conformes et 2 divergents.
+
+  Les quatre écarts sont des défauts du produit. Ils sont déclarés dans `tools/bench/known-gaps.json` :
+  - le DBAL n'expose pas les colonnes d'un résultat vide, sur les deux moteurs. C'est aussi la cause de l'écart de PostgreSQL sur le `COMMIT` refusé ;
+  - après un `COMMIT` refusé, SQLite garde la transaction ouverte (DOCT-118).
+
+  Avec `--known-gaps`, le lanceur rend 0 tant que ces écarts sont observés tels quels : chacun est l'unique écart de son cas, avec le chemin, le statut et la valeur observée déclarés. Il rend 1 sur un écart nouveau, sur une autre valeur au même endroit, ou sur un écart corrigé resté dans la liste.
+- **CI.**
+  - Le job `paths` exécute les tests du lanceur sous Linux et sous Windows.
+  - Le job `conformance (sqlite)` rejoue le corpus sur SQLite.
+  - Le job `postgres (serveur réel)` le rejoue sur son service PostgreSQL, même si les tests du pilote échouent, mais pas si le programme sous test ne compile pas.
+  - Les rapports sont conservés en artefacts, dans `preuves-conformance-sqlite` et `preuves-postgres`. `tools/ci/tests/workflow_test.sh` contrôle ces étapes.
+- **Hors périmètre.** Le point 3 (adaptateur externe) attend que P1 soit prêt. Les cas ORM sont ajoutés en R4.5.
 
 ### X1.3 Construire les charges et les comparateurs de performance
 

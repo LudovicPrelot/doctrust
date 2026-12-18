@@ -61,6 +61,9 @@ SELECTION_CASES = {
     "dbal/x-y.json": fixture_case("dbal.x-y", "sqlite"),
     "dbal/x.json": fixture_case("dbal.x", "sqlite"),
 }
+# Écart connu que produit le scénario divergent (affected observé à 2, attendu à 1).
+GAP = {"engine": "sqlite", "layer": "dbal", "case": "dbal.t.both", "path": "/operations/1/expect/affected",
+       "status": "mismatch", "observed": "2", "reason": "écart synthétique", "ticket": "DOCT-1"}
 SECRET_DSN = "postgres://doctrust:motdepasse-synthetique@db:5432/test"
 PG_URL = "postgres://doctrust@db:5432/test"  # URL synthétique, sans serveur derrière
 DSN = run.DSN_ENV[0]
@@ -173,7 +176,7 @@ class LauncherTest(unittest.TestCase):
         report = self.report()
         self.assertIsNone(report["aborted"])
         self.assertEqual(report["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": True,
-                                             "conforming": 1, "divergent": 0, "ignored": 0})
+                                             "conforming": 1, "divergent": 0, "ignored": 0, "known": 0})
         self.assertEqual(case["status"], "conforming")
         self.assertEqual(case["comparison"]["verdict"], "conforming")
         self.assertIsNone(case["comparison"]["first_diff"])
@@ -212,7 +215,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual((first["expected"], first["observed"]), ("1", "2"))
         self.assertEqual(case["status"], "divergent")
         self.assertEqual(self.report()["summary"], {"cases": 1, "complete": 1, "abnormal": 0, "compared": True,
-                                                    "conforming": 0, "divergent": 1, "ignored": 0})
+                                                    "conforming": 0, "divergent": 1, "ignored": 0, "known": 0})
 
     def test_every_controlled_expectation_is_listed(self) -> None:
         statuses = {item["path"]: item["status"]
@@ -517,8 +520,9 @@ class LauncherTest(unittest.TestCase):
             code, err = self.launch("complete")
         self.assertEqual(code, 0, err)
         report = self.report()
-        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(report["schema_version"], 3)
         self.assertEqual(report["selection"], {"mode": "full", "cases": ["dbal.t.both"]})
+        self.assertIsNone(report["known_gaps"], "sans --known-gaps, aucun écart n'est connu")
         environment = report["environment"]
         self.assertEqual(set(environment), {"os", "os_release", "machine", "python", "program_sha256", "postgres_url"})
         program = pathlib.Path(shutil.which(sys.executable) or sys.executable)
@@ -549,6 +553,136 @@ class LauncherTest(unittest.TestCase):
         for report in ({"cases": "x"}, {"cases": ["x"]}, {}, []):
             with self.subTest(report=report):
                 self.assertIsNotNone(run.report_problem(report, ["dbal.a"]))
+
+    # --- écarts connus (--known-gaps) ----------------------------------------
+
+    def known_gaps(self, *entries: dict, document: Any = None) -> pathlib.Path:
+        """Écrit un fichier d'écarts connus ; document (objet ou texte brut) remplace son contenu entier."""
+        path = self.tmp / "known-gaps.json"
+        content = {"schema_version": 1, "gaps": list(entries)} if document is None else document
+        path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        return path
+
+    def test_declared_known_gap_stays_divergent_and_exits_zero(self) -> None:
+        gaps = self.known_gaps(GAP)
+        code, err = self.launch("divergent", "--known-gaps", str(gaps))
+        self.assertEqual(code, 0, err)
+        case = self.only_case()
+        self.assertEqual(case["status"], "divergent", "un écart connu reste un écart")
+        self.assertEqual(case["known_gap"], {"path": GAP["path"], "status": "mismatch", "observed": "2",
+                                             "reason": GAP["reason"], "ticket": "DOCT-1"})
+        report = self.report()
+        self.assertEqual((report["summary"]["divergent"], report["summary"]["known"]), (1, 1))
+        self.assertEqual(report["known_gaps"], {"file": str(gaps), "sha256": hashlib.sha256(gaps.read_bytes()).hexdigest(),
+                                                "matched": ["dbal.t.both"], "unmatched": []})
+
+    def test_resolved_known_gap_fails_until_it_is_removed(self) -> None:
+        gaps = self.known_gaps(GAP)
+        code, err = self.launch("complete", "--known-gaps", str(gaps))
+        self.assertEqual(code, 1, err)
+        self.assertIn("écart connu non retrouvé", err)
+        self.assertIn(str(gaps), err)
+        self.assertEqual(self.only_case()["status"], "conforming")
+        unmatched = self.report()["known_gaps"]["unmatched"]
+        self.assertEqual([entry["id"] for entry in unmatched], ["dbal.t.both"])
+        self.assertIn("résolu", unmatched[0]["reason"])
+
+    def test_known_gap_does_not_cover_another_difference(self) -> None:
+        # Même chemin, mais autre statut ou autre valeur observée : une régression au même endroit n'est pas admise.
+        scenarios = {
+            "autre chemin": ("divergent", dict(GAP, path="/operations/3/expect/state"), "écart différent"),
+            "autre statut": ("divergent", dict(GAP, status="missing", observed=None), "écart différent"),
+            "autre valeur observée": ("divergent", dict(GAP, observed="3"), "écart différent"),
+            "trace anormale": ("partial", GAP, "anormale"),
+        }
+        for index, (name, (scenario, gap, reason)) in enumerate(scenarios.items()):
+            with self.subTest(name):
+                out = self.tmp / f"out-{index}"
+                code, err = self.launch(scenario, "--known-gaps", str(self.known_gaps(gap)), out=out)
+                self.assertEqual(code, 1, err)
+                self.assertNotIn("known_gap", self.only_case(out))
+                unmatched = self.report(out)["known_gaps"]["unmatched"]
+                self.assertEqual(len(unmatched), 1, unmatched)
+                self.assertIn(reason, unmatched[0]["reason"])
+
+    def test_known_gap_covers_a_single_difference_only(self) -> None:
+        # Le premier écart est bien celui déclaré, mais l'état final diverge aussi : deux écarts.
+        operations = [*OPERATIONS[:3], {"op": "state", "expect": {"state": {"ledger_entry": {
+            "order": "sequence", "columns": ["id", "label"], "values": [[1, "x"]]}}}}]
+        self.write_case("dbal/t.both.json", dict(CASES["dbal/t.both.json"], operations=operations))
+        code, err = self.launch("divergent", "--known-gaps", str(self.known_gaps(GAP)))
+        self.assertEqual(code, 1, err)
+        case = self.only_case()
+        self.assertEqual((case["comparison"]["first_diff"]["path"], case["comparison"]["diverging"]), (GAP["path"], 2))
+        self.assertNotIn("known_gap", case)
+        self.assertIn("2 écarts", self.report()["known_gaps"]["unmatched"][0]["reason"])
+
+    def test_known_gap_of_another_engine_does_not_apply(self) -> None:
+        code, err = self.launch("divergent", "--known-gaps", str(self.known_gaps(dict(GAP, engine="postgres"))))
+        self.assertEqual(code, 1, err)
+        self.assertNotIn("known_gap", self.only_case())
+        self.assertEqual({key: self.report()["known_gaps"][key] for key in ("matched", "unmatched")},
+                         {"matched": [], "unmatched": []})
+
+    def test_known_gap_of_an_unselected_case_is_not_evaluated(self) -> None:
+        self.write_selection_corpus()
+        gaps = self.known_gaps(GAP, dict(GAP, case="dbal.a.first"))
+        code, err = self.launch("divergent", "--known-gaps", str(gaps), cases=("dbal.t.both",))
+        self.assertEqual(code, 1, err)
+        self.assertIn("rapport incomplet", err)
+        self.assertEqual({key: self.report()["known_gaps"][key] for key in ("matched", "unmatched")},
+                         {"matched": ["dbal.t.both"], "unmatched": []})
+
+    def test_known_gaps_file_is_checked_before_any_launch(self) -> None:
+        self.write_case("dbal/t.fault.json", dict(fixture_case("dbal.t.fault", "sqlite", "postgres"),
+                                                  requires=["fault-injection"]))
+        self.write_case("dbal/t.pg-only.json", fixture_case("dbal.t.pg-only", "postgres"))
+        without_ticket = {key: value for key, value in GAP.items() if key != "ticket"}
+        defects: dict[str, Any] = {
+            "fichier absent": None,
+            "JSON invalide": "{",
+            "constante non standard": '{"schema_version": 1, "gaps": [], "x": NaN}',
+            "clé JSON en double": '{"schema_version": 1, "schema_version": 1, "gaps": []}',
+            "pas un objet": [],
+            "mauvaise version": {"schema_version": 2, "gaps": []},
+            "clé de document inconnue": {"schema_version": 1, "gaps": [], "extra": 1},
+            "gaps non liste": {"schema_version": 1, "gaps": {}},
+            "entrée non objet": {"schema_version": 1, "gaps": ["x"]},
+            "clé d'entrée inconnue": {"schema_version": 1, "gaps": [dict(GAP, extra=1)]},
+            "clé d'entrée manquante": {"schema_version": 1, "gaps": [without_ticket]},
+            "moteur inconnu": {"schema_version": 1, "gaps": [dict(GAP, engine="mysql")]},
+            "couche inconnue": {"schema_version": 1, "gaps": [dict(GAP, layer="http")]},
+            "raison vide": {"schema_version": 1, "gaps": [dict(GAP, reason=" ")]},
+            "ticket mal formé": {"schema_version": 1, "gaps": [dict(GAP, ticket="doct-1")]},
+            "ticket suivi d'un saut de ligne": {"schema_version": 1, "gaps": [dict(GAP, ticket="DOCT-1\n")]},
+            "statut inconnu": {"schema_version": 1, "gaps": [dict(GAP, status="match")]},
+            "observé non textuel": {"schema_version": 1, "gaps": [dict(GAP, observed=2)]},
+            "chemin hors des opérations": {"schema_version": 1, "gaps": [dict(GAP, path="/fixture")]},
+            "opération absente du cas": {"schema_version": 1, "gaps": [dict(GAP, path="/operations/9/expect/affected")]},
+            "attente absente du cas": {"schema_version": 1, "gaps": [dict(GAP, path="/operations/1/expect/rowz")]},
+            "imbrication trop profonde": '{"schema_version": 1, "gaps": ' + "[" * 100_000 + "]" * 100_000 + "}",
+            "doublon": {"schema_version": 1, "gaps": [GAP, dict(GAP, reason="autre")]},
+            "cas absent du corpus": {"schema_version": 1, "gaps": [dict(GAP, case="dbal.t.absent")]},
+            "cas d'un autre moteur": {"schema_version": 1, "gaps": [dict(GAP, case="dbal.t.pg-only")]},
+            "cas ignoré par le moteur": {"schema_version": 1, "gaps": [dict(GAP, case="dbal.t.fault")]},
+        }
+        for index, (name, document) in enumerate(defects.items()):
+            with self.subTest(name):
+                path = self.tmp / "absent.json" if document is None else self.known_gaps(document=document)
+                out = self.tmp / f"out-{index}"
+                code, err = self.launch("divergent", "--known-gaps", str(path), out=out)
+                self.assertEqual(code, 3, err)
+                self.assertIn("--known-gaps", err)
+                self.assertFalse(out.exists(), "rien n'est lancé sur une liste d'écarts invalide")
+
+    def test_versioned_known_gaps_match_the_corpus(self) -> None:
+        # La liste versionnée se charge contre le vrai corpus : un cas renommé ou ignoré la rend invalide.
+        root = HERE.parents[2]
+        for engine in run.ENGINES:
+            with self.subTest(engine=engine):
+                cases = run.select_cases(root / "contracts" / "fixtures", "dbal", engine)
+                gaps = run.load_known_gaps(root / "tools" / "bench" / "known-gaps.json", engine, "dbal", cases)
+                self.assertTrue(all(gap["reason"] for gap in gaps.values()), gaps)
 
     def test_default_program_is_the_conformance_binary(self) -> None:
         argv = ["contract", "--engine", "sqlite", "--layer", "dbal", "--fixtures", str(self.fixtures),
@@ -638,9 +772,12 @@ class LauncherTest(unittest.TestCase):
         broken = self.tmp / "broken"
         broken.write_bytes(b"\x00\x01 pas un executable\n")
         broken.chmod(0o755)
-        code, err = self.launch(None, program=str(broken), program_args=())
+        gaps = self.known_gaps(GAP)
+        code, err = self.launch(None, "--known-gaps", str(gaps), program=str(broken), program_args=())
         self.assertEqual(code, 3, err)
-        self.assertIn("non lançable", self.report()["aborted"])
+        report = self.report()
+        self.assertIn("non lançable", report["aborted"])
+        self.assertEqual(report["known_gaps"]["file"], str(gaps), "le rapport partiel situe aussi la liste")
 
     @unittest.skipUnless(os.name == "nt", "cmd.exe n'existe que sous Windows")
     def test_batch_program_is_refused_on_windows(self) -> None:
