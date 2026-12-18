@@ -3,7 +3,7 @@
 
     python -I tools/bench/run.py contract --engine <sqlite|postgres> --layer dbal
         --fixtures <dossier> --out <dossier> [--program <exécutable>] [--program-arg=<arg>]...
-        [--case <id>]... [--timeout <secondes>] [--max-line-bytes <octets>]
+        [--case <id>]... [--known-gaps <fichier>] [--timeout <secondes>] [--max-line-bytes <octets>]
     python -I tools/bench/run.py endurance|compare ...   (X1.4 : pas encore disponibles)
 
 `contract` lance le programme sous test une fois par cas de <fixtures>/<layer>/ prévu
@@ -29,14 +29,23 @@ capacité absente du moteur (table UNSUPPORTED) n'est pas lancé : il est ignor�
 raison et ne compte jamais comme réussi. --engine postgres exige ORM_TEST_POSTGRES_URL ;
 --layer orm est refusé jusqu'à R4.5.
 
-Sorties dans --out (absent ou vide) : traces/<id>.jsonl (lignes valides),
-stderr/<id>.log et report.json (cas, statut, premier écart, sélection, environnement).
+--known-gaps lit une liste versionnée d'écarts connus (tools/bench/known-gaps.json). Un
+cas qui montre exactement l'écart déclaré (un seul écart, au chemin déclaré) reste
+divergent dans le rapport, mais ne rend pas le code non nul. Un écart déclaré qui n'est
+pas retrouvé tel quel (cas conforme, trace anormale, autre écart) rend 1 : la liste
+doit suivre le produit. Une liste illisible ou contraire au corpus rend 3.
 
-Code retour : 0 tous les cas lancés sont complets et conformes et le rapport couvre tout
-le corpus du moteur, 1 au moins une trace anormale ou divergente, ou un rapport incomplet
-(dont un --case qui ne couvre pas tout le corpus du moteur), 2 usage invalide, 3 environnement absent
-(programme, fixtures, URL PostgreSQL), 4 commande ou couche non disponible, 70 erreur
-interne du lanceur. Python standard uniquement.
+Sorties dans --out (absent ou vide) : traces/<id>.jsonl (lignes valides),
+stderr/<id>.log et report.json (cas, statut, premier écart, sélection, environnement,
+écarts connus).
+
+Code retour : 0 tous les cas lancés sont complets et conformes, ou divergents d'un écart
+connu, chaque écart connu du moteur est retrouvé et le rapport couvre tout le corpus du
+moteur ; 1 au moins une trace anormale ou divergente hors écart connu, un écart connu
+non retrouvé, ou un rapport incomplet (dont un --case qui ne couvre pas tout le corpus du
+moteur) ; 2 usage invalide ; 3 environnement absent (programme, fixtures, URL PostgreSQL,
+liste d'écarts connus) ; 4 commande ou couche non disponible ; 70 erreur interne du
+lanceur. Python standard uniquement.
 """
 
 from __future__ import annotations
@@ -68,7 +77,7 @@ EXIT_UNAVAILABLE = 4
 EXIT_INTERNAL = 70
 
 FORMAT_VERSION = 1
-REPORT_VERSION = 2
+REPORT_VERSION = 3
 DEFAULT_PROGRAM = "target/debug/doctrust-conformance"  # cargo build --locked -p doctrust-conformance
 DEFAULT_TIMEOUT_S = 60.0
 DEFAULT_MAX_LINE_BYTES = 8 * 1024 * 1024
@@ -101,6 +110,13 @@ UNSUPPORTED = {
                                   "(écart documenté de R3.3, tests/contracts/dbal.rs)"},
 }
 STATUSES = ("conforming", "divergent", "abnormal", "ignored")
+# Écarts connus (--known-gaps, tools/bench/README.md § Écarts connus) : liste versionnée des
+# divergences admises. Chacune fige l'unique écart d'un cas sur un moteur : son chemin, son
+# statut et l'extrait observé, pour qu'une régression au même endroit ne passe pas pour lui.
+KNOWN_GAPS_VERSION = 1
+KNOWN_GAP_KEYS = ("engine", "layer", "case", "path", "status", "observed", "reason", "ticket")
+TICKET = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")  # toujours avec fullmatch
+POINTER_INDEX = re.compile(r"0|[1-9][0-9]*")
 
 # Secrets : mêmes formes que redact() de tools/evidence/run.sh.
 DSN_ENV = ("ORM_TEST_POSTGRES_URL",)
@@ -125,6 +141,10 @@ class FixtureError(Exception):
 
 class LaunchError(Exception):
     """Programme sous test impossible à lancer."""
+
+
+class KnownGapsError(Exception):
+    """Liste d'écarts connus illisible, mal formée ou contraire au corpus."""
 
 
 def is_int(value: Any) -> bool:
@@ -921,6 +941,98 @@ def ignored_reason(case: dict, engine: str) -> tuple[list[str], str] | None:
     return gaps, " ; ".join(UNSUPPORTED[engine][capability] for capability in gaps)
 
 
+def load_known_gaps(path: pathlib.Path, engine: str, layer: str,
+                    cases: list[tuple[str, pathlib.Path, str, dict]]) -> dict[str, dict]:
+    """Écarts connus du moteur et de la couche lancés, par ID de cas.
+
+    Tout le fichier est validé ; seules les entrées du moteur et de la couche lancés sont
+    confrontées au corpus du moteur (cases) : le cas doit y figurer sans y être ignoré.
+    """
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicates,
+                              parse_constant=reject_constant)
+    except RecursionError:
+        raise KnownGapsError("illisible (imbrication trop profonde)") from None
+    except (OSError, UnicodeDecodeError, ValueError, TraceError) as exc:
+        raise KnownGapsError(f"illisible ({exc})") from None
+    if not isinstance(document, dict) or set(document) != {"schema_version", "gaps"}:
+        raise KnownGapsError("objet attendu, avec exactement schema_version et gaps")
+    if not is_int(document["schema_version"]) or document["schema_version"] != KNOWN_GAPS_VERSION:
+        raise KnownGapsError(f"schema_version {KNOWN_GAPS_VERSION} attendu")
+    if not isinstance(document["gaps"], list):
+        raise KnownGapsError("gaps n'est pas une liste")
+    corpus = {case_id: case for case_id, _, _, case in cases}
+    declared: dict[str, dict] = {}
+    seen: set[tuple[str, str, str]] = set()
+    for index, entry in enumerate(document["gaps"]):
+        where = f"gaps[{index}]"
+        if not isinstance(entry, dict) or set(entry) != set(KNOWN_GAP_KEYS):
+            raise KnownGapsError(f"{where} : objet attendu, avec exactement {', '.join(KNOWN_GAP_KEYS)}")
+        if entry["engine"] not in ENGINES or entry["layer"] not in LAYERS:
+            raise KnownGapsError(f"{where} : moteur ({'|'.join(ENGINES)}) ou couche ({'|'.join(LAYERS)}) inconnus")
+        if not isinstance(entry["case"], str) or not CASE_ID.fullmatch(entry["case"]):
+            raise KnownGapsError(f"{where} : case n'est pas un ID de cas")
+        if not isinstance(entry["path"], str) or not entry["path"].startswith("/operations/"):
+            raise KnownGapsError(f"{where} : path doit désigner une attente sous /operations/")
+        if entry["status"] not in DIVERGING:
+            raise KnownGapsError(f"{where} : status attendu parmi {', '.join(DIVERGING)}")
+        if entry["observed"] is not None and not isinstance(entry["observed"], str):
+            raise KnownGapsError(f"{where} : observed est l'extrait observé du premier écart (texte), ou null")
+        if not isinstance(entry["reason"], str) or not entry["reason"].strip():
+            raise KnownGapsError(f"{where} : reason vide")
+        ticket = entry["ticket"]
+        if ticket is not None and (not isinstance(ticket, str) or not TICKET.fullmatch(ticket)):
+            raise KnownGapsError(f"{where} : ticket attendu sous la forme CLE-123, ou null")
+        key = (entry["engine"], entry["layer"], entry["case"])
+        if key in seen:
+            raise KnownGapsError(f"{where} : {entry['case']} déclaré deux fois pour {entry['engine']}")
+        seen.add(key)
+        if entry["engine"] != engine or entry["layer"] != layer:
+            continue
+        case = corpus.get(entry["case"])
+        if case is None:
+            raise KnownGapsError(f"{where} : {entry['case']} absent du corpus {layer} de {engine}")
+        if ignored_reason(case, engine) is not None:
+            raise KnownGapsError(f"{where} : {entry['case']} est ignoré sous {engine}, il ne peut pas diverger")
+        if not pointer_resolves(case, entry["path"]):
+            raise KnownGapsError(f"{where} : {entry['path']} ne désigne rien dans {entry['case']}")
+        declared[entry["case"]] = {key: entry[key] for key in ("path", "status", "observed", "reason", "ticket")}
+    return declared
+
+
+def pointer_resolves(document: Any, path: str) -> bool:
+    """Vrai si le JSON Pointer (RFC 6901, échappé comme pointer()) désigne une valeur du document."""
+    node = document
+    for raw in path.split("/")[1:]:
+        part = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and POINTER_INDEX.fullmatch(part) and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return False
+    return True
+
+
+def known_gap_mismatch(result: dict, gap: dict) -> str | None:
+    """None si le cas montre exactement l'écart déclaré : divergent, un seul écart, de même chemin,
+    même statut et même extrait observé."""
+    if result["status"] == "conforming":
+        return "cas conforme : écart résolu, à retirer de la liste"
+    if result["status"] != "divergent":
+        return f"trace anormale ({result['trace']}) : un écart connu ne couvre qu'une trace complète"
+    comparison = result["comparison"]
+    first = comparison["first_diff"] or {}
+    seen = (first.get("path"), first.get("status"), first.get("observed"))
+    declared = (gap["path"], gap["status"], gap["observed"])
+    diverging = comparison["diverging"]
+    if diverging == 1 and seen == declared:
+        return None
+    plural = "s" if diverging > 1 else ""
+    return (f"écart différent : {diverging} écart{plural}, premier écart {seen[0]} ({seen[1]}, observé {seen[2]}) ; "
+            f"déclaré {declared[0]} ({declared[1]}, observé {declared[2]})")
+
+
 def file_sha256(path: str) -> str | None:
     digest = hashlib.sha256()
     try:
@@ -974,7 +1086,7 @@ def report_problem(report: Any, selected: list[str]) -> str | None:
 
 
 def write_report(out: pathlib.Path, args: argparse.Namespace, results: list[dict], aborted: str | None,
-                 selection: dict, environment: dict) -> None:
+                 selection: dict, environment: dict, known_gaps: dict | None) -> None:
     # Les compteurs suivent le statut de chaque cas : un cas anormal dont les attentes concordent n'est pas conforme.
     counts = collections.Counter(result["status"] for result in results)
     complete = sum(1 for result in results if result["status"] != "ignored" and result["trace"] == "complete")
@@ -990,11 +1102,12 @@ def write_report(out: pathlib.Path, args: argparse.Namespace, results: list[dict
         "max_line_bytes": args.max_line_bytes,
         "environment": environment,
         "selection": selection,
+        "known_gaps": known_gaps,
         "aborted": aborted,
         "cases": results,
         "summary": {"cases": len(results), "complete": complete, "abnormal": counts["abnormal"],
                     "compared": True, "conforming": counts["conforming"], "divergent": counts["divergent"],
-                    "ignored": counts["ignored"]},
+                    "ignored": counts["ignored"], "known": sum(1 for result in results if "known_gap" in result)},
     }
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                                      encoding="utf-8")
@@ -1029,6 +1142,15 @@ def contract(args: argparse.Namespace) -> int:
     except FixtureError as exc:
         return fail(str(exc), EXIT_ENVIRONMENT)
     corpus = [entry[0] for entry in cases]
+    known: dict[str, dict] = {}
+    gap_report: dict | None = None
+    if args.known_gaps is not None:
+        try:
+            known = load_known_gaps(args.known_gaps, args.engine, args.layer, cases)
+        except KnownGapsError as exc:
+            return fail(f"--known-gaps {args.known_gaps} : {exc}", EXIT_ENVIRONMENT)
+        gap_report = {"file": str(args.known_gaps), "sha256": file_sha256(str(args.known_gaps)),
+                      "matched": [], "unmatched": []}
     if args.case:
         missing = sorted(set(args.case) - set(corpus))
         if missing:
@@ -1055,7 +1177,7 @@ def contract(args: argparse.Namespace) -> int:
         try:
             result = run_case(case_id, path, rel, args, program, out, secrets)
         except LaunchError as exc:
-            write_report(out, args, results, str(exc), selection, environment)
+            write_report(out, args, results, str(exc), selection, environment, gap_report)
             return fail(str(exc), EXIT_ENVIRONMENT)
         # Même anormale, la trace est comparée : ce qu'elle n'a pas atteint est un écart missing.
         comparison = compare_case(case, args.engine, read_trace(out / "traces" / f"{case_id}.jsonl"), secrets)
@@ -1064,8 +1186,19 @@ def contract(args: argparse.Namespace) -> int:
         results.append(result)
         first = comparison["first_diff"]
         where = f" ; premier écart : {first['path']} ({first['status']})" if first else ""
+        gap = known.get(case_id)
+        if gap is not None and gap_report is not None:
+            # Un écart connu reste divergent : il est seulement admis s'il est exactement celui déclaré.
+            mismatch = known_gap_mismatch(result, gap)
+            if mismatch is None:
+                result["known_gap"] = dict(gap)
+                gap_report["matched"].append(case_id)
+                ticket = f" ({gap['ticket']})" if gap["ticket"] else ""
+                where += f" ; écart connu{ticket}"
+            else:
+                gap_report["unmatched"].append({"id": case_id, "reason": mismatch})
         print(f"{result['trace']:<10} {comparison['verdict']:<10} {case_id} ({result['events']} événements){where}")
-    write_report(out, args, results, None, selection, environment)
+    write_report(out, args, results, None, selection, environment, gap_report)
 
     # Le rapport fait foi seulement s'il couvre chaque cas du corpus du moteur : il est relu tel qu'écrit.
     report_path = out / "report.json"
@@ -1076,11 +1209,20 @@ def contract(args: argparse.Namespace) -> int:
     if problem is None and selection["mode"] == "partial":
         problem = f"sélection partielle par --case ({len(selected)} cas sur {len(corpus)}) : ce rapport ne fait pas foi"
     counts = collections.Counter(result["status"] for result in results)
-    print(f"{counts['conforming']} conformes, {counts['divergent']} divergents, {counts['abnormal']} anormaux, "
+    divergent = f"{counts['divergent']} divergents"
+    if gap_report is not None:
+        divergent += f" dont {len(gap_report['matched'])} connus"
+    print(f"{counts['conforming']} conformes, {divergent}, {counts['abnormal']} anormaux, "
           f"{counts['ignored']} ignorés sur {len(results)} cas ; rapport : {report_path}")
+    for entry in gap_report["unmatched"] if gap_report is not None else ():
+        fail(f"écart connu non retrouvé : {entry['id']} ({entry['reason']}) ; mettre à jour {args.known_gaps}",
+             EXIT_ABNORMAL)
     if problem is not None:
         return fail(f"rapport incomplet : {problem}", EXIT_ABNORMAL)
-    return EXIT_OK if counts["conforming"] + counts["ignored"] == len(results) else EXIT_ABNORMAL
+    if gap_report is not None and gap_report["unmatched"]:
+        return EXIT_ABNORMAL
+    accepted = all(result["status"] in ("conforming", "ignored") or "known_gap" in result for result in results)
+    return EXIT_OK if accepted else EXIT_ABNORMAL
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1096,6 +1238,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--program-arg", action="append", default=[],
                      help="argument fixe placé avant le protocole (répétable ; --program-arg=-x)")
     run.add_argument("--case", action="append", default=[], help="ID d'un cas à exécuter (répétable)")
+    run.add_argument("--known-gaps", type=pathlib.Path,
+                     help="liste versionnée des écarts connus admis (tools/bench/known-gaps.json)")
     run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="délai par cas, en secondes")
     run.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
                      help="taille maximale d'une ligne d'événement")

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests statiques du workflow CI .github/workflows/ci.yml (docs/plan.md § E0.3).
 # Lancement depuis la racine du dépôt : sh tools/ci/tests/workflow_test.sh
-# Dépendances : sh, git, grep, sed (rejoué aussi par le job fmt de la CI).
+# Dépendances : sh, git, grep, sed, awk (rejoué aussi par le job fmt de la CI).
 # L'exécution réelle se constate sur GitHub.
 set -u
 
@@ -21,6 +21,30 @@ has() { # has <nom> <motif grep -E>
 }
 has_not() { # has_not <nom> <motif grep -E>
   if grep -Eq "$2" "$WF"; then ko "$1" "$(grep -En "$2" "$WF" | head -n 1)"; else ok "$1"; fi
+}
+job_block() { # job_block <clé du job> : ses lignes, jusqu'au job suivant (vide si le job manque)
+  sed -E -n "/^  $1:[[:space:]]*(#.*)?\$/,/^  [A-Za-z_][A-Za-z0-9_-]*:[[:space:]]*(#.*)?\$/p" "$WF"
+}
+step_block() { # step_block <clé du job> <nom de l'étape> : ses lignes, sans l'étape suivante
+  job_block "$1" | awk -v name="$2" '/^      - / { inside = ($0 == "      - name: " name) } inside'
+}
+in_job() { # in_job <nom> <clé du job> <motif grep -E>
+  block=$(job_block "$2")
+  if [ -z "$block" ]; then ko "$1" "job absent : $2"
+  elif printf '%s\n' "$block" | grep -Eq -- "$3"; then ok "$1"
+  else ko "$1" "motif absent du job $2 : $3"; fi
+}
+count_in_job() { # count_in_job <nom> <clé du job> <motif grep -E> <nombre attendu>
+  block=$(job_block "$2")
+  if [ -z "$block" ]; then ko "$1" "job absent : $2"; return; fi
+  n=$(printf '%s\n' "$block" | grep -Ec -- "$3")
+  if [ "$n" -eq "$4" ]; then ok "$1"; else ko "$1" "$n occurrence(s) dans le job $2 pour $4 attendue(s) : $3"; fi
+}
+in_step() { # in_step <nom> <clé du job> <nom de l'étape> <motif grep -E>
+  block=$(step_block "$2" "$3")
+  if [ -z "$block" ]; then ko "$1" "étape absente du job $2 : $3"
+  elif printf '%s\n' "$block" | grep -Eq -- "$4"; then ok "$1"
+  else ko "$1" "motif absent de l'étape « $3 » du job $2 : $4"; fi
 }
 
 # --- E0.3.c : la CI rejoue les contrôles locaux -------------------------------
@@ -97,6 +121,32 @@ else
   has "le job chemins compile le workspace" 'cargo build --locked --workspace --all-targets'
   has "le job chemins lance les tests des miroirs" 'cargo test --locked --workspace'
   has "le job chemins lance check-map sur le checkout" 'tools/compat/check-map\.py --root \.'
+  # X1.2 : les tests du lanceur sous Linux et Windows, puis le rejeu de conformité DBAL sur
+  # SQLite (job sans serveur) et sur le serveur PostgreSQL réel. Seuls les écarts connus
+  # versionnés sont admis ; chaque rapport est conservé en artefact.
+  in_job "le job chemins lance les tests du lanceur" paths 'matrix\.python \}\} -I -m unittest discover -s tools/bench/tests -p .test_\*\.py.[[:space:]]*$'
+  in_job "un job de conformité SQLite" conformance '^    name:[[:space:]]*conformance \(sqlite\)[[:space:]]*$'
+  if [ -n "$(job_block conformance)" ] && ! job_block conformance | grep -q 'services:'; then
+    ok "le job de conformité SQLite tourne sans serveur"
+  else ko "le job de conformité SQLite tourne sans serveur"; fi
+  in_job "le job SQLite compile le programme sous test" conformance 'cargo build --locked -p doctrust-conformance[[:space:]]*$'
+  in_job "le job serveur réel compile le programme sous test" postgres 'cargo build --locked -p doctrust-conformance[[:space:]]*$'
+  count_in_job "le rejeu SQLite passe par l'enregistreur de preuves (X1.2)" conformance 'sh tools/evidence/run\.sh --task X1\.2 ' 1
+  count_in_job "le rejeu PostgreSQL passe par l'enregistreur de preuves (X1.2)" postgres 'sh tools/evidence/run\.sh --task X1\.2 ' 1
+  in_job "le job SQLite rejoue le corpus DBAL sur SQLite" conformance '^[[:space:]]*-- python3 -I tools/bench/run\.py contract --engine sqlite --layer dbal[[:space:]]*$'
+  in_job "le job serveur réel rejoue le corpus DBAL sur PostgreSQL" postgres '^[[:space:]]*-- python3 -I tools/bench/run\.py contract --engine postgres --layer dbal[[:space:]]*$'
+  in_job "le rejeu SQLite n'admet que les écarts connus versionnés" conformance '^[[:space:]]*--fixtures contracts/fixtures --known-gaps tools/bench/known-gaps\.json --out artifacts/X1\.2/sqlite-dbal[[:space:]]*$'
+  in_job "le rejeu PostgreSQL n'admet que les écarts connus versionnés" postgres '^[[:space:]]*--fixtures contracts/fixtures --known-gaps tools/bench/known-gaps\.json --out artifacts/X1\.2/postgres-dbal[[:space:]]*$'
+  # Les conditions se vérifient sur l'étape qui les porte, pas sur le job entier.
+  in_step "le programme est compilé même si les tests du pilote échouent" postgres "Programme sous test" '^[[:space:]]*if:[[:space:]]*\$\{\{ !cancelled\(\) \}\}[[:space:]]*$'
+  in_step "la compilation du programme porte un id" postgres "Programme sous test" '^[[:space:]]*id:[[:space:]]*conformance-build[[:space:]]*$'
+  in_step "le rejeu PostgreSQL a lieu même si les tests du pilote échouent, pas sans programme" postgres "conformance postgres" "^[[:space:]]*if:[[:space:]]*\\\$\\{\\{ !cancelled\\(\\) && steps\\.conformance-build\\.outcome == 'success' \\}\\}[[:space:]]*\$"
+  in_step "le rejeu PostgreSQL passe par l'enregistreur" postgres "conformance postgres" 'sh tools/evidence/run\.sh --task X1\.2 '
+  count_in_job "le rejeu PostgreSQL consigne aussi la version du serveur" postgres '[-]-server "PostgreSQL \$PG_SERVER_VERSION"' 2
+  in_step "le rejeu SQLite passe par l'enregistreur" conformance "conformance sqlite" 'sh tools/evidence/run\.sh --task X1\.2 '
+  in_step "le rapport SQLite est publié en artefact" conformance "Preuves du run" 'name:[[:space:]]*preuves-conformance-sqlite[[:space:]]*$'
+  in_step "le rapport SQLite est publié même en échec" conformance "Preuves du run" '^[[:space:]]*if:[[:space:]]*always\(\)[[:space:]]*$'
+  in_step "le rapport PostgreSQL est publié même en échec" postgres "Preuves du run" '^[[:space:]]*if:[[:space:]]*always\(\)[[:space:]]*$'
   others=$(grep -Eo 'rust:[0-9][^[:space:]"]*' "$WF" | grep -Fxv "rust:$CHANNEL-bookworm" || true)
   if [ -z "$others" ]; then ok "toute mention d'image Rust suit le canal"
   else ko "toute mention d'image Rust suit le canal" "$(printf '%s' "$others" | tr '\n' ' ')"; fi

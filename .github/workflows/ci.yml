@@ -126,11 +126,64 @@ jobs:
           sh tools/evidence/run.sh --task ci --toolchain "rust:1.99.1-bookworm"
           --server "PostgreSQL $PG_SERVER_VERSION"
           -- sh tools/ci/check.sh postgres
+      # X1.2 (docs/reference-php-et-memoire.md § X1.2) : rejeu de conformité DBAL sur le
+      # serveur réel, même si les tests du pilote échouent, mais pas si le programme ne
+      # compile pas. L'URL vient de $GITHUB_ENV ; seuls les écarts de
+      # tools/bench/known-gaps.json sont admis, et le rapport (artifacts/X1.2/postgres-dbal)
+      # part dans preuves-postgres.
+      - name: Programme sous test
+        id: conformance-build
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p doctrust-conformance
+      - name: conformance postgres
+        if: ${{ !cancelled() && steps.conformance-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.2 --toolchain "rust:1.99.1-bookworm"
+          --server "PostgreSQL $PG_SERVER_VERSION"
+          -- python3 -I tools/bench/run.py contract --engine postgres --layer dbal
+          --fixtures contracts/fixtures --known-gaps tools/bench/known-gaps.json --out artifacts/X1.2/postgres-dbal
       - name: Preuves du run
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: preuves-postgres
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # X1.2 (docs/reference-php-et-memoire.md § X1.2) : le lanceur rejoue le corpus DBAL
+  # sur SQLite, sans serveur. Un écart nouveau, ou un écart connu corrigé mais resté
+  # dans tools/bench/known-gaps.json, fait échouer le job ; le rapport est conservé.
+  conformance:
+    name: conformance (sqlite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: rust:1.99.1-bookworm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Chaîne épinglée
+        run: rustup show active-toolchain && rustc -V && cargo -V && python3 -V
+      - name: Dépendances de l'enregistreur de preuves
+        run: >-
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          && apt-get update -qq && apt-get install -y -qq --no-install-recommends jq
+      - name: Programme sous test
+        run: cargo build --locked -p doctrust-conformance
+      - name: conformance sqlite
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.2 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py contract --engine sqlite --layer dbal
+          --fixtures contracts/fixtures --known-gaps tools/bench/known-gaps.json --out artifacts/X1.2/sqlite-dbal
+      - name: Preuves du run
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: preuves-conformance-sqlite
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
@@ -174,3 +227,7 @@ jobs:
         run: ${{ matrix.python }} -I tools/fixtures/tests/test_validate.py
       - name: Validation des fixtures
         run: ${{ matrix.python }} -I tools/fixtures/validate.py --root .
+      # X1.2 : le lanceur de conformité et son comparateur, sous Linux et sous Windows
+      # (processus, délais et chemins y diffèrent).
+      - name: Tests du lanceur de conformité
+        run: ${{ matrix.python }} -I -m unittest discover -s tools/bench/tests -p 'test_*.py'

@@ -5,9 +5,11 @@
 ```sh
 cargo build --locked -p doctrust-conformance   # programme par défaut : target/debug/doctrust-conformance
 python -I tools/bench/run.py contract --engine sqlite --layer dbal \
-  --fixtures contracts/fixtures --out artifacts/X1.2/sqlite-dbal
+  --fixtures contracts/fixtures --known-gaps tools/bench/known-gaps.json --out artifacts/X1.2/sqlite-dbal
 sh tools/bench/tests/run_test.sh               # tests du lanceur et du comparateur, en conteneur
 ```
+
+Sans `--known-gaps`, tout écart rend le code 1. Avec la liste versionnée, seuls les écarts nouveaux, ou les écarts connus qui ne sont plus observés tels quels, rendent 1 (§ Écarts connus). La CI rejoue ces deux commandes, SQLite et PostgreSQL, avec la liste.
 
 Sous PostgreSQL, l'URL vient de l'instance de test jetable, par `--env-file`, jamais par l'argv :
 
@@ -16,7 +18,8 @@ sh tools/db/postgres-test.sh up
 docker run --rm --network doctrust-test --env-file "$(sh tools/db/postgres-test.sh env)" \
   -v doctrust-target:/t:ro -v "$PWD":/w -w /w python:3.13-slim \
   python -I tools/bench/run.py contract --engine postgres --layer dbal \
-  --fixtures contracts/fixtures --out artifacts/X1.2/postgres-dbal --program /t/debug/doctrust-conformance
+  --fixtures contracts/fixtures --known-gaps tools/bench/known-gaps.json \
+  --out artifacts/X1.2/postgres-dbal --program /t/debug/doctrust-conformance
 sh tools/db/postgres-test.sh down
 ```
 
@@ -115,6 +118,50 @@ Une fois écrit, `report.json` est relu. Il est incomplet, code 1, si :
 - un cas lancé n'a contrôlé aucune attente (`comparison.checked` < 1) ;
 - tous les cas sélectionnés sont ignorés.
 
+## Écarts connus
+
+`--known-gaps <fichier>` admet des divergences déjà connues du produit, déclarées dans une liste versionnée : `tools/bench/known-gaps.json`. Ainsi, la CI rejoue le corpus sans être rouge en permanence, et elle échoue sur tout écart nouveau.
+
+```json
+{"schema_version": 1, "gaps": [
+  {"engine": "sqlite", "layer": "dbal", "case": "dbal.commit.deferred-foreign-key-refused",
+   "path": "/operations/4/expect/rows/values", "status": "mismatch", "observed": "[200]",
+   "reason": "…", "ticket": "DOCT-118"}
+]}
+```
+
+Chaque entrée porte exactement les clés suivantes :
+- `engine`, `layer` et `case` ;
+- `path` : l'attente, sous `/operations/`, qui doit exister dans le cas ;
+- `status` : `mismatch`, `missing` ou `unexpected`, comme dans `first_diff` ;
+- `observed` : l'extrait observé de `first_diff`, ou `null` ;
+- `reason` : un texte non vide ;
+- `ticket` : `CLE-123` ou `null`.
+
+Un cas est un écart connu s'il remplit trois conditions :
+- il est `divergent`, donc avec une trace complète ;
+- il a un seul écart (`comparison.diverging` vaut 1) ;
+- son premier écart a le même chemin, le même statut et le même extrait observé que l'entrée.
+
+Une régression au même endroit, par exemple une autre valeur lue, n'est donc pas couverte.
+
+Le rapport le laisse `divergent` et y ajoute `known_gap` (`path`, `status`, `observed`, `reason`, `ticket`). Seuls les cas sélectionnés sont confrontés à la liste.
+
+Une entrée du moteur lancé qui n'est pas retrouvée telle quelle rend 1, avec le message « écart connu non retrouvé ». Trois situations y mènent :
+- le cas est devenu conforme : l'écart est résolu, et l'entrée doit être retirée ;
+- la trace est anormale ;
+- le cas montre un autre écart, ou plusieurs.
+
+La liste suit donc le produit dans les deux sens.
+
+La liste est lue avant tout lancement, et rend 3 si elle est :
+- illisible ;
+- mal formée (version, clé inconnue ou manquante, valeur hors forme) ;
+- en doublon (même moteur, couche et cas) ;
+- contraire au corpus : pour le moteur et la couche lancés, un cas absent du corpus du moteur, ou ignoré par lui.
+
+Les tests du lanceur chargent la liste versionnée contre le vrai corpus, sur les deux moteurs.
+
 ## Comparaison à l'attente
 
 Chaque trace, même anormale, est comparée aux `expect` des opérations du cas, selon `contracts/fixtures/README.md` § Comparaison. Ce qu'elle n'a pas atteint compte comme non observé.
@@ -162,27 +209,28 @@ Le premier écart porte :
 `--out` doit être absent ou vide. Il reçoit :
 - `traces/<id>.jsonl` : les lignes valides lues avant la première anomalie ;
 - `stderr/<id>.log`, secrets masqués ;
-- `report.json`, au format `schema_version: 2` :
+- `report.json`, au format `schema_version: 3` :
   - le moteur, la couche et l'argv du programme tel qu'il a été donné, sans l'environnement ;
   - `environment` : `os`, `os_release`, `machine`, `python`, `program_sha256` (empreinte du programme résolu, `null` s'il est illisible) et `postgres_url`, qui vaut `"fournie"` ou `null`, jamais l'URL ;
   - `selection` : `mode` (`full` ou `partial`) et `cases`, les IDs sélectionnés ;
+  - `known_gaps` : `null` sans `--known-gaps`, sinon `file`, `sha256` (empreinte de la liste lue), `matched` (IDs des écarts connus retrouvés) et `unmatched` (`id` et `reason` de chaque entrée non retrouvée) ;
   - `aborted`, la raison d'un arrêt avant le dernier cas, sinon `null` ;
-  - pour chaque cas lancé : `status` (`conforming`, `divergent` si la trace est complète, `abnormal` sinon), `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` (`line` et `reason`), et `comparison`. Un cas ignoré a la forme décrite au § Cas ignorés ;
+  - pour chaque cas lancé : `status` (`conforming`, `divergent` si la trace est complète, `abnormal` sinon), `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` (`line` et `reason`), `comparison` et, pour un écart connu retrouvé, `known_gap`. Un cas ignoré a la forme décrite au § Cas ignorés ;
   - `comparison` contient `verdict` (`conforming` ou `divergent`), `checked`, `diverging`, `first_diff` (`path`, `step`, `status`, `expected`, `observed`, `reason`) et `expectations`. Ce dernier liste chaque attente contrôlée : `path`, `step`, `status`, plus `reason` en cas d'écart ;
-  - `summary` : `cases`, le nombre de cas rapportés (moins que `selection.cases` si `aborted` est renseigné) ; `conforming`, `divergent`, `abnormal` et `ignored`, qui comptent les statuts et dont la somme vaut `cases` ; `complete`, les cas lancés dont la trace est complète ; `compared: true`. Un cas anormal dont les attentes concordent n'est compté ni conforme ni divergent.
+  - `summary` : `cases`, le nombre de cas rapportés (moins que `selection.cases` si `aborted` est renseigné) ; `conforming`, `divergent`, `abnormal` et `ignored`, qui comptent les statuts et dont la somme vaut `cases` ; `complete`, les cas lancés dont la trace est complète ; `known`, les cas divergents d'un écart connu retrouvé (comptés aussi dans `divergent`) ; `compared: true`. Un cas anormal dont les attentes concordent n'est compté ni conforme ni divergent.
 
 | Code | Sens |
 | --- | --- |
-| 0 | sélection complète, rapport complet, et tous les cas lancés ont une trace complète et conforme (les cas ignorés n'y font pas obstacle) |
-| 1 | au moins une trace anormale ou divergente, ou rapport incomplet, dont un `--case` qui ne couvre pas tout le corpus du moteur |
+| 0 | sélection complète, rapport complet, chaque cas lancé a une trace complète et conforme ou montre un écart connu, et chaque écart connu du moteur est retrouvé (les cas ignorés n'y font pas obstacle) |
+| 1 | au moins une trace anormale ou divergente hors écart connu, un écart connu non retrouvé, ou un rapport incomplet, dont un `--case` qui ne couvre pas tout le corpus du moteur |
 | 2 | usage invalide : argument, délai non fini, cas inconnu, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows |
-| 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL, fixtures absentes, illisibles ou mal rangées, cas sans `operations`, `requires` mal formé, ou `expect` sans la forme lue par le comparateur (voir § Trace et rapport) |
+| 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL, fixtures absentes, illisibles ou mal rangées, cas sans `operations`, `requires` mal formé, `expect` sans la forme lue par le comparateur (voir § Trace et rapport), ou liste `--known-gaps` illisible, mal formée ou contraire au corpus (§ Écarts connus) |
 | 4 | commande ou couche non disponible : `--layer orm` (R4.5), `endurance` et `compare` (X1.4) |
 | 70 | erreur interne du lanceur, distincte d'une trace anormale |
 
 ## Écarts attendus sur le corpus
 
-Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqués. Rejeu du corpus DBAL (14 cas) : SQLite donne 11 conformes, 2 divergents et 1 ignoré ; PostgreSQL donne 12 conformes et 2 divergents. Le code vaut donc 1 sur les deux moteurs.
+Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqués. Rejeu du corpus DBAL (14 cas) : SQLite donne 11 conformes, 2 divergents et 1 ignoré ; PostgreSQL donne 12 conformes et 2 divergents. Sans `--known-gaps`, le code vaut donc 1 sur les deux moteurs. Ces quatre écarts sont déclarés dans `tools/bench/known-gaps.json` : avec la liste, le code vaut 0 tant qu'ils sont observés tels quels. Une correction impose de mettre la liste à jour dans le même changement.
 
 | Cas | Moteur | Premier écart | Cause |
 | --- | --- | --- | --- |
