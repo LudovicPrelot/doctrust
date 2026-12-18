@@ -53,6 +53,14 @@
 //! anticipée, futur abandonné pendant `commit` ou `rollback`) ne peut pas attendre un
 //! rollback ; elle signale sa session à remettre en état ([`Recover::invalidate`]) et
 //! le pool la vérifie avant tout nouvel emprunt.
+//!
+//! `COMMIT` refusé par le moteur : la session est remise en état aussitôt
+//! ([`Recover::reset`]), car SQLite garde la transaction ouverte là où PostgreSQL
+//! l'annule. L'issue annoncée, annulée avec certitude, est ainsi vraie sur la session
+//! elle-même (DOCT-116). Si la remise en état réussit, la suite du bail s'exécute en
+//! autocommit ; si elle échoue ([`DbError::cleanup`] présent), la session est
+//! invalidée : l'appelant rend le bail, et le pool la remet en état ou l'écarte avant
+//! tout nouvel emprunt.
 
 use crate::error::{CommitOutcome, DbError, DbErrorKind, Operation};
 use crate::pool::Recover;
@@ -130,10 +138,18 @@ impl<'c, S: Recover> Transaction<'c, S> {
     /// finalisation.
     ///
     /// `Ok` : validé. Un `COMMIT` de la transaction en échec porte son issue
-    /// ([`DbError::commit_outcome`]) : refusé par le moteur, la transaction est
-    /// annulée avec certitude et la session reste utilisable ; connexion perdue ou
-    /// délai dépassé, l'issue est inconnue et la session est invalidée. Aucun
-    /// `COMMIT` ni aucune écriture n'est relancé implicitement.
+    /// ([`DbError::commit_outcome`]) :
+    /// - refusé par le moteur, la transaction est annulée avec certitude. Certains
+    ///   moteurs la laissent pourtant ouverte (SQLite, sur une clé étrangère différée) :
+    ///   la session est donc remise en état ([`Recover::reset`]) avant de rendre
+    ///   l'issue. Si cette remise en état réussit, la session reste utilisable, en
+    ///   autocommit. Si elle échoue, son échec est joint à l'erreur
+    ///   ([`DbError::cleanup`]) et la session est invalidée : rendre le bail plutôt
+    ///   que de s'en resservir. L'issue reste annulée, puisque rien n'est relancé ;
+    /// - connexion perdue ou délai dépassé, l'issue est inconnue et la session est
+    ///   invalidée.
+    ///
+    /// Aucun `COMMIT` ni aucune écriture n'est relancé implicitement.
     pub async fn commit(mut self) -> Result<(), DbError> {
         if self.poisoned {
             return Err(DbError::new(
@@ -150,16 +166,24 @@ impl<'c, S: Recover> Transaction<'c, S> {
                 self.finished = true;
                 Ok(())
             }
-            Err(error) if self.depth == 0 => {
-                let outcome = match error.kind() {
-                    DbErrorKind::ConnectionLost | DbErrorKind::Timeout => CommitOutcome::Unknown,
-                    _ => CommitOutcome::RolledBack,
-                };
-                // Annulée avec certitude : plus de transaction ouverte. Issue
-                // inconnue : la garde invalide la session.
-                self.finished = outcome == CommitOutcome::RolledBack;
-                Err(error.with_commit_outcome(outcome))
-            }
+            Err(error) if self.depth == 0 => match error.kind() {
+                // Issue inconnue : la garde invalide la session.
+                DbErrorKind::ConnectionLost | DbErrorKind::Timeout => {
+                    Err(error.with_commit_outcome(CommitOutcome::Unknown))
+                }
+                // Refusé par le moteur : la remise en état clôt une transaction restée
+                // ouverte (DOCT-116). En échec, la garde invalide la session.
+                _ => {
+                    let error = error.with_commit_outcome(CommitOutcome::RolledBack);
+                    match self.session.reset().await {
+                        Ok(()) => {
+                            self.finished = true;
+                            Err(error)
+                        }
+                        Err(cleanup) => Err(error.with_cleanup(cleanup)),
+                    }
+                }
+            },
             Err(error) => Err(error),
         }
     }

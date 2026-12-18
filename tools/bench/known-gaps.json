@@ -25,11 +25,11 @@
       "engine": "sqlite",
       "layer": "dbal",
       "case": "dbal.commit.deferred-foreign-key-refused",
-      "path": "/operations/4/expect/rows/values",
-      "status": "mismatch",
-      "observed": "[200]",
-      "reason": "Après le COMMIT refusé, la transaction reste ouverte alors que l'issue annoncée est rolled_back : la lecture voit encore la ligne refusée. Une fois corrigé, l'écart devient celui des colonnes d'un résultat vide.",
-      "ticket": "DOCT-118"
+      "path": "/operations/4/expect/rows/columns",
+      "status": "missing",
+      "observed": null,
+      "reason": "La lecture après le COMMIT refusé est vide, et le DBAL n'expose pas les colonnes d'un résultat vide.",
+      "ticket": null
     },
     {
       "engine": "postgres",

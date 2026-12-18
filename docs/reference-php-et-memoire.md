@@ -86,7 +86,7 @@ Le corpus compte 14 cas DBAL et 11 cas ORM. Ensemble, ils couvrent les 27 thème
 
 `tools/fixtures/validate.py`, en Python standard, valide le corpus avant toute exécution. Il contrôle les schémas, les valeurs canoniques, la cohérence des cas, la couverture et les données synthétiques, et charge les jeux dans SQLite. Il tourne via `sh tools/fixtures/validate.sh`. Ses tests sont dans `tools/fixtures/tests/` et la CI les rejoue sous Linux et Windows.
 
-Les cas DBAL ont été rejoués sur SQLite 3.46.1 par un script jetable. Les 13 cas exécutables sans injection de panne y sont conformes. Un constat en ressort : après un `COMMIT` refusé par une clé étrangère différée, SQLite laisse la transaction ouverte. L’adaptateur de R3 doit alors la clore par `ROLLBACK` pour tenir l’issue « annulée avec certitude » de R2.3.
+Les cas DBAL ont été rejoués sur SQLite 3.46.1 par un script jetable. Les 13 cas exécutables sans injection de panne y sont conformes. Un constat en ressort : après un `COMMIT` refusé par une clé étrangère différée, SQLite laisse la transaction ouverte. L’adaptateur de R3 doit alors la clore par `ROLLBACK` pour tenir l’issue « annulée avec certitude » de R2.3. Corrigé par DOCT-116 : après un `COMMIT` refusé, `Transaction::commit` remet la session en état (`Recover::reset`), ce qui lit l’état au moteur et envoie `ROLLBACK` si la transaction est restée ouverte.
 
 ### X1.2 Construire le lanceur de conformité
 
@@ -117,9 +117,7 @@ Livré par DOCT-24 (sous-tâches DOCT-111 à DOCT-115 et DOCT-117). L'usage, le 
   - SQLite : 11 conformes, 2 divergents et 1 ignoré ;
   - PostgreSQL 18.3 : 12 conformes et 2 divergents.
 
-  Les quatre écarts sont des défauts du produit. Ils sont déclarés dans `tools/bench/known-gaps.json` :
-  - le DBAL n'expose pas les colonnes d'un résultat vide, sur les deux moteurs. C'est aussi la cause de l'écart de PostgreSQL sur le `COMMIT` refusé ;
-  - après un `COMMIT` refusé, SQLite garde la transaction ouverte (DOCT-118).
+  Les quatre écarts ont une seule cause, déclarée dans `tools/bench/known-gaps.json` : le DBAL n'expose pas les colonnes d'un résultat vide, sur les deux moteurs. C'est aussi la cause de l'écart sur le `COMMIT` refusé. Sous SQLite, la lecture qui suit ce refus voyait encore la ligne refusée, la transaction restant ouverte ; DOCT-116 l'a corrigé.
 
   Avec `--known-gaps`, le lanceur rend 0 tant que ces écarts sont observés tels quels : chacun est l'unique écart de son cas, avec le chemin, le statut et la valeur observée déclarés. Il rend 1 sur un écart nouveau, sur une autre valeur au même endroit, ou sur un écart corrigé resté dans la liste.
 - **CI.**

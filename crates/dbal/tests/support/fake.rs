@@ -76,6 +76,8 @@ pub struct FakeSession {
     pub id: usize,
     /// La remise en état échoue.
     pub fail_reset: bool,
+    /// La remise en état ne rend jamais la main (futur abandonné en cours).
+    pub hang_reset: bool,
     /// SQL reçus, dans l'ordre.
     pub received: Vec<String>,
     /// Session à remettre en état (flux abandonné, dépassement).
@@ -96,6 +98,9 @@ pub struct FakeSession {
     /// Clé de la dernière insertion de cette session ; 0 tant qu'il n'y en a pas
     /// (comme `sqlite3_last_insert_rowid`).
     pub last_insert_id: i64,
+    /// Un COMMIT refusé laisse la transaction ouverte, comme SQLite ; sinon le moteur
+    /// l'annule, comme PostgreSQL.
+    pub keeps_transaction_on_refused_commit: bool,
 }
 
 impl FakeSession {
@@ -108,6 +113,12 @@ impl FakeSession {
 
     pub fn script(mut self, sql: &str, script: Script) -> Self {
         self.scripts.insert(sql.to_owned(), script);
+        self
+    }
+
+    /// Un COMMIT refusé laisse la transaction ouverte (comportement de SQLite).
+    pub fn keeping_transaction_on_refused_commit(mut self) -> Self {
+        self.keeps_transaction_on_refused_commit = true;
         self
     }
 
@@ -139,8 +150,11 @@ impl FakeSession {
         };
         match &script {
             Script::Fail(DbErrorKind::ConnectionLost) => self.broken = true,
-            // Un COMMIT refusé par le moteur annule la transaction (PostgreSQL).
-            Script::Fail(_) if sql == "COMMIT" => self.frames.clear(),
+            // Un COMMIT refusé par le moteur annule la transaction (PostgreSQL), ou la
+            // laisse ouverte (SQLite).
+            Script::Fail(_) if sql == "COMMIT" && !self.keeps_transaction_on_refused_commit => {
+                self.frames.clear()
+            }
             Script::Affected(_) if sql.starts_with("INSERT") => match self.frames.last_mut() {
                 Some(frame) => frame.writes.push(sql),
                 None => self.committed.push(sql),
@@ -381,16 +395,25 @@ impl Recover for FakeSession {
     }
 
     fn reset(&mut self) -> impl Future<Output = std::result::Result<(), DbError>> + Send {
-        ready(if self.broken {
-            Err(DbError::new(Operation::Reset, DbErrorKind::ConnectionLost))
+        let mut outcome = if self.hang_reset {
+            None
+        } else if self.broken {
+            Some(Err(DbError::new(
+                Operation::Reset,
+                DbErrorKind::ConnectionLost,
+            )))
         } else if self.fail_reset {
-            Err(DbError::new(Operation::Reset, DbErrorKind::Driver))
+            Some(Err(DbError::new(Operation::Reset, DbErrorKind::Driver)))
         } else {
             // La remise en état annule toute transaction restée ouverte.
             self.frames.clear();
             self.dirty = false;
             self.resets += 1;
-            Ok(())
+            Some(Ok(()))
+        };
+        poll_fn(move |_| match outcome.take() {
+            Some(outcome) => Poll::Ready(outcome),
+            None => Poll::Pending,
         })
     }
 

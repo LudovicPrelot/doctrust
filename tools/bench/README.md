@@ -125,8 +125,8 @@ Une fois écrit, `report.json` est relu. Il est incomplet, code 1, si :
 ```json
 {"schema_version": 1, "gaps": [
   {"engine": "sqlite", "layer": "dbal", "case": "dbal.commit.deferred-foreign-key-refused",
-   "path": "/operations/4/expect/rows/values", "status": "mismatch", "observed": "[200]",
-   "reason": "…", "ticket": "DOCT-118"}
+   "path": "/operations/4/expect/rows/columns", "status": "missing", "observed": null,
+   "reason": "…", "ticket": null}
 ]}
 ```
 
@@ -230,10 +230,9 @@ Le premier écart porte :
 
 ## Écarts attendus sur le corpus
 
-Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqués. Rejeu du corpus DBAL (14 cas) : SQLite donne 11 conformes, 2 divergents et 1 ignoré ; PostgreSQL donne 12 conformes et 2 divergents. Sans `--known-gaps`, le code vaut donc 1 sur les deux moteurs. Ces quatre écarts sont déclarés dans `tools/bench/known-gaps.json` : avec la liste, le code vaut 0 tant qu'ils sont observés tels quels. Une correction impose de mettre la liste à jour dans le même changement.
+Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqués. Rejeu du corpus DBAL (14 cas) : SQLite donne 11 conformes, 2 divergents et 1 ignoré ; PostgreSQL donne 12 conformes et 2 divergents. Sans `--known-gaps`, le code vaut donc 1 sur les deux moteurs. Ces quatre écarts ont la même cause et sont déclarés dans `tools/bench/known-gaps.json` : avec la liste, le code vaut 0 tant qu'ils sont observés tels quels. Une correction impose de mettre la liste à jour dans le même changement.
 
 | Cas | Moteur | Premier écart | Cause |
 | --- | --- | --- | --- |
 | `dbal.results.empty-vs-null-row` | tous | `/operations/1/expect/rows/columns` | le DBAL n'expose pas les colonnes d'un résultat vide (écart connu de `doctrust-conformance`) |
-| `dbal.commit.deferred-foreign-key-refused` | `postgres` | `/operations/4/expect/rows/columns` | même cause : la lecture après le COMMIT refusé est vide |
-| `dbal.commit.deferred-foreign-key-refused` | `sqlite` | `/operations/4/expect/rows/values` | la lecture après le COMMIT refusé voit encore la ligne refusée : la transaction reste ouverte alors que l'issue annoncée est `rolled_back` (DOCT-118). Une fois ce défaut corrigé, l'écart de colonnes vides demeure |
+| `dbal.commit.deferred-foreign-key-refused` | tous | `/operations/4/expect/rows/columns` | même cause : la lecture après le COMMIT refusé est vide. Sous SQLite, elle voyait encore la ligne refusée jusqu'à DOCT-116, qui clôt la transaction restée ouverte |

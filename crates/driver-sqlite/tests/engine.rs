@@ -1,18 +1,20 @@
 //! R3.3.c : écarts propres à SQLite, couverts hors du contrat commun
 //! (docs/moteur-rust.md § R3.3) : limite de variables du moteur compilé, instantané
 //! périmé (`SQLITE_BUSY_SNAPSHOT`), isolation d'une transaction de lecture en WAL et
-//! représentations de stockage qui demandent un type attendu.
+//! représentations de stockage qui demandent un type attendu. DOCT-116 : un `COMMIT`
+//! refusé laisse SQLite en transaction, que la session clôt avant de rendre l'issue.
 //!
 //! L'attente d'un écrivain concurrent puis `SQLITE_BUSY` est couverte par
 //! `round_trip.rs`. Données synthétiques ; base en mémoire, ou fichier temporaire pour
 //! les scénarios à plusieurs connexions.
 
-use doctrust_dbal::pool::{Lease, Pool};
+use doctrust_dbal::pool::{Lease, Pool, Recover};
 use doctrust_dbal::Query::Query;
 use doctrust_dbal::{
-    Column, ConversionError, ConversionErrorKind, DbError, DbErrorKind, Decimal, Platform, Row,
-    Value, ValueType,
+    Column, CommitOutcome, ConversionError, ConversionErrorKind, DbError, DbErrorKind, Decimal,
+    Platform, Row, Value, ValueType,
 };
+use doctrust_driver_sqlite::Driver::SQLite3::Connection::TransactionState;
 use doctrust_driver_sqlite::Driver::SQLite3::Driver::Driver;
 use doctrust_driver_sqlite::TokioTimer;
 use std::num::NonZeroUsize;
@@ -172,6 +174,74 @@ async fn the_variable_limit_is_the_one_of_the_compiled_engine() {
     );
     let rows = read_all(&mut lease, many_values(3)).await;
     assert_eq!(single_integer(&rows), 3);
+}
+
+const PARENT: &str = "CREATE TABLE parent (id INTEGER PRIMARY KEY)";
+
+const CHILD: &str = "CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)";
+
+fn child_count() -> Query {
+    Query::new(P, "SELECT count(*) AS n FROM child")
+        .expecting(columns(&[("n", ValueType::Integer)]))
+}
+
+/// DOCT-116 : SQLite refuse le `COMMIT` d'une clé étrangère différée orpheline et garde
+/// la transaction ouverte. La session la clôt par `ROLLBACK` avant de rendre l'issue
+/// `RolledBack` : l'écriture refusée est invisible sur le même bail, qui continue en
+/// autocommit.
+#[tokio::test]
+async fn a_commit_refused_by_a_deferred_foreign_key_leaves_no_open_transaction() {
+    let db = TempDb::new();
+    let pool = pool(Driver::file(&db.0), 1);
+    let mut lease = pool.acquire().await.expect("acquire");
+    lease.exec(Query::new(P, PARENT)).await.expect("schéma");
+    lease.exec(Query::new(P, CHILD)).await.expect("schéma");
+
+    let mut transaction = lease.begin(P).await.expect("begin");
+    transaction
+        .exec(Query::new(
+            P,
+            "INSERT INTO child (id, parent_id) VALUES (200, 99)",
+        ))
+        .await
+        .expect("contrôle différé au COMMIT");
+    let error = transaction
+        .commit()
+        .await
+        .expect_err("clé étrangère orpheline");
+    assert_eq!(error.kind(), DbErrorKind::ConstraintViolation);
+    assert_eq!(error.commit_outcome(), Some(CommitOutcome::RolledBack));
+    assert!(error.cleanup().is_none(), "ROLLBACK confirmé");
+
+    assert_eq!(
+        single_integer(&read_all(&mut lease, child_count()).await),
+        0,
+        "écriture refusée invisible sur le même bail"
+    );
+    assert_eq!(
+        lease.session().transaction_state(),
+        TransactionState::Closed
+    );
+    assert!(!lease.session().needs_reset(), "session réutilisable");
+
+    lease
+        .exec(Query::new(P, "INSERT INTO parent (id) VALUES (1)"))
+        .await
+        .expect("autocommit");
+    lease
+        .exec(Query::new(
+            P,
+            "INSERT INTO child (id, parent_id) VALUES (201, 1)",
+        ))
+        .await
+        .expect("autocommit");
+    drop(lease);
+    let mut next = pool.acquire().await.expect("acquire");
+    assert_eq!(
+        single_integer(&read_all(&mut next, child_count()).await),
+        1,
+        "l'écriture suivante du bail est validée, pas défaite à la remise en état"
+    );
 }
 
 /// `SQLITE_BUSY_SNAPSHOT` : en WAL, une transaction qui a lu avant une écriture validée
