@@ -187,6 +187,20 @@ fn postgres_nested_comments_hide_their_markers() {
     );
 }
 
+/// Un commentaire `--` finit comme dans chaque moteur : au `\n` ou au `\r` sous
+/// PostgreSQL, au seul `\n` sous SQLite (DOCT-120).
+#[test]
+fn a_line_comment_ends_where_the_engine_ends_it() {
+    assert_eq!(
+        markers(Platform::Postgres, "SELECT $1 -- c\r, $2"),
+        ["#1$1", "#2$2"]
+    );
+    assert_eq!(
+        markers(Platform::Sqlite, "SELECT ? -- c\r, ?\n FROM t WHERE a = ?"),
+        ["P?", "P?"]
+    );
+}
+
 #[test]
 fn a_dollar_inside_a_sqlite_identifier_is_not_a_marker() {
     assert!(markers(Platform::Sqlite, "SELECT a$b FROM t").is_empty());

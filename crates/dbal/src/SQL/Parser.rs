@@ -16,6 +16,8 @@
 //!   barre oblique inverse) sont sautées ; `[` est un indice de tableau, pas un
 //!   identifiant, et `:` y borne une tranche (`a[lo:hi]`), pas un marqueur ; les
 //!   commentaires `/* */` s'imbriquent (Doctrine ne les imbrique pas).
+//! - Un commentaire `--` finit au `\n` sous SQLite, au `\n` ou au `\r` sous PostgreSQL,
+//!   comme les moteurs (Doctrine : au `\r` ou au `\n` pour tous).
 //! - `::` (conversion) n'est jamais un marqueur nommé, comme le `MULTICHAR` de Doctrine.
 
 #[path = "Parser/Visitor.rs"]
@@ -72,7 +74,7 @@ impl Parser {
                     None
                 }
                 b'-' if bytes.get(i + 1) == Some(&b'-') => {
-                    i = find(bytes, i, b"\n").unwrap_or(bytes.len());
+                    i = line_comment_end(bytes, i, sqlite);
                     continue;
                 }
                 b'/' if bytes.get(i + 1) == Some(&b'*') => {
@@ -137,7 +139,7 @@ enum Dollar {
     Other,
 }
 
-fn is_ident(b: u8) -> bool {
+pub(crate) fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
 }
 
@@ -173,9 +175,19 @@ fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|p| from + p)
 }
 
+/// Fin (exclue) d'un commentaire `--` ouvert en `start` : avant le `\n` sous SQLite,
+/// avant le `\n` ou le `\r` sous PostgreSQL (`non_newline` de `scan.l`), comme les
+/// moteurs ; jusqu'à la fin du SQL sinon.
+pub(crate) fn line_comment_end(bytes: &[u8], start: usize, sqlite: bool) -> usize {
+    bytes[start..]
+        .iter()
+        .position(|&b| b == b'\n' || (!sqlite && b == b'\r'))
+        .map_or(bytes.len(), |end| start + end)
+}
+
 /// Fin (exclue) d'une zone ouverte en `start` et fermée par `close` ; jusqu'à la fin du
 /// SQL si elle n'est pas fermée. Un délimiteur doublé ferme puis rouvre la zone.
-fn skip_quoted(bytes: &[u8], start: usize, close: u8, backslash: bool) -> usize {
+pub(crate) fn skip_quoted(bytes: &[u8], start: usize, close: u8, backslash: bool) -> usize {
     let mut i = start + 1;
     while i < bytes.len() {
         match bytes[i] {
@@ -188,7 +200,7 @@ fn skip_quoted(bytes: &[u8], start: usize, close: u8, backslash: bool) -> usize 
 }
 
 /// `E'…'` ou `e'…'` de PostgreSQL, hors identifiant (`table'…'` n'en est pas un).
-fn escape_string_prefix(bytes: &[u8], quote: usize) -> bool {
+pub(crate) fn escape_string_prefix(bytes: &[u8], quote: usize) -> bool {
     quote >= 1
         && matches!(bytes[quote - 1], b'E' | b'e')
         && (quote < 2 || !is_ident(bytes[quote - 2]))
@@ -207,7 +219,7 @@ fn named(bytes: &[u8], start: usize, digits: bool) -> Option<(usize, Marker)> {
 
 /// Fin (exclue) d'un commentaire `/* … */` ouvert en `start` ; jusqu'à la fin du SQL
 /// s'il n'est pas fermé. PostgreSQL imbrique les commentaires (`nested`), pas SQLite.
-fn skip_block_comment(bytes: &[u8], start: usize, nested: bool) -> usize {
+pub(crate) fn skip_block_comment(bytes: &[u8], start: usize, nested: bool) -> usize {
     if !nested {
         return find(bytes, start + 2, b"*/").map_or(bytes.len(), |end| end + 2);
     }

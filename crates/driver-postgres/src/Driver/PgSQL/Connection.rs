@@ -30,9 +30,12 @@
 //!
 //! Aucun aller-retour de plus. Écart assumé avec Doctrine, dont le pilote PgSQL envoie
 //! `COMMIT` seul et ne lit pas l'étiquette `ROLLBACK` qu'il reçoit alors : un `COMMIT`
-//! brut hors transaction est ici refusé, comme sous SQLite. Seuls `COMMIT` et `END`
-//! exacts sont vérifiés : les formes longues (`COMMIT WORK`, `COMMIT TRANSACTION`,
-//! `END TRANSACTION`) sont classées ambiguës et partent telles quelles.
+//! brut hors transaction est ici refusé, comme sous SQLite. Seuls `COMMIT` et `END` sans
+//! autre mot sont vérifiés (blancs et commentaires sautés par `doctrust_dbal::control`) :
+//! les formes longues (`COMMIT WORK`, `COMMIT TRANSACTION`, `END TRANSACTION`) sont
+//! classées ambiguës et partent telles quelles (DOCT-121). Dans une `Transaction`, le DBAL
+//! refuse toute instruction de contrôle de l'appelant avant envoi (DOCT-120) : ce
+//! classement ne sert qu'à ses propres instructions et à `Lease::exec`.
 //!
 //! Annulation côté serveur (docs/moteur-rust.md § R3.3, DOCT-106) : une instruction
 //! lâchée (délai dépassé pendant `exec`, flux libéré avant sa fin) continuerait sur le
@@ -52,10 +55,11 @@
 use super::Result::Result as PgResult;
 use crate::bind::bind;
 use crate::error;
+use doctrust_dbal::control;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{CommitOutcome, DbError, DbErrorKind, Operation};
+use doctrust_dbal::{CommitOutcome, DbError, DbErrorKind, Operation, Platform};
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::Connection as _;
 use std::fmt;
@@ -111,28 +115,16 @@ const COMMIT_IF_HEALTHY: &str = "SAVEPOINT doctrust_commit; COMMIT";
 /// transaction ouverte, son issue est inconnue.
 const NO_ACTIVE_TRANSACTION: &str = "25P01";
 
-const CONTROL_KEYWORDS: [&str; 8] = [
-    "BEGIN",
-    "START",
-    "COMMIT",
-    "END",
-    "ROLLBACK",
-    "ABORT",
-    "SAVEPOINT",
-    "RELEASE",
-];
-
 impl Control {
+    /// Classement par les mots de tête que lit `doctrust_dbal::control`, partagé avec le
+    /// refus de `Transaction` (DOCT-120) : blancs et commentaires sautés, littéraux et
+    /// identifiants délimités en un seul jeton.
     fn of(sql: &str) -> Self {
-        let statement = sql.trim().trim_end_matches(';');
+        let statement = control::trim(sql).trim_end_matches(';');
         if statement.contains(';') {
             return Control::Ambiguous;
         }
-        let words: Vec<String> = statement
-            .split_whitespace()
-            .take(5)
-            .map(str::to_ascii_uppercase)
-            .collect();
+        let words = control::leading_words(Platform::Postgres, statement, 5);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["BEGIN"] | ["BEGIN", "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"] => Control::Begin,
@@ -141,7 +133,7 @@ impl Control {
             ["SAVEPOINT", _] | ["RELEASE", "SAVEPOINT", _] | ["ROLLBACK", "TO", "SAVEPOINT", _] => {
                 Control::Nested
             }
-            [first, ..] if CONTROL_KEYWORDS.contains(first) => Control::Ambiguous,
+            [first, ..] if control::KEYWORDS.contains(first) => Control::Ambiguous,
             _ => Control::Other,
         }
     }
@@ -415,6 +407,7 @@ impl Recover for Connection {
 #[cfg(test)]
 mod tests {
     use super::{Control, TransactionState};
+    use doctrust_dbal::{control, Platform};
 
     #[test]
     fn control_statements_are_recognised() {
@@ -427,6 +420,43 @@ mod tests {
         assert_eq!(Control::of("SAVEPOINT sp1"), Control::Nested);
         assert_eq!(Control::of("RELEASE SAVEPOINT sp1"), Control::Nested);
         assert_eq!(Control::of("INSERT INTO t VALUES (1)"), Control::Other);
+        // Mots lus par doctrust_dbal::control : commentaires sautés (imbriqués), jetons
+        // délimités.
+        assert_eq!(Control::of("/* a /* b */ c */ COMMIT"), Control::Commit);
+        assert_eq!(Control::of("-- annulation\nROLLBACK"), Control::End);
+        assert_eq!(Control::of("COMMIT -- fin"), Control::Commit);
+        assert_eq!(Control::of("SAVEPOINT\"sp 1\""), Control::Nested);
+        assert_eq!(Control::of("SELECT 'COMMIT'"), Control::Other);
+        // `--` finit au `\r` comme au `\n` sous PostgreSQL, comme au serveur.
+        assert_eq!(Control::of("-- x\rCOMMIT"), Control::Commit);
+    }
+
+    /// Ce que le refus de DOCT-120 laisse passer n'est jamais classé comme une
+    /// instruction de contrôle : sinon `Control::Commit` substituerait un vrai
+    /// `COMMIT` (`COMMIT_IF_HEALTHY`) à une instruction que le serveur aurait refusée.
+    #[test]
+    fn what_the_guard_accepts_is_never_classified_as_control() {
+        for sql in [
+            "COMMIT\u{a0}",
+            "\u{a0}END",
+            "\u{85}COMMIT",
+            "END\u{2028}",
+            "SELECT 1; COMMIT",
+            "\"COMMIT\"",
+            "COMMIT$x",
+            "begin_at",
+            "SELECT 'COMMIT'",
+            "PREPARE q AS SELECT 1",
+        ] {
+            assert!(
+                !control::is_transaction_control(Platform::Postgres, sql),
+                "{sql:?}"
+            );
+            assert!(
+                matches!(Control::of(sql), Control::Other | Control::Ambiguous),
+                "{sql:?}"
+            );
+        }
     }
 
     #[test]
