@@ -353,11 +353,14 @@ impl std::error::Error for EngineFault {}
 /// Issue d'un `COMMIT` en échec ; un `commit` qui rend `Ok` est validé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommitOutcome {
-    /// Le moteur a refusé la validation : la transaction est annulée avec certitude.
+    /// Le moteur a refusé la validation d'une transaction ouverte : elle est annulée
+    /// avec certitude.
     RolledBack,
-    /// La connexion est tombée pendant le `COMMIT` : la transaction a pu être
-    /// validée ou non. La session est invalidée ; l'état se vérifie dans une
-    /// nouvelle connexion.
+    /// L'issue n'a pas pu être établie : connexion perdue ou délai dépassé pendant le
+    /// `COMMIT`, ou aucune transaction ouverte à ce moment (close par l'appelant ou
+    /// annulée par le moteur, des écritures ont pu partir en autocommit, DOCT-119). La
+    /// transaction a pu être validée ou non. La session est invalidée ; l'état se vérifie
+    /// dans une nouvelle connexion.
     Unknown,
 }
 
@@ -389,7 +392,9 @@ impl DbError {
         }
     }
 
-    /// Même erreur, avec l'issue du `COMMIT` qui l'a produite.
+    /// Même erreur, avec l'issue du `COMMIT` qui l'a produite. Un pilote qui ne peut pas
+    /// établir l'issue d'un `COMMIT` refusé (aucune transaction ouverte) la qualifie
+    /// d'inconnue ; [`crate::transaction::Transaction::commit`] la conserve (DOCT-119).
     pub fn with_commit_outcome(mut self, outcome: CommitOutcome) -> Self {
         self.commit_outcome = Some(outcome);
         self

@@ -3,6 +3,9 @@
 //! périmé (`SQLITE_BUSY_SNAPSHOT`), isolation d'une transaction de lecture en WAL et
 //! représentations de stockage qui demandent un type attendu. DOCT-116 : un `COMMIT`
 //! refusé laisse SQLite en transaction, que la session clôt avant de rendre l'issue.
+//! DOCT-119 : sans transaction ouverte, le `COMMIT` est refusé d'issue inconnue ; sous la
+//! résolution ABORT, une instruction refusée n'avorte pas la transaction, contrairement à
+//! PostgreSQL.
 //!
 //! L'attente d'un écrivain concurrent puis `SQLITE_BUSY` est couverte par
 //! `round_trip.rs`. Données synthétiques ; base en mémoire, ou fichier temporaire pour
@@ -242,6 +245,164 @@ async fn a_commit_refused_by_a_deferred_foreign_key_leaves_no_open_transaction()
         1,
         "l'écriture suivante du bail est validée, pas défaite à la remise en état"
     );
+}
+
+/// DOCT-119 : sans transaction ouverte (ici close par l'appelant), SQLite refuse le
+/// `COMMIT` (« cannot commit - no transaction is active ») ; il n'est jamais rapporté
+/// validé. Le moteur est lu en autocommit : l'issue est inconnue, la session invalidée.
+/// `SQLITE_ERROR` est générique : la catégorie reste `Driver`, là où PostgreSQL rend
+/// `TransactionState`.
+#[tokio::test]
+async fn a_commit_without_an_open_transaction_is_refused() {
+    let db = TempDb::new();
+    let pool = pool(Driver::file(&db.0), 1);
+    let mut lease = pool.acquire().await.expect("acquire");
+    lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+    let mut transaction = lease.begin(P).await.expect("begin");
+    transaction
+        .exec(insert_account(1, "alpha"))
+        .await
+        .expect("insertion");
+    transaction
+        .exec(Query::new(P, "ROLLBACK"))
+        .await
+        .expect("ROLLBACK de l'appelant");
+    let error = transaction
+        .commit()
+        .await
+        .expect_err("aucune transaction ouverte : rien à valider");
+    assert_eq!(error.kind(), DbErrorKind::Driver);
+    assert_eq!(error.commit_outcome(), Some(CommitOutcome::Unknown));
+    assert!(error.cleanup().is_none(), "aucune remise en état tentée");
+    assert!(lease.session().needs_reset(), "session à remettre en état");
+
+    drop(lease);
+    let mut next = pool.acquire().await.expect("acquire");
+    assert_eq!(
+        pool.connector().opened(),
+        1,
+        "session remise en état, pas remplacée"
+    );
+    assert_eq!(single_integer(&read_all(&mut next, count()).await), 0);
+}
+
+/// DOCT-119 : après un `COMMIT` de l'appelant, la transaction est validée et le `COMMIT`
+/// suivant refusé. Jamais rapporté annulé : l'issue est inconnue, la ligne est écrite.
+#[tokio::test]
+async fn a_commit_after_the_caller_committed_is_not_reported_rolled_back() {
+    let db = TempDb::new();
+    let pool = pool(Driver::file(&db.0), 1);
+    let mut lease = pool.acquire().await.expect("acquire");
+    lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+    let mut transaction = lease.begin(P).await.expect("begin");
+    transaction
+        .exec(insert_account(1, "alpha"))
+        .await
+        .expect("insertion");
+    transaction
+        .exec(Query::new(P, "COMMIT"))
+        .await
+        .expect("COMMIT de l'appelant");
+    let error = transaction
+        .commit()
+        .await
+        .expect_err("aucune transaction ouverte");
+    assert_eq!(error.commit_outcome(), Some(CommitOutcome::Unknown));
+    assert!(error.cleanup().is_none(), "aucune remise en état tentée");
+    assert!(lease.session().needs_reset(), "session à remettre en état");
+
+    drop(lease);
+    let mut next = pool.acquire().await.expect("acquire");
+    assert_eq!(
+        pool.connector().opened(),
+        1,
+        "session remise en état, pas remplacée"
+    );
+    assert_eq!(texts(&read_all(&mut next, labels()).await), ["alpha"]);
+}
+
+/// DOCT-119 : une résolution de conflit `ROLLBACK` annule toute la transaction au moteur,
+/// sans que la session le sache ; l'écriture suivante part en autocommit et devient
+/// durable. Le `COMMIT` est refusé, le moteur lu en autocommit : jamais rapporté annulé,
+/// l'issue est inconnue.
+#[tokio::test]
+async fn a_transaction_rolled_back_by_the_engine_has_an_unknown_commit_outcome() {
+    let db = TempDb::new();
+    let pool = pool(Driver::file(&db.0), 1);
+    let mut lease = pool.acquire().await.expect("acquire");
+    lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+    let mut transaction = lease.begin(P).await.expect("begin");
+    transaction
+        .exec(insert_account(1, "alpha"))
+        .await
+        .expect("insertion");
+    let conflict = transaction
+        .exec(Query::new(
+            P,
+            "INSERT OR ROLLBACK INTO account (id, label) VALUES (1, 'dup')",
+        ))
+        .await
+        .expect_err("clé primaire en double, résolution ROLLBACK");
+    assert_eq!(conflict.kind(), DbErrorKind::ConstraintViolation);
+    transaction
+        .exec(insert_account(2, "beta"))
+        .await
+        .expect("écriture partie en autocommit");
+    let error = transaction
+        .commit()
+        .await
+        .expect_err("transaction déjà annulée par le moteur");
+    assert_eq!(error.commit_outcome(), Some(CommitOutcome::Unknown));
+    assert!(error.cleanup().is_none(), "aucune remise en état tentée");
+    assert!(lease.session().needs_reset(), "session à remettre en état");
+
+    drop(lease);
+    let mut next = pool.acquire().await.expect("acquire");
+    assert_eq!(
+        pool.connector().opened(),
+        1,
+        "session remise en état, pas remplacée"
+    );
+    assert_eq!(
+        texts(&read_all(&mut next, labels()).await),
+        ["beta"],
+        "l'écriture d'après l'annulation est durable : « annulée » serait faux"
+    );
+}
+
+/// DOCT-119, écart propre au moteur : sous la résolution de conflit par défaut (ABORT),
+/// une contrainte violée n'annule que l'instruction, la transaction reste ouverte et son
+/// `COMMIT` valide les autres écritures. PostgreSQL, lui, avorte la transaction et refuse
+/// le `COMMIT` (`25P02`). Les résolutions `ROLLBACK` et certaines erreurs du moteur
+/// annulent toute la transaction (test précédent).
+#[tokio::test]
+async fn a_failed_statement_does_not_abort_the_transaction() {
+    let db = TempDb::new();
+    let pool = pool(Driver::file(&db.0), 1);
+    let mut lease = pool.acquire().await.expect("acquire");
+    lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+    let mut transaction = lease.begin(P).await.expect("begin");
+    transaction
+        .exec(insert_account(1, "alpha"))
+        .await
+        .expect("insertion");
+    let duplicate = transaction
+        .exec(insert_account(1, "beta"))
+        .await
+        .expect_err("clé primaire en double");
+    assert_eq!(duplicate.kind(), DbErrorKind::ConstraintViolation);
+    transaction
+        .commit()
+        .await
+        .expect("résolution ABORT : seule l'instruction refusée est annulée");
+
+    drop(lease);
+    let mut next = pool.acquire().await.expect("acquire");
+    assert_eq!(texts(&read_all(&mut next, labels()).await), ["alpha"]);
 }
 
 /// `SQLITE_BUSY_SNAPSHOT` : en WAL, une transaction qui a lu avant une écriture validée
