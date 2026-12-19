@@ -1,6 +1,8 @@
 //! R3.3.c : écarts propres à PostgreSQL, couverts hors du contrat commun
 //! (docs/moteur-rust.md § R3.3) : limite de paramètres du message `Bind`, erreurs de
 //! concurrence (`40001`, `40P01`), modes d'isolation et décimal exact (`NUMERIC`).
+//! DOCT-116 : après un `COMMIT` refusé, que le serveur annule, la remise en état laisse
+//! la session en autocommit.
 //!
 //! Même instance que `round_trip.rs` : DSN de `ORM_TEST_POSTGRES_URL`, schéma propre à
 //! chaque test sous le rôle non privilégié, feature `test-postgres` pour échouer si la
@@ -10,9 +12,10 @@ use doctrust_dbal::pool::{Lease, Pool, Recover};
 use doctrust_dbal::Driver::Connection::Connection as _;
 use doctrust_dbal::Query::Query;
 use doctrust_dbal::{
-    Column, ConversionError, ConversionErrorKind, DbError, DbErrorKind, Decimal, Platform,
-    QueryError, Row, Value, ValueType,
+    Column, CommitOutcome, ConversionError, ConversionErrorKind, DbError, DbErrorKind, Decimal,
+    Platform, QueryError, Row, Value, ValueType,
 };
+use doctrust_driver_postgres::Driver::PgSQL::Connection::TransactionState;
 use doctrust_driver_postgres::Driver::PgSQL::Driver::Driver;
 use doctrust_driver_postgres::TokioTimer;
 use std::future::Future;
@@ -255,6 +258,80 @@ async fn a_concurrent_update_under_repeatable_read_is_a_transient_serialization_
             texts(&read_all(&mut first, labels()).await),
             ["validée ailleurs"]
         );
+    })
+    .await;
+}
+
+/// DOCT-116 : le serveur refuse le `COMMIT` d'une clé étrangère différée orpheline
+/// (`23503`) et annule la transaction. L'issue est `RolledBack`, la remise en état faite
+/// dès le refus laisse la session en autocommit et le même bail continue.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn a_commit_refused_by_a_deferred_foreign_key_leaves_no_open_transaction() {
+    in_schema(|url, schema| async move {
+        let pool = pool(&url, &schema, 1);
+        let mut lease = pool.acquire().await.expect("acquire");
+        lease
+            .exec(Query::new(P, "CREATE TABLE parent (id BIGINT PRIMARY KEY)"))
+            .await
+            .expect("schéma");
+        lease
+            .exec(Query::new(
+                P,
+                "CREATE TABLE child (id BIGINT PRIMARY KEY, parent_id BIGINT NOT NULL \
+                 REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)",
+            ))
+            .await
+            .expect("schéma");
+        let child_count = || {
+            Query::new(P, "SELECT count(*) AS n FROM child")
+                .expecting(columns(&[("n", ValueType::Integer)]))
+        };
+
+        let mut transaction = lease.begin(P).await.expect("begin");
+        transaction
+            .exec(Query::new(
+                P,
+                "INSERT INTO child (id, parent_id) VALUES (200, 99)",
+            ))
+            .await
+            .expect("contrôle différé au COMMIT");
+        let error = transaction
+            .commit()
+            .await
+            .expect_err("clé étrangère orpheline");
+        assert_eq!(error.kind(), DbErrorKind::ConstraintViolation);
+        assert_eq!(error.code(), Some("23503"));
+        assert_eq!(error.commit_outcome(), Some(CommitOutcome::RolledBack));
+        assert!(error.cleanup().is_none(), "remise en état confirmée");
+
+        assert_eq!(
+            single_integer(&read_all(&mut lease, child_count()).await),
+            0
+        );
+        assert_eq!(
+            lease.session().transaction_state(),
+            TransactionState::Closed
+        );
+        assert!(!lease.session().needs_reset(), "session réutilisable");
+
+        lease
+            .exec(Query::new(P, "INSERT INTO parent (id) VALUES (1)"))
+            .await
+            .expect("autocommit");
+        lease
+            .exec(Query::new(
+                P,
+                "INSERT INTO child (id, parent_id) VALUES (201, 1)",
+            ))
+            .await
+            .expect("autocommit");
+        drop(lease);
+        let mut next = pool.acquire().await.expect("acquire");
+        assert_eq!(single_integer(&read_all(&mut next, child_count()).await), 1);
     })
     .await;
 }

@@ -130,6 +130,23 @@ fn a_commit_reports_its_outcome_and_the_state_is_read_from_a_new_connection() {
     );
 }
 
+/// DOCT-116 : SQLite garde la transaction ouverte après le COMMIT refusé ; le DBAL la
+/// clôt avant de rendre l'issue, et la lecture de l'étape 4, sur la même connexion, ne
+/// voit plus la ligne refusée.
+#[test]
+fn a_refused_commit_leaves_no_trace_on_the_same_connection() {
+    let run = run_ok(ENGINE, "dbal.commit.deferred-foreign-key-refused");
+    assert_eq!(
+        one(&run.events, 3, "result"),
+        &json!({"commit_outcome": "rolled_back"})
+    );
+    assert_eq!(
+        one(&run.events, 4, "result")["rows"]["values"],
+        json!([]),
+        "ligne 200 refusée"
+    );
+}
+
 #[test]
 fn the_state_covers_every_table_of_the_dataset() {
     let run = run_ok(ENGINE, "dbal.commit.deferred-foreign-key-refused");
