@@ -2,7 +2,9 @@
 //! (docs/moteur-rust.md § R3.3) : limite de paramètres du message `Bind`, erreurs de
 //! concurrence (`40001`, `40P01`), modes d'isolation et décimal exact (`NUMERIC`).
 //! DOCT-116 : après un `COMMIT` refusé, que le serveur annule, la remise en état laisse
-//! la session en autocommit.
+//! la session en autocommit. DOCT-119 : un `COMMIT` sur une transaction avortée est refusé
+//! et annulé au lieu d'être rapporté validé ; sans transaction ouverte, il est refusé
+//! d'issue inconnue.
 //!
 //! Même instance que `round_trip.rs` : DSN de `ORM_TEST_POSTGRES_URL`, schéma propre à
 //! chaque test sous le rôle non privilégié, feature `test-postgres` pour échouer si la
@@ -332,6 +334,188 @@ async fn a_commit_refused_by_a_deferred_foreign_key_leaves_no_open_transaction()
         drop(lease);
         let mut next = pool.acquire().await.expect("acquire");
         assert_eq!(single_integer(&read_all(&mut next, child_count()).await), 1);
+    })
+    .await;
+}
+
+/// DOCT-119 : une écriture refusée (`23505`) avorte la transaction, et le serveur
+/// répondrait au `COMMIT` seul par `ROLLBACK`, sans erreur. Le `COMMIT` vérifié par le
+/// serveur est refusé (`25P02`) : issue `RolledBack`, rien n'est écrit, et la session
+/// reste réutilisable.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn a_commit_after_a_failed_statement_is_refused_and_rolled_back() {
+    in_schema(|url, schema| async move {
+        let pool = pool(&url, &schema, 1);
+        let mut lease = pool.acquire().await.expect("acquire");
+        lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+        let mut transaction = lease.begin(P).await.expect("begin");
+        transaction
+            .exec(insert_account(1, "alpha"))
+            .await
+            .expect("insertion");
+        let duplicate = transaction
+            .exec(insert_account(1, "beta"))
+            .await
+            .expect_err("clé primaire en double");
+        assert_eq!(duplicate.code(), Some("23505"));
+        // L'appelant rattrape l'erreur et valide quand même.
+        let error = transaction
+            .commit()
+            .await
+            .expect_err("transaction avortée : jamais validée");
+        assert_eq!(error.kind(), DbErrorKind::TransactionState);
+        assert_eq!(error.code(), Some("25P02"));
+        assert_eq!(error.commit_outcome(), Some(CommitOutcome::RolledBack));
+        assert!(error.cleanup().is_none(), "remise en état confirmée");
+
+        assert_eq!(single_integer(&read_all(&mut lease, count()).await), 0);
+        assert_eq!(
+            lease.session().transaction_state(),
+            TransactionState::Closed
+        );
+        assert!(!lease.session().needs_reset(), "session réutilisable");
+        lease
+            .exec(insert_account(2, "gamma"))
+            .await
+            .expect("autocommit");
+        drop(lease);
+        let mut next = pool.acquire().await.expect("acquire");
+        assert_eq!(texts(&read_all(&mut next, labels()).await), ["gamma"]);
+    })
+    .await;
+}
+
+/// DOCT-119 : après un `ROLLBACK` envoyé par l'appelant, le serveur répondrait au
+/// `COMMIT` seul par un simple avertissement. Le `COMMIT` vérifié est refusé (`25P01`,
+/// aucune transaction ouverte) ; le pilote ne sait pas ce qu'est devenue la transaction,
+/// l'issue est inconnue et la session invalidée. Rien n'est écrit.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn a_commit_after_the_caller_rolled_back_is_refused() {
+    in_schema(|url, schema| async move {
+        let pool = pool(&url, &schema, 1);
+        let mut lease = pool.acquire().await.expect("acquire");
+        lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+        let mut transaction = lease.begin(P).await.expect("begin");
+        transaction
+            .exec(insert_account(1, "alpha"))
+            .await
+            .expect("insertion");
+        transaction
+            .exec(Query::new(P, "ROLLBACK"))
+            .await
+            .expect("ROLLBACK de l'appelant");
+        let error = transaction
+            .commit()
+            .await
+            .expect_err("aucune transaction ouverte : rien à valider");
+        assert_eq!(error.kind(), DbErrorKind::TransactionState);
+        assert_eq!(error.code(), Some("25P01"));
+        assert_eq!(error.commit_outcome(), Some(CommitOutcome::Unknown));
+        assert!(error.cleanup().is_none(), "aucune remise en état tentée");
+        assert!(lease.session().needs_reset(), "session à remettre en état");
+
+        drop(lease);
+        let mut next = pool.acquire().await.expect("acquire");
+        assert_eq!(
+            pool.connector().opened(),
+            1,
+            "session remise en état, pas remplacée"
+        );
+        assert_eq!(single_integer(&read_all(&mut next, count()).await), 0);
+    })
+    .await;
+}
+
+/// DOCT-119 : après un `COMMIT` envoyé par l'appelant, la transaction est validée et le
+/// `COMMIT` vérifié suivant est refusé (`25P01`). Jamais rapporté annulé : l'issue est
+/// inconnue, et la ligne est bien écrite.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn a_commit_after_the_caller_committed_is_not_reported_rolled_back() {
+    in_schema(|url, schema| async move {
+        let pool = pool(&url, &schema, 1);
+        let mut lease = pool.acquire().await.expect("acquire");
+        lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+        let mut transaction = lease.begin(P).await.expect("begin");
+        transaction
+            .exec(insert_account(1, "alpha"))
+            .await
+            .expect("insertion");
+        transaction
+            .exec(Query::new(P, "COMMIT"))
+            .await
+            .expect("COMMIT de l'appelant");
+        let error = transaction
+            .commit()
+            .await
+            .expect_err("aucune transaction ouverte");
+        assert_eq!(error.kind(), DbErrorKind::TransactionState);
+        assert_eq!(error.code(), Some("25P01"));
+        assert_eq!(error.commit_outcome(), Some(CommitOutcome::Unknown));
+        assert!(error.cleanup().is_none(), "aucune remise en état tentée");
+        assert!(lease.session().needs_reset(), "session à remettre en état");
+
+        drop(lease);
+        let mut next = pool.acquire().await.expect("acquire");
+        assert_eq!(
+            pool.connector().opened(),
+            1,
+            "session remise en état, pas remplacée"
+        );
+        assert_eq!(texts(&read_all(&mut next, labels()).await), ["alpha"]);
+    })
+    .await;
+}
+
+/// DOCT-119, garde contre un refus à tort : une erreur rattrapée par `ROLLBACK TO
+/// SAVEPOINT` rend la transaction saine, et son `COMMIT` vérifié est validé.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn an_error_caught_by_a_savepoint_still_commits() {
+    in_schema(|url, schema| async move {
+        let pool = pool(&url, &schema, 1);
+        let mut lease = pool.acquire().await.expect("acquire");
+        lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+        let mut transaction = lease.begin(P).await.expect("begin");
+        transaction
+            .exec(insert_account(1, "alpha"))
+            .await
+            .expect("insertion");
+        let mut inner = transaction.savepoint().await.expect("savepoint");
+        let duplicate = inner
+            .exec(insert_account(1, "beta"))
+            .await
+            .expect_err("clé primaire en double");
+        assert_eq!(duplicate.code(), Some("23505"));
+        inner.rollback().await.expect("retour au savepoint");
+        transaction
+            .commit()
+            .await
+            .expect("transaction saine : validée");
+
+        assert_eq!(texts(&read_all(&mut lease, labels()).await), ["alpha"]);
+        assert_eq!(
+            lease.session().transaction_state(),
+            TransactionState::Closed
+        );
     })
     .await;
 }

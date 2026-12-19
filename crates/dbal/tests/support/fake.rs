@@ -21,7 +21,9 @@ use doctrust_dbal::pool::{Connector, Recover, Timer};
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Driver::Result::Result as DriverResult;
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{Column, DbError, DbErrorKind, Operation, Row, Value, ValueType};
+use doctrust_dbal::{
+    Column, CommitOutcome, DbError, DbErrorKind, Operation, Row, Value, ValueType,
+};
 use std::collections::{HashMap, VecDeque};
 use std::future::{poll_fn, ready, Future};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -44,6 +46,9 @@ pub enum Script {
     Affected(u64),
     Rows(Vec<Step>),
     Fail(DbErrorKind),
+    /// Échec dont le pilote qualifie l'issue de `COMMIT` d'inconnue (aucune transaction
+    /// ouverte au moment du `COMMIT`, DOCT-119).
+    Unsure(DbErrorKind),
     /// Exécution qui ne rend jamais la main (dépassement de la limite d'exécution).
     Hang,
 }
@@ -350,6 +355,11 @@ impl DriverConnection for FakeSession {
                 Some(Err(DbError::new(Operation::Execute, DbErrorKind::Driver))),
             ),
             Script::Fail(kind) => (false, Some(Err(DbError::new(Operation::Execute, kind)))),
+            Script::Unsure(kind) => (
+                false,
+                Some(Err(DbError::new(Operation::Execute, kind)
+                    .with_commit_outcome(CommitOutcome::Unknown))),
+            ),
             Script::Hang => (true, None),
         };
         poll_fn(move |context| {
@@ -374,7 +384,7 @@ impl DriverConnection for FakeSession {
             Script::Affected(_) | Script::Hang => {
                 Err(DbError::new(Operation::Query, DbErrorKind::Driver))
             }
-            Script::Fail(kind) => Err(DbError::new(Operation::Query, kind)),
+            Script::Fail(kind) | Script::Unsure(kind) => Err(DbError::new(Operation::Query, kind)),
         })
     }
 

@@ -167,6 +167,28 @@ fn a_commit_timeout_leaves_an_unknown_outcome() {
     assert_eq!(count(&session, "COMMIT"), 1, "aucune relance implicite");
 }
 
+/// DOCT-119 : le pilote qualifie d'inconnue l'issue d'un COMMIT refusé faute de
+/// transaction ouverte (close par l'appelant ou annulée par le moteur, des écritures
+/// ont pu partir en autocommit). Le DBAL la conserve au lieu d'annoncer une annulation
+/// certaine, et ne remet pas la session en état : la garde l'invalide.
+#[test]
+fn a_commit_outcome_the_driver_cannot_establish_stays_unknown() {
+    let mut session = session().script("COMMIT", Script::Unsure(DbErrorKind::TransactionState));
+    let error = commit_with(&mut session).expect_err("aucune transaction ouverte");
+
+    assert_eq!(error.operation(), Operation::Commit);
+    assert_eq!(error.kind(), DbErrorKind::TransactionState);
+    assert_eq!(
+        error.commit_outcome(),
+        Some(CommitOutcome::Unknown),
+        "jamais « annulé avec certitude »"
+    );
+    assert!(session.needs_reset(), "issue inconnue : session invalidée");
+    assert_eq!(session.resets, 0, "remise en état laissée au pool");
+    assert!(error.cleanup().is_none());
+    assert_eq!(count(&session, "COMMIT"), 1, "aucune relance implicite");
+}
+
 /// Seul le COMMIT de la transaction remet la session en état : un savepoint refusé
 /// laisse la transaction englobante ouverte, que l'appelant annule.
 #[test]

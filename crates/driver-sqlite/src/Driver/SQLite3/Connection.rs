@@ -17,6 +17,14 @@
 //! worker arrêté, ce `ROLLBACK` échoue aussi et la session est écartée. La connexion est
 //! enfin vérifiée (`ping`).
 //!
+//! `COMMIT` en échec (DOCT-119) : l'état est lu au moteur juste après. Transaction encore
+//! ouverte (clé étrangère différée, `SQLITE_BUSY`) : l'erreur part telle quelle, et le
+//! DBAL l'annule par la remise en état. Autocommit : aucune transaction n'était ouverte
+//! au `COMMIT`, close par l'appelant ou annulée d'office par le moteur (`ON CONFLICT
+//! ROLLBACK`, `RAISE(ROLLBACK)`, `SQLITE_FULL`…), et les écritures envoyées depuis sont
+//! parties en autocommit. L'issue est alors inconnue (`CommitOutcome::Unknown`, posée ici
+//! et conservée par le DBAL), comme si l'état ne peut être lu.
+//!
 //! Annulation côté moteur (docs/moteur-rust.md § R3.3, DOCT-106) : une instruction lâchée
 //! (délai dépassé pendant `exec`, flux libéré avant sa fin) continuerait dans le fil de
 //! SQLx, et la remise en état l'attendrait. Chaque connexion porte donc un rappel de
@@ -38,7 +46,7 @@ use crate::error;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{DbError, DbErrorKind, Operation};
+use doctrust_dbal::{CommitOutcome, DbError, DbErrorKind, Operation};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,7 +84,10 @@ pub enum TransactionState {
 enum Control {
     /// `BEGIN` (et ses modes SQLite) : ouvre la transaction.
     Begin,
-    /// `COMMIT`, `END` ou `ROLLBACK` seuls : la ferment.
+    /// `COMMIT` ou `END` seuls : la valident ; en échec, l'état est lu au moteur
+    /// ([`commit_outcome_after_failure`]).
+    Commit,
+    /// `ROLLBACK` seul : l'annule.
     End,
     /// Forme imbriquée émise par `transaction.rs` (`SAVEPOINT spN`, `RELEASE SAVEPOINT spN`,
     /// `ROLLBACK TO SAVEPOINT spN`) : ne change rien dans une transaction ouverte.
@@ -111,7 +122,8 @@ impl Control {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["BEGIN"] | ["BEGIN", "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"] => Control::Begin,
-            ["COMMIT"] | ["END"] | ["ROLLBACK"] => Control::End,
+            ["COMMIT"] | ["END"] => Control::Commit,
+            ["ROLLBACK"] => Control::End,
             ["SAVEPOINT", _] | ["RELEASE", "SAVEPOINT", _] | ["ROLLBACK", "TO", "SAVEPOINT", _] => {
                 Control::Nested
             }
@@ -125,12 +137,25 @@ impl Control {
         match (self, succeeded) {
             (Control::Begin, true) => TransactionState::Open,
             (Control::Begin, false) => before,
-            (Control::End, true) => TransactionState::Closed,
-            (Control::End, false) => TransactionState::Unknown,
+            (Control::Commit | Control::End, true) => TransactionState::Closed,
+            (Control::Commit | Control::End, false) => TransactionState::Unknown,
             (Control::Nested, _) if before == TransactionState::Open => TransactionState::Open,
             (Control::Nested | Control::Ambiguous, _) => TransactionState::Unknown,
             (Control::Other, _) => before,
         }
+    }
+}
+
+/// Issue d'un `COMMIT` en échec, d'après l'état lu ensuite au moteur (DOCT-119).
+/// Transaction encore ouverte (clé étrangère différée, `SQLITE_BUSY`) : rien à
+/// qualifier, le DBAL l'annule par la remise en état. Autocommit : aucune transaction
+/// n'était ouverte au `COMMIT` (close par l'appelant, ou annulée d'office par le moteur,
+/// des écritures ont pu partir en autocommit depuis), l'issue est inconnue. État
+/// illisible : inconnue aussi.
+fn commit_outcome_after_failure(engine: Option<TransactionState>) -> Option<CommitOutcome> {
+    match engine {
+        Some(TransactionState::Open | TransactionState::Unknown) => None,
+        Some(TransactionState::Closed) | None => Some(CommitOutcome::Unknown),
     }
 }
 
@@ -287,12 +312,23 @@ impl DriverConnection for Connection {
         // Levé tant que l'instruction est en vol : un futur lâché (délai dépassé) le
         // laisse levé, et la remise en état interrompt l'instruction.
         self.abandoned = true;
-        let outcome = bound
+        let mut outcome = bound
             .execute(&mut self.connection)
             .await
             .map(|done| done.rows_affected())
             .map_err(|e| error::from_sqlx(Operation::Execute, e));
         self.abandoned = false;
+        if control == Control::Commit {
+            if let Err(error) = outcome {
+                // Lu après le `COMMIT`, dans la file du worker ; l'état suivi reste
+                // inconnu et la remise en état relira le moteur.
+                let engine = self.engine_transaction_state(Operation::Execute).await.ok();
+                outcome = Err(match commit_outcome_after_failure(engine) {
+                    Some(unknown) => error.with_commit_outcome(unknown),
+                    None => error,
+                });
+            }
+        }
         self.transaction = control.after(before, outcome.is_ok());
         outcome
     }
@@ -388,13 +424,15 @@ impl Recover for Connection {
 
 #[cfg(test)]
 mod tests {
-    use super::{Control, ResetAction, TransactionState};
+    use super::{commit_outcome_after_failure, Control, ResetAction, TransactionState};
+    use doctrust_dbal::CommitOutcome;
 
     #[test]
     fn control_statements_are_recognised() {
         assert_eq!(Control::of("BEGIN"), Control::Begin);
         assert_eq!(Control::of("begin immediate;"), Control::Begin);
-        assert_eq!(Control::of("COMMIT"), Control::End);
+        assert_eq!(Control::of("COMMIT"), Control::Commit);
+        assert_eq!(Control::of("end;"), Control::Commit);
         assert_eq!(Control::of("ROLLBACK"), Control::End);
         assert_eq!(Control::of("ROLLBACK TO SAVEPOINT sp1"), Control::Nested);
         assert_eq!(Control::of("SAVEPOINT sp1"), Control::Nested);
@@ -448,6 +486,31 @@ mod tests {
             ResetAction::of(None),
             ResetAction::BlindRollback,
             "état illisible : ROLLBACK toléré"
+        );
+    }
+
+    /// DOCT-119 : seul un `COMMIT` en échec qui laisse la transaction ouverte peut être
+    /// annulé avec certitude par la remise en état.
+    #[test]
+    fn a_failed_commit_without_an_open_transaction_has_an_unknown_outcome() {
+        assert_eq!(
+            commit_outcome_after_failure(Some(TransactionState::Open)),
+            None,
+            "transaction ouverte : annulée par la remise en état"
+        );
+        assert_eq!(
+            commit_outcome_after_failure(Some(TransactionState::Unknown)),
+            None
+        );
+        assert_eq!(
+            commit_outcome_after_failure(Some(TransactionState::Closed)),
+            Some(CommitOutcome::Unknown),
+            "autocommit : des écritures ont pu partir"
+        );
+        assert_eq!(
+            commit_outcome_after_failure(None),
+            Some(CommitOutcome::Unknown),
+            "état illisible"
         );
     }
 }

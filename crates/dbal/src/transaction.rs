@@ -61,6 +61,11 @@
 //! autocommit ; si elle échoue ([`DbError::cleanup`] présent), la session est
 //! invalidée : l'appelant rend le bail, et le pool la remet en état ou l'écarte avant
 //! tout nouvel emprunt.
+//!
+//! Exception (DOCT-119) : un refus dont le pilote n'a pas pu établir l'issue (aucune
+//! transaction ouverte au `COMMIT`, ou état illisible) porte l'issue inconnue qu'il a
+//! qualifiée. Ni remise
+//! en état ni « annulée » : la session est invalidée, comme après une connexion perdue.
 
 use crate::error::{CommitOutcome, DbError, DbErrorKind, Operation};
 use crate::pool::Recover;
@@ -147,9 +152,17 @@ impl<'c, S: Recover> Transaction<'c, S> {
     ///   ([`DbError::cleanup`]) et la session est invalidée : rendre le bail plutôt
     ///   que de s'en resservir. L'issue reste annulée, puisque rien n'est relancé ;
     /// - connexion perdue ou délai dépassé, l'issue est inconnue et la session est
-    ///   invalidée.
+    ///   invalidée ;
+    /// - issue que le pilote n'a pas pu établir, qualifiée d'inconnue sur son erreur
+    ///   ([`DbError::with_commit_outcome`]) : aucune transaction n'était ouverte au
+    ///   moment du `COMMIT` (close par l'appelant ou annulée par le moteur, des
+    ///   écritures ont pu partir en autocommit), ou son état n'a pas pu être lu
+    ///   (SQLite). L'issue reste inconnue, aucune remise en état n'est tentée et la
+    ///   session est invalidée (DOCT-119).
     ///
-    /// Aucun `COMMIT` ni aucune écriture n'est relancé implicitement.
+    /// Aucun `COMMIT` ni aucune écriture n'est relancé implicitement. Les instructions
+    /// de contrôle envoyées par l'appelant dans la transaction ([`Transaction::exec`] de
+    /// `BEGIN`, `COMMIT`, `ROLLBACK`…) sortent de ce contrat : l'issue n'est plus garantie.
     pub async fn commit(mut self) -> Result<(), DbError> {
         if self.poisoned {
             return Err(DbError::new(
@@ -167,7 +180,9 @@ impl<'c, S: Recover> Transaction<'c, S> {
                 Ok(())
             }
             Err(error) if self.depth == 0 => match error.kind() {
-                // Issue inconnue : la garde invalide la session.
+                // Issue inconnue, d'après la catégorie ou qualifiée par le pilote : la
+                // garde invalide la session.
+                _ if error.commit_outcome() == Some(CommitOutcome::Unknown) => Err(error),
                 DbErrorKind::ConnectionLost | DbErrorKind::Timeout => {
                     Err(error.with_commit_outcome(CommitOutcome::Unknown))
                 }
@@ -245,11 +260,15 @@ async fn control<S: Recover>(
         .map_err(|error| during(operation, error))
 }
 
-/// Même catégorie et même code, sous `operation`, avec l'erreur d'origine en cause.
+/// Même catégorie, même code et même issue de `COMMIT` qualifiée par le pilote, sous
+/// `operation`, avec l'erreur d'origine en cause.
 fn during(operation: Operation, error: DbError) -> DbError {
     let mut wrapped = DbError::new(operation, error.kind());
     if let Some(code) = error.code() {
         wrapped = wrapped.with_code(code.to_owned());
+    }
+    if let Some(outcome) = error.commit_outcome() {
+        wrapped = wrapped.with_commit_outcome(outcome);
     }
     wrapped.with_source(error)
 }
