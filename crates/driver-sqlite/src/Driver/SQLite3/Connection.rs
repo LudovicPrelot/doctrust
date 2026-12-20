@@ -43,10 +43,11 @@
 use super::Result::Result as SqliteResult;
 use crate::bind::bind;
 use crate::error;
+use doctrust_dbal::control;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{CommitOutcome, DbError, DbErrorKind, Operation};
+use doctrust_dbal::{CommitOutcome, DbError, DbErrorKind, Operation, Platform};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::Connection as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -97,28 +98,16 @@ enum Control {
     Other,
 }
 
-const CONTROL_KEYWORDS: [&str; 8] = [
-    "BEGIN",
-    "START",
-    "COMMIT",
-    "END",
-    "ROLLBACK",
-    "ABORT",
-    "SAVEPOINT",
-    "RELEASE",
-];
-
 impl Control {
+    /// Classement par les mots de tête que lit `doctrust_dbal::control`, partagé avec le
+    /// refus de `Transaction` (DOCT-120) : blancs et commentaires sautés, littéraux et
+    /// identifiants délimités en un seul jeton.
     fn of(sql: &str) -> Self {
-        let statement = sql.trim().trim_end_matches(';');
+        let statement = control::trim(sql).trim_end_matches(';');
         if statement.contains(';') {
             return Control::Ambiguous;
         }
-        let words: Vec<String> = statement
-            .split_whitespace()
-            .take(5)
-            .map(str::to_ascii_uppercase)
-            .collect();
+        let words = control::leading_words(Platform::Sqlite, statement, 5);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["BEGIN"] | ["BEGIN", "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"] => Control::Begin,
@@ -127,7 +116,7 @@ impl Control {
             ["SAVEPOINT", _] | ["RELEASE", "SAVEPOINT", _] | ["ROLLBACK", "TO", "SAVEPOINT", _] => {
                 Control::Nested
             }
-            [first, ..] if CONTROL_KEYWORDS.contains(first) => Control::Ambiguous,
+            [first, ..] if control::KEYWORDS.contains(first) => Control::Ambiguous,
             _ => Control::Other,
         }
     }
@@ -425,7 +414,7 @@ impl Recover for Connection {
 #[cfg(test)]
 mod tests {
     use super::{commit_outcome_after_failure, Control, ResetAction, TransactionState};
-    use doctrust_dbal::CommitOutcome;
+    use doctrust_dbal::{control, CommitOutcome, Platform};
 
     #[test]
     fn control_statements_are_recognised() {
@@ -438,6 +427,42 @@ mod tests {
         assert_eq!(Control::of("SAVEPOINT sp1"), Control::Nested);
         assert_eq!(Control::of("RELEASE SAVEPOINT sp1"), Control::Nested);
         assert_eq!(Control::of("INSERT INTO t VALUES (1)"), Control::Other);
+        // Mots lus par doctrust_dbal::control : commentaires sautés, jetons délimités.
+        assert_eq!(Control::of("/* fin */ COMMIT"), Control::Commit);
+        assert_eq!(Control::of("-- annulation\nROLLBACK"), Control::End);
+        assert_eq!(Control::of("COMMIT -- fin"), Control::Commit);
+        assert_eq!(Control::of("SAVEPOINT\"sp 1\""), Control::Nested);
+        assert_eq!(Control::of("SELECT 'COMMIT'"), Control::Other);
+        // `--` finit au seul `\n` sous SQLite : tout le texte est un commentaire.
+        assert_eq!(Control::of("-- x\rCOMMIT"), Control::Other);
+    }
+
+    /// Ce que le refus de DOCT-120 laisse passer n'est jamais classé comme une
+    /// instruction de contrôle : le pilote et la garde lisent le même texte (blancs
+    /// ASCII seulement, mêmes commentaires).
+    #[test]
+    fn what_the_guard_accepts_is_never_classified_as_control() {
+        for sql in [
+            "COMMIT\u{a0}",
+            "\u{a0}END",
+            "\u{85}COMMIT",
+            "END\u{2028}",
+            "-- x\rCOMMIT",
+            "\"COMMIT\"",
+            "COMMIT$x",
+            "begin_at",
+            "SELECT 'COMMIT'",
+            "INSERT OR ROLLBACK INTO t VALUES (1)",
+        ] {
+            assert!(
+                !control::is_transaction_control(Platform::Sqlite, sql),
+                "{sql:?}"
+            );
+            assert!(
+                matches!(Control::of(sql), Control::Other | Control::Ambiguous),
+                "{sql:?}"
+            );
+        }
     }
 
     #[test]

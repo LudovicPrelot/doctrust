@@ -153,6 +153,10 @@ pub enum QueryError {
     /// Plus de paramètres liés que le protocole du moteur n'en transporte
     /// (PostgreSQL : 65535).
     TooManyParameters { bound: usize, limit: usize },
+    /// Instruction de contrôle de transaction (`BEGIN`, `COMMIT`, `ROLLBACK`…) passée à
+    /// `Transaction::exec` ou `Transaction::query` : elle fausserait l'issue de `commit`
+    /// (DOCT-120). Le SQL n'est pas repris.
+    TransactionControl,
 }
 
 impl fmt::Display for QueryError {
@@ -175,6 +179,7 @@ impl fmt::Display for QueryError {
             Self::TooManyParameters { bound, limit } => {
                 ErrorMessage::QueryTooManyParameters.write(f, &[bound, limit])
             }
+            Self::TransactionControl => ErrorMessage::QueryTransactionControl.write(f, &[]),
         }
     }
 }

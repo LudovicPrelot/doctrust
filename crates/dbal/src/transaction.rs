@@ -66,8 +66,17 @@
 //! transaction ouverte au `COMMIT`, ou état illisible) porte l'issue inconnue qu'il a
 //! qualifiée. Ni remise
 //! en état ni « annulée » : la session est invalidée, comme après une connexion perdue.
+//!
+//! Instructions de contrôle (DOCT-120) : `exec` et `query` refusent avant tout envoi
+//! une instruction de contrôle de transaction (`BEGIN`, `START`, `COMMIT`, `END`,
+//! `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`, classées par
+//! [`crate::control`]) : [`DbErrorKind::TransactionState`] sous l'opération de l'appel,
+//! [`QueryError::TransactionControl`] en cause. Rien n'est envoyé, la transaction reste
+//! ouverte et utilisable : l'appelant passe par `begin`, `savepoint`, `commit` et
+//! `rollback`, seuls à envoyer ces instructions.
 
-use crate::error::{CommitOutcome, DbError, DbErrorKind, Operation};
+use crate::control::is_transaction_control;
+use crate::error::{CommitOutcome, DbError, DbErrorKind, Operation, QueryError};
 use crate::pool::Recover;
 use crate::value::Platform;
 use crate::Driver::Connection::Connection as DriverConnection;
@@ -118,16 +127,20 @@ impl<'c, S: Recover> Transaction<'c, S> {
         })
     }
 
-    /// Exécute la requête dans la transaction et rend les lignes affectées.
+    /// Exécute la requête dans la transaction et rend les lignes affectées. Une
+    /// instruction de contrôle de transaction est refusée sans être envoyée.
     pub async fn exec(&mut self, query: Query) -> Result<u64, DbError> {
+        refuse_control(Operation::Execute, &query)?;
         self.session.exec(query).await
     }
 
-    /// Ouvre un flux dans la transaction ; il l'emprunte jusqu'à sa fermeture.
+    /// Ouvre un flux dans la transaction ; il l'emprunte jusqu'à sa fermeture. Une
+    /// instruction de contrôle de transaction est refusée sans être envoyée.
     pub async fn query(
         &mut self,
         query: Query,
     ) -> Result<DbalResult<<S as DriverConnection>::Result<'_>>, DbError> {
+        refuse_control(Operation::Query, &query)?;
         self.session.query(query).await.map(DbalResult::new)
     }
 
@@ -155,14 +168,15 @@ impl<'c, S: Recover> Transaction<'c, S> {
     ///   invalidée ;
     /// - issue que le pilote n'a pas pu établir, qualifiée d'inconnue sur son erreur
     ///   ([`DbError::with_commit_outcome`]) : aucune transaction n'était ouverte au
-    ///   moment du `COMMIT` (close par l'appelant ou annulée par le moteur, des
-    ///   écritures ont pu partir en autocommit), ou son état n'a pas pu être lu
-    ///   (SQLite). L'issue reste inconnue, aucune remise en état n'est tentée et la
-    ///   session est invalidée (DOCT-119).
+    ///   moment du `COMMIT` (annulée par le moteur, comme le fait SQLite sur
+    ///   `INSERT OR ROLLBACK` ou `RAISE(ROLLBACK)` : des écritures ont pu partir en
+    ///   autocommit depuis), ou son état n'a pas pu être lu (SQLite). L'issue reste
+    ///   inconnue, aucune remise en état n'est tentée et la session est invalidée
+    ///   (DOCT-119).
     ///
-    /// Aucun `COMMIT` ni aucune écriture n'est relancé implicitement. Les instructions
-    /// de contrôle envoyées par l'appelant dans la transaction ([`Transaction::exec`] de
-    /// `BEGIN`, `COMMIT`, `ROLLBACK`…) sortent de ce contrat : l'issue n'est plus garantie.
+    /// Aucun `COMMIT` ni aucune écriture n'est relancé implicitement. L'appelant ne peut
+    /// pas clore ni rouvrir la transaction à l'insu de ce contrat : [`Transaction::exec`]
+    /// et [`Transaction::query`] refusent les instructions de contrôle (DOCT-120).
     pub async fn commit(mut self) -> Result<(), DbError> {
         if self.poisoned {
             return Err(DbError::new(
@@ -245,8 +259,19 @@ impl<S: Recover> Drop for Transaction<'_, S> {
     }
 }
 
+/// Refus, avant tout envoi, d'une instruction de contrôle de transaction passée par
+/// l'appelant (DOCT-120) ; le SQL n'est pas repris dans l'erreur.
+fn refuse_control(operation: Operation, query: &Query) -> Result<(), DbError> {
+    if is_transaction_control(query.dialect(), query.getSQL()) {
+        return Err(DbError::new(operation, DbErrorKind::TransactionState)
+            .with_source(QueryError::TransactionControl));
+    }
+    Ok(())
+}
+
 /// Instruction de contrôle de transaction, commune à SQLite et PostgreSQL ; un échec
-/// est rapporté sous l'opération de transaction, l'erreur du pilote en cause.
+/// est rapporté sous l'opération de transaction, l'erreur du pilote en cause. Ce chemin
+/// interne n'est pas soumis à [`refuse_control`].
 async fn control<S: Recover>(
     session: &mut S,
     platform: Platform,

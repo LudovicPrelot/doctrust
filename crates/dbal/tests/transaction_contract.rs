@@ -2,6 +2,9 @@
 //! jusqu'à `commit` ou `rollback` ; le flux actif est fermé avant la finalisation
 //! (vérifié à la compilation par les doctests de `transaction.rs`)
 //! (docs/moteur-rust.md § R2.3). Données synthétiques uniquement.
+//!
+//! DOCT-120 : une instruction de contrôle de transaction passée à `exec` ou `query` est
+//! refusée avant tout envoi ; la transaction reste ouverte et utilisable.
 
 #[path = "support/exec.rs"]
 mod exec;
@@ -11,7 +14,7 @@ mod fake;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::transaction::Transaction;
 use doctrust_dbal::Query::Query;
-use doctrust_dbal::{DbErrorKind, Operation, Platform};
+use doctrust_dbal::{DbError, DbErrorKind, Operation, Platform, QueryError};
 use exec::block_on;
 use fake::{id_rows, FakeSession, Script};
 use std::error::Error;
@@ -94,4 +97,102 @@ fn a_failed_begin_reports_the_begin_operation_and_its_cause() {
         "l'erreur du pilote reste en cause"
     );
     assert!(!session.needs_reset(), "aucune transaction ouverte");
+}
+
+/// Refus DOCT-120 : opération de l'appel, état de transaction, cause et message dédiés,
+/// sans issue de commit ni SQL dans le texte.
+fn assert_refused(error: &DbError, operation: Operation) {
+    assert_eq!(error.operation(), operation);
+    assert_eq!(error.kind(), DbErrorKind::TransactionState);
+    assert_eq!(
+        error
+            .source()
+            .and_then(|cause| cause.downcast_ref::<QueryError>()),
+        Some(&QueryError::TransactionControl)
+    );
+    assert_eq!(error.commit_outcome(), None);
+    let cause = error.source().map(ToString::to_string).unwrap_or_default();
+    assert!(
+        cause.contains("passer par begin, savepoint, commit ou rollback"),
+        "{cause}"
+    );
+    for text in [error.to_string(), cause] {
+        for sql in ["COMMIT", "ROLLBACK", "BEGIN", "SAVEPOINT", "work", "INSERT"] {
+            assert!(!text.contains(sql), "{text}");
+        }
+    }
+}
+
+#[test]
+fn control_statements_sent_by_the_caller_are_refused_before_sending() {
+    for sql in [
+        "COMMIT",
+        "rollback work",
+        "BEGIN",
+        "SAVEPOINT sp1",
+        "/* fin */ END",
+        "INSERT INTO t (id) VALUES (1); COMMIT",
+    ] {
+        let mut session = session();
+        let mut transaction = block_on(Transaction::begin(&mut session, Platform::Sqlite)).unwrap();
+        let error = block_on(transaction.exec(query(sql))).expect_err(sql);
+        assert_refused(&error, Operation::Execute);
+        assert_eq!(
+            block_on(transaction.exec(query(INSERT))).unwrap(),
+            1,
+            "la transaction reste utilisable"
+        );
+        block_on(transaction.commit()).unwrap();
+
+        assert_eq!(
+            session.received,
+            ["BEGIN", INSERT, "COMMIT"],
+            "{sql} non envoyé"
+        );
+        assert_eq!(session.committed, [INSERT]);
+        assert!(!session.needs_reset());
+    }
+}
+
+#[test]
+fn a_control_statement_is_refused_as_a_stream_too() {
+    let mut session = session();
+    let mut transaction = block_on(Transaction::begin(&mut session, Platform::Sqlite)).unwrap();
+    let error = block_on(transaction.query(query("ROLLBACK")))
+        .err()
+        .expect("ROLLBACK refusé");
+    assert_refused(&error, Operation::Query);
+    block_on(transaction.exec(query(INSERT))).unwrap();
+    block_on(transaction.commit()).unwrap();
+
+    assert_eq!(session.received, ["BEGIN", INSERT, "COMMIT"]);
+    assert_eq!(session.committed, [INSERT]);
+}
+
+#[test]
+fn a_savepoint_refuses_control_statements_too() {
+    let mut session = session();
+    let mut transaction = block_on(Transaction::begin(&mut session, Platform::Sqlite)).unwrap();
+    {
+        let mut savepoint = block_on(transaction.savepoint()).unwrap();
+        let error =
+            block_on(savepoint.exec(query("RELEASE SAVEPOINT sp1"))).expect_err("RELEASE refusé");
+        assert_refused(&error, Operation::Execute);
+        block_on(savepoint.exec(query(INSERT))).unwrap();
+        block_on(savepoint.commit()).unwrap();
+    }
+    block_on(transaction.commit()).unwrap();
+
+    assert_eq!(
+        session.received,
+        [
+            "BEGIN",
+            "SAVEPOINT sp1",
+            INSERT,
+            "RELEASE SAVEPOINT sp1",
+            "COMMIT"
+        ]
+    );
+    assert_eq!(session.committed, [INSERT]);
+    assert!(!session.needs_reset());
 }

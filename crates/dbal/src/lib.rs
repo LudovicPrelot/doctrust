@@ -49,6 +49,7 @@ pub mod SQL {
 #[path = "Statement.rs"]
 pub mod Statement;
 
+pub mod control;
 pub mod conversion;
 pub mod decimal;
 pub mod error;
