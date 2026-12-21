@@ -17,6 +17,10 @@
 //! worker arrêté, ce `ROLLBACK` échoue aussi et la session est écartée. La connexion est
 //! enfin vérifiée (`ping`).
 //!
+//! Le classement vient de la table des formes de `doctrust_dbal::control`
+//! (`Control::of`), selon la grammaire SQLite : `BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE]
+//! [TRANSACTION]`, `COMMIT | END [TRANSACTION]`, `ROLLBACK [TRANSACTION]` (DOCT-121).
+//!
 //! `COMMIT` en échec (DOCT-119) : l'état est lu au moteur juste après. Transaction encore
 //! ouverte (clé étrangère différée, `SQLITE_BUSY`) : l'erreur part telle quelle, et le
 //! DBAL l'annule par la remise en état. Autocommit : aucune transaction n'était ouverte
@@ -43,7 +47,7 @@
 use super::Result::Result as SqliteResult;
 use crate::bind::bind;
 use crate::error;
-use doctrust_dbal::control;
+use doctrust_dbal::control::Control;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
@@ -71,69 +75,10 @@ pub const MIRROR_FILE: &str = file!();
 #[doc(hidden)]
 pub const MIRROR_MODULE: &str = module_path!();
 
-/// État de la transaction tel que la session l'a suivi.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransactionState {
-    Closed,
-    Open,
-    /// Un `COMMIT` ou un `ROLLBACK` a échoué : la transaction peut être close ou non.
-    Unknown,
-}
-
-/// Instruction de contrôle de transaction reconnue dans le SQL envoyé.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Control {
-    /// `BEGIN` (et ses modes SQLite) : ouvre la transaction.
-    Begin,
-    /// `COMMIT` ou `END` seuls : la valident ; en échec, l'état est lu au moteur
-    /// ([`commit_outcome_after_failure`]).
-    Commit,
-    /// `ROLLBACK` seul : l'annule.
-    End,
-    /// Forme imbriquée émise par `transaction.rs` (`SAVEPOINT spN`, `RELEASE SAVEPOINT spN`,
-    /// `ROLLBACK TO SAVEPOINT spN`) : ne change rien dans une transaction ouverte.
-    Nested,
-    /// Autre forme de contrôle, ou plusieurs instructions : l'état devient inconnu.
-    Ambiguous,
-    Other,
-}
-
-impl Control {
-    /// Classement par les mots de tête que lit `doctrust_dbal::control`, partagé avec le
-    /// refus de `Transaction` (DOCT-120) : blancs et commentaires sautés, littéraux et
-    /// identifiants délimités en un seul jeton.
-    fn of(sql: &str) -> Self {
-        let statement = control::trim(sql).trim_end_matches(';');
-        if statement.contains(';') {
-            return Control::Ambiguous;
-        }
-        let words = control::leading_words(Platform::Sqlite, statement, 5);
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        match words.as_slice() {
-            ["BEGIN"] | ["BEGIN", "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"] => Control::Begin,
-            ["COMMIT"] | ["END"] => Control::Commit,
-            ["ROLLBACK"] => Control::End,
-            ["SAVEPOINT", _] | ["RELEASE", "SAVEPOINT", _] | ["ROLLBACK", "TO", "SAVEPOINT", _] => {
-                Control::Nested
-            }
-            [first, ..] if control::KEYWORDS.contains(first) => Control::Ambiguous,
-            _ => Control::Other,
-        }
-    }
-
-    /// État de transaction après l'instruction, d'après l'état antérieur et son issue.
-    fn after(self, before: TransactionState, succeeded: bool) -> TransactionState {
-        match (self, succeeded) {
-            (Control::Begin, true) => TransactionState::Open,
-            (Control::Begin, false) => before,
-            (Control::Commit | Control::End, true) => TransactionState::Closed,
-            (Control::Commit | Control::End, false) => TransactionState::Unknown,
-            (Control::Nested, _) if before == TransactionState::Open => TransactionState::Open,
-            (Control::Nested | Control::Ambiguous, _) => TransactionState::Unknown,
-            (Control::Other, _) => before,
-        }
-    }
-}
+/// État de la transaction tel que la session l'a suivi : table commune aux pilotes
+/// (`Control::state_after`). Un `Control::Commit` en échec est qualifié à part, d'après
+/// l'état lu au moteur ([`commit_outcome_after_failure`]).
+pub use doctrust_dbal::control::TransactionState;
 
 /// Issue d'un `COMMIT` en échec, d'après l'état lu ensuite au moteur (DOCT-119).
 /// Transaction encore ouverte (clé étrangère différée, `SQLITE_BUSY`) : rien à
@@ -290,7 +235,7 @@ impl DriverConnection for Connection {
     type Result<'s> = SqliteResult<'s>;
 
     async fn exec(&mut self, query: Query) -> std::result::Result<u64, DbError> {
-        let control = Control::of(query.getSQL());
+        let control = Control::of(Platform::Sqlite, query.getSQL());
         let bound = bind(Operation::Execute, &query)?;
         let before = self.transaction;
         // Pessimiste tant que l'issue n'est pas connue : un futur lâché en cours
@@ -318,7 +263,7 @@ impl DriverConnection for Connection {
                 });
             }
         }
-        self.transaction = control.after(before, outcome.is_ok());
+        self.transaction = control.state_after(before, outcome.is_ok());
         outcome
     }
 
@@ -413,33 +358,58 @@ impl Recover for Connection {
 
 #[cfg(test)]
 mod tests {
-    use super::{commit_outcome_after_failure, Control, ResetAction, TransactionState};
-    use doctrust_dbal::{control, CommitOutcome, Platform};
+    use super::{commit_outcome_after_failure, ResetAction, TransactionState};
+    use doctrust_dbal::control::{self, Control};
+    use doctrust_dbal::{CommitOutcome, Platform};
+
+    /// Classement du pilote : table de `doctrust_dbal::control`, grammaire SQLite.
+    fn of(sql: &str) -> Control {
+        Control::of(Platform::Sqlite, sql)
+    }
 
     #[test]
     fn control_statements_are_recognised() {
-        assert_eq!(Control::of("BEGIN"), Control::Begin);
-        assert_eq!(Control::of("begin immediate;"), Control::Begin);
-        assert_eq!(Control::of("COMMIT"), Control::Commit);
-        assert_eq!(Control::of("end;"), Control::Commit);
-        assert_eq!(Control::of("ROLLBACK"), Control::End);
-        assert_eq!(Control::of("ROLLBACK TO SAVEPOINT sp1"), Control::Nested);
-        assert_eq!(Control::of("SAVEPOINT sp1"), Control::Nested);
-        assert_eq!(Control::of("RELEASE SAVEPOINT sp1"), Control::Nested);
-        assert_eq!(Control::of("INSERT INTO t VALUES (1)"), Control::Other);
+        assert_eq!(of("BEGIN"), Control::Begin);
+        assert_eq!(of("begin immediate;"), Control::Begin);
+        assert_eq!(of("COMMIT"), Control::Commit);
+        assert_eq!(of("end;"), Control::Commit);
+        assert_eq!(of("ROLLBACK"), Control::End);
+        assert_eq!(of("ROLLBACK TO SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(of("SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(of("RELEASE SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(of("INSERT INTO t VALUES (1)"), Control::Other);
         // Mots lus par doctrust_dbal::control : commentaires sautés, jetons délimités.
-        assert_eq!(Control::of("/* fin */ COMMIT"), Control::Commit);
-        assert_eq!(Control::of("-- annulation\nROLLBACK"), Control::End);
-        assert_eq!(Control::of("COMMIT -- fin"), Control::Commit);
-        assert_eq!(Control::of("SAVEPOINT\"sp 1\""), Control::Nested);
-        assert_eq!(Control::of("SELECT 'COMMIT'"), Control::Other);
+        assert_eq!(of("/* fin */ COMMIT"), Control::Commit);
+        assert_eq!(of("-- annulation\nROLLBACK"), Control::End);
+        assert_eq!(of("COMMIT -- fin"), Control::Commit);
+        assert_eq!(of("SAVEPOINT\"sp 1\""), Control::Nested);
+        assert_eq!(of("SELECT 'COMMIT'"), Control::Other);
         // `--` finit au seul `\n` sous SQLite : tout le texte est un commentaire.
-        assert_eq!(Control::of("-- x\rCOMMIT"), Control::Other);
+        assert_eq!(of("-- x\rCOMMIT"), Control::Other);
     }
 
-    /// Ce que le refus de DOCT-120 laisse passer n'est jamais classé comme une
-    /// instruction de contrôle : le pilote et la garde lisent le même texte (blancs
-    /// ASCII seulement, mêmes commentaires).
+    /// DOCT-121 : le pilote lit la grammaire SQLite. Les formes propres à PostgreSQL
+    /// (`WORK`, `CHAIN`, `ABORT`, `START`), que SQLite refuse, restent ambiguës.
+    #[test]
+    fn long_forms_follow_the_sqlite_grammar() {
+        assert_eq!(of("COMMIT TRANSACTION"), Control::Commit);
+        assert_eq!(of("end transaction;"), Control::Commit);
+        assert_eq!(of("ROLLBACK TRANSACTION"), Control::End);
+        assert_eq!(of("BEGIN EXCLUSIVE TRANSACTION"), Control::Begin);
+        for sql in [
+            "COMMIT WORK",
+            "ROLLBACK AND NO CHAIN",
+            "ABORT",
+            "START TRANSACTION",
+        ] {
+            assert_eq!(of(sql), Control::Ambiguous, "{sql}");
+        }
+    }
+
+    /// Ce que le refus de DOCT-120 laisse passer n'est jamais une instruction de contrôle
+    /// pour le pilote, ni reconnue ni ambiguë : le pilote et la garde lisent le même
+    /// texte (blancs ASCII seulement, mêmes commentaires, mêmes littéraux), et une
+    /// écriture ne demande pas de remise en état.
     #[test]
     fn what_the_guard_accepts_is_never_classified_as_control() {
         for sql in [
@@ -453,15 +423,14 @@ mod tests {
             "begin_at",
             "SELECT 'COMMIT'",
             "INSERT OR ROLLBACK INTO t VALUES (1)",
+            "INSERT INTO t VALUES (1, 'a;b')",
+            "SELECT 1; SELECT 2",
         ] {
             assert!(
                 !control::is_transaction_control(Platform::Sqlite, sql),
                 "{sql:?}"
             );
-            assert!(
-                matches!(Control::of(sql), Control::Other | Control::Ambiguous),
-                "{sql:?}"
-            );
+            assert_eq!(of(sql), Control::Other, "{sql:?}");
         }
     }
 
@@ -471,23 +440,22 @@ mod tests {
             "ROLLBACK TRANSACTION TO SAVEPOINT sp1",
             "ROLLBACK WORK TO sp1",
             "COMMIT AND CHAIN",
-            "START TRANSACTION",
-            "BEGIN TRANSACTION",
+            "COMMIT TRANSACTION t1",
             "SELECT 1; BEGIN",
         ] {
-            assert_eq!(Control::of(sql), Control::Ambiguous, "{sql}");
+            assert_eq!(of(sql), Control::Ambiguous, "{sql}");
             assert_eq!(
-                Control::of(sql).after(TransactionState::Open, true),
+                of(sql).state_after(TransactionState::Open, true),
                 TransactionState::Unknown
             );
         }
         assert_eq!(
-            Control::of("SAVEPOINT sp1").after(TransactionState::Closed, true),
+            of("SAVEPOINT sp1").state_after(TransactionState::Closed, true),
             TransactionState::Unknown,
             "savepoint hors transaction"
         );
         assert_eq!(
-            Control::of("BEGIN").after(TransactionState::Closed, false),
+            of("BEGIN").state_after(TransactionState::Closed, false),
             TransactionState::Closed
         );
     }

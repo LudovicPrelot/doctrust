@@ -220,8 +220,14 @@ fn named(bytes: &[u8], start: usize, digits: bool) -> Option<(usize, Marker)> {
 /// Fin (exclue) d'un commentaire `/* … */` ouvert en `start` ; jusqu'à la fin du SQL
 /// s'il n'est pas fermé. PostgreSQL imbrique les commentaires (`nested`), pas SQLite.
 pub(crate) fn skip_block_comment(bytes: &[u8], start: usize, nested: bool) -> usize {
+    block_comment_end(bytes, start, nested).unwrap_or(bytes.len())
+}
+
+/// Fin (exclue) d'un commentaire `/* … */` ouvert en `start`, ou `None` s'il n'est pas
+/// fermé (imbriqué ou non selon `nested`, comme [`skip_block_comment`]).
+pub(crate) fn block_comment_end(bytes: &[u8], start: usize, nested: bool) -> Option<usize> {
     if !nested {
-        return find(bytes, start + 2, b"*/").map_or(bytes.len(), |end| end + 2);
+        return find(bytes, start + 2, b"*/").map(|end| end + 2);
     }
     let mut depth = 0usize;
     let mut i = start;
@@ -235,13 +241,13 @@ pub(crate) fn skip_block_comment(bytes: &[u8], start: usize, nested: bool) -> us
                 depth -= 1;
                 i += 2;
                 if depth == 0 {
-                    return i;
+                    return Some(i);
                 }
             }
             _ => i += 1,
         }
     }
-    bytes.len()
+    None
 }
 
 /// `?` seul, ou `?NNN` numéroté ; `??` n'est pas un marqueur (Doctrine).
