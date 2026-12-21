@@ -18,10 +18,10 @@
 //! `is_in_transaction` ne voit que les transactions ouvertes par SQLx. Le `ROLLBACK`
 //! reste donc systématique (docs/moteur-rust.md § R3.1).
 //!
-//! `COMMIT` vérifié (DOCT-119) : `COMMIT` et `END` partent sous la forme
-//! `SAVEPOINT doctrust_commit; COMMIT`, en un seul message, pour que `Ok` signifie
-//! « validé par le serveur ». Le savepoint échoue, et le `COMMIT` n'est pas exécuté, dans
-//! deux cas (`TransactionState`) :
+//! `COMMIT` vérifié (DOCT-119) : `COMMIT`, `END` et leurs formes longues (DOCT-121)
+//! partent sous la forme `SAVEPOINT doctrust_commit; COMMIT`, en un seul message, pour que
+//! `Ok` signifie « validé par le serveur ». Le savepoint échoue, et le `COMMIT` n'est pas
+//! exécuté, dans deux cas (`TransactionState`) :
 //! - transaction avortée par une instruction en échec (`25P02`) : le DBAL en fait un
 //!   `COMMIT` refusé, annulé avec certitude, et remet la session en état ;
 //! - aucune transaction ouverte (`25P01`) : close par l'appelant, dont les écritures ont
@@ -30,12 +30,14 @@
 //!
 //! Aucun aller-retour de plus. Écart assumé avec Doctrine, dont le pilote PgSQL envoie
 //! `COMMIT` seul et ne lit pas l'étiquette `ROLLBACK` qu'il reçoit alors : un `COMMIT`
-//! brut hors transaction est ici refusé, comme sous SQLite. Seuls `COMMIT` et `END` sans
-//! autre mot sont vérifiés (blancs et commentaires sautés par `doctrust_dbal::control`) :
-//! les formes longues (`COMMIT WORK`, `COMMIT TRANSACTION`, `END TRANSACTION`) sont
-//! classées ambiguës et partent telles quelles (DOCT-121). Dans une `Transaction`, le DBAL
-//! refuse toute instruction de contrôle de l'appelant avant envoi (DOCT-120) : ce
-//! classement ne sert qu'à ses propres instructions et à `Lease::exec`.
+//! brut hors transaction est ici refusé, comme sous SQLite. Le classement vient de la
+//! table des formes de `doctrust_dbal::control` (`Control::of`), selon la grammaire
+//! PostgreSQL : `COMMIT | END [WORK | TRANSACTION] [AND NO CHAIN]` est vérifié, `AND
+//! CHAIN` reste ambigu et part tel quel, comme une forme suivie d'un `/*` non fermé, que
+//! le serveur refuse : le `COMMIT` vérifié ne remplace jamais une instruction que le
+//! serveur aurait refusée. Dans une `Transaction`, le DBAL refuse toute
+//! instruction de contrôle de l'appelant avant envoi (DOCT-120) : ce classement ne sert
+//! qu'à ses propres instructions et à `Lease::exec`.
 //!
 //! Annulation côté serveur (docs/moteur-rust.md § R3.3, DOCT-106) : une instruction
 //! lâchée (délai dépassé pendant `exec`, flux libéré avant sa fin) continuerait sur le
@@ -55,7 +57,7 @@
 use super::Result::Result as PgResult;
 use crate::bind::bind;
 use crate::error;
-use doctrust_dbal::control;
+use doctrust_dbal::control::Control;
 use doctrust_dbal::pool::Recover;
 use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
@@ -77,34 +79,13 @@ pub const MIRROR_FILE: &str = file!();
 #[doc(hidden)]
 pub const MIRROR_MODULE: &str = module_path!();
 
-/// État de la transaction tel que la session l'a suivi.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransactionState {
-    Closed,
-    Open,
-    /// Un `COMMIT` ou un `ROLLBACK` a échoué : la transaction peut être close ou non.
-    Unknown,
-}
+/// État de la transaction tel que la session l'a suivi : table commune aux pilotes
+/// (`Control::state_after`).
+pub use doctrust_dbal::control::TransactionState;
 
-/// Instruction de contrôle de transaction reconnue dans le SQL envoyé.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Control {
-    /// `BEGIN` (et ses modes SQLite) : ouvre la transaction.
-    Begin,
-    /// `COMMIT` ou `END` seuls : la valident, envoyés sous la forme vérifiée
-    /// [`COMMIT_IF_HEALTHY`].
-    Commit,
-    /// `ROLLBACK` seul : l'annule.
-    End,
-    /// Forme imbriquée émise par `transaction.rs` (`SAVEPOINT spN`, `RELEASE SAVEPOINT spN`,
-    /// `ROLLBACK TO SAVEPOINT spN`) : ne change rien dans une transaction ouverte.
-    Nested,
-    /// Autre forme de contrôle, ou plusieurs instructions : l'état devient inconnu.
-    Ambiguous,
-    Other,
-}
-
-/// `COMMIT` vérifié par le serveur, en un seul message simple (DOCT-119). Sur une
+/// `COMMIT` vérifié par le serveur, en un seul message simple (DOCT-119), envoyé à la place
+/// de toute instruction classée `Control::Commit`, formes longues comprises (DOCT-121) : sans
+/// `AND CHAIN`, elles n'ont pas d'autre effet que `COMMIT`. Sur une
 /// transaction avortée, PostgreSQL répondrait au `COMMIT` seul par `ROLLBACK` sans erreur,
 /// et hors transaction par un simple avertissement. Le savepoint qui le précède échoue
 /// alors (`25P02`, `25P01`), et le serveur abandonne le reste du message : le `COMMIT`
@@ -114,43 +95,6 @@ const COMMIT_IF_HEALTHY: &str = "SAVEPOINT doctrust_commit; COMMIT";
 /// SQLSTATE `no_active_sql_transaction` : le `COMMIT` vérifié n'a trouvé aucune
 /// transaction ouverte, son issue est inconnue.
 const NO_ACTIVE_TRANSACTION: &str = "25P01";
-
-impl Control {
-    /// Classement par les mots de tête que lit `doctrust_dbal::control`, partagé avec le
-    /// refus de `Transaction` (DOCT-120) : blancs et commentaires sautés, littéraux et
-    /// identifiants délimités en un seul jeton.
-    fn of(sql: &str) -> Self {
-        let statement = control::trim(sql).trim_end_matches(';');
-        if statement.contains(';') {
-            return Control::Ambiguous;
-        }
-        let words = control::leading_words(Platform::Postgres, statement, 5);
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        match words.as_slice() {
-            ["BEGIN"] | ["BEGIN", "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"] => Control::Begin,
-            ["COMMIT"] | ["END"] => Control::Commit,
-            ["ROLLBACK"] => Control::End,
-            ["SAVEPOINT", _] | ["RELEASE", "SAVEPOINT", _] | ["ROLLBACK", "TO", "SAVEPOINT", _] => {
-                Control::Nested
-            }
-            [first, ..] if control::KEYWORDS.contains(first) => Control::Ambiguous,
-            _ => Control::Other,
-        }
-    }
-
-    /// État de transaction après l'instruction, d'après l'état antérieur et son issue.
-    fn after(self, before: TransactionState, succeeded: bool) -> TransactionState {
-        match (self, succeeded) {
-            (Control::Begin, true) => TransactionState::Open,
-            (Control::Begin, false) => before,
-            (Control::Commit | Control::End, true) => TransactionState::Closed,
-            (Control::Commit | Control::End, false) => TransactionState::Unknown,
-            (Control::Nested, _) if before == TransactionState::Open => TransactionState::Open,
-            (Control::Nested | Control::Ambiguous, _) => TransactionState::Unknown,
-            (Control::Other, _) => before,
-        }
-    }
-}
 
 /// Session PostgreSQL exclusive.
 #[derive(Debug)]
@@ -259,7 +203,7 @@ impl DriverConnection for Connection {
     type Result<'s> = PgResult<'s>;
 
     async fn exec(&mut self, query: Query) -> std::result::Result<u64, DbError> {
-        let control = Control::of(query.getSQL());
+        let control = Control::of(Platform::Postgres, query.getSQL());
         let bound = bind(Operation::Execute, &query)?;
         let before = self.transaction;
         // Pessimiste tant que l'issue n'est pas connue : un futur lâché en cours
@@ -289,7 +233,7 @@ impl DriverConnection for Connection {
             _ => error,
         });
         self.abandoned = false;
-        self.transaction = control.after(before, outcome.is_ok());
+        self.transaction = control.state_after(before, outcome.is_ok());
         outcome
     }
 
@@ -406,34 +350,59 @@ impl Recover for Connection {
 
 #[cfg(test)]
 mod tests {
-    use super::{Control, TransactionState};
-    use doctrust_dbal::{control, Platform};
+    use super::TransactionState;
+    use doctrust_dbal::control::{self, Control};
+    use doctrust_dbal::Platform;
+
+    /// Classement du pilote : table de `doctrust_dbal::control`, grammaire PostgreSQL.
+    fn of(sql: &str) -> Control {
+        Control::of(Platform::Postgres, sql)
+    }
 
     #[test]
     fn control_statements_are_recognised() {
-        assert_eq!(Control::of("BEGIN"), Control::Begin);
-        assert_eq!(Control::of("begin immediate;"), Control::Begin);
-        assert_eq!(Control::of("COMMIT"), Control::Commit);
-        assert_eq!(Control::of("end;"), Control::Commit);
-        assert_eq!(Control::of("ROLLBACK"), Control::End);
-        assert_eq!(Control::of("ROLLBACK TO SAVEPOINT sp1"), Control::Nested);
-        assert_eq!(Control::of("SAVEPOINT sp1"), Control::Nested);
-        assert_eq!(Control::of("RELEASE SAVEPOINT sp1"), Control::Nested);
-        assert_eq!(Control::of("INSERT INTO t VALUES (1)"), Control::Other);
+        assert_eq!(of("BEGIN"), Control::Begin);
+        assert_eq!(of("COMMIT"), Control::Commit);
+        assert_eq!(of("end;"), Control::Commit);
+        assert_eq!(of("ROLLBACK"), Control::End);
+        assert_eq!(of("ROLLBACK TO SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(of("SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(of("RELEASE SAVEPOINT sp1"), Control::Nested);
+        assert_eq!(of("INSERT INTO t VALUES (1)"), Control::Other);
         // Mots lus par doctrust_dbal::control : commentaires sautés (imbriqués), jetons
         // délimités.
-        assert_eq!(Control::of("/* a /* b */ c */ COMMIT"), Control::Commit);
-        assert_eq!(Control::of("-- annulation\nROLLBACK"), Control::End);
-        assert_eq!(Control::of("COMMIT -- fin"), Control::Commit);
-        assert_eq!(Control::of("SAVEPOINT\"sp 1\""), Control::Nested);
-        assert_eq!(Control::of("SELECT 'COMMIT'"), Control::Other);
+        assert_eq!(of("/* a /* b */ c */ COMMIT"), Control::Commit);
+        assert_eq!(of("-- annulation\nROLLBACK"), Control::End);
+        assert_eq!(of("COMMIT -- fin"), Control::Commit);
+        assert_eq!(of("SAVEPOINT\"sp 1\""), Control::Nested);
+        assert_eq!(of("SELECT 'COMMIT'"), Control::Other);
         // `--` finit au `\r` comme au `\n` sous PostgreSQL, comme au serveur.
-        assert_eq!(Control::of("-- x\rCOMMIT"), Control::Commit);
+        assert_eq!(of("-- x\rCOMMIT"), Control::Commit);
     }
 
-    /// Ce que le refus de DOCT-120 laisse passer n'est jamais classé comme une
-    /// instruction de contrôle : sinon `Control::Commit` substituerait un vrai
-    /// `COMMIT` (`COMMIT_IF_HEALTHY`) à une instruction que le serveur aurait refusée.
+    /// DOCT-121 : le pilote lit la grammaire PostgreSQL. Les formes longues de `COMMIT`
+    /// partent sous la forme vérifiée ; les modes SQLite de `BEGIN`, que le serveur
+    /// refuse, restent ambigus.
+    #[test]
+    fn long_forms_follow_the_postgres_grammar() {
+        assert_eq!(of("COMMIT WORK"), Control::Commit);
+        assert_eq!(of("end transaction and no chain;"), Control::Commit);
+        assert_eq!(of("ROLLBACK WORK"), Control::End);
+        assert_eq!(of("ABORT"), Control::End);
+        assert_eq!(of("BEGIN TRANSACTION"), Control::Begin);
+        assert_eq!(
+            of("START TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY"),
+            Control::Begin
+        );
+        assert_eq!(of("begin immediate;"), Control::Ambiguous);
+    }
+
+    /// Ce que le refus de DOCT-120 laisse passer n'est jamais une instruction de contrôle
+    /// pour le pilote, ni reconnue ni ambiguë : `Control::Commit` substituerait un vrai
+    /// `COMMIT` (`COMMIT_IF_HEALTHY`) à une instruction que le serveur aurait refusée, et
+    /// un état inconnu priverait `lastInsertId` de son savepoint dans une transaction
+    /// ouverte. Plusieurs commandes sont refusées par le serveur (`42601`) sans être
+    /// exécutées.
     #[test]
     fn what_the_guard_accepts_is_never_classified_as_control() {
         for sql in [
@@ -442,6 +411,8 @@ mod tests {
             "\u{85}COMMIT",
             "END\u{2028}",
             "SELECT 1; COMMIT",
+            "SELECT 1; BEGIN",
+            "INSERT INTO t VALUES (1, 'a;b')",
             "\"COMMIT\"",
             "COMMIT$x",
             "begin_at",
@@ -452,10 +423,7 @@ mod tests {
                 !control::is_transaction_control(Platform::Postgres, sql),
                 "{sql:?}"
             );
-            assert!(
-                matches!(Control::of(sql), Control::Other | Control::Ambiguous),
-                "{sql:?}"
-            );
+            assert_eq!(of(sql), Control::Other, "{sql:?}");
         }
     }
 
@@ -465,47 +433,25 @@ mod tests {
             "ROLLBACK TRANSACTION TO SAVEPOINT sp1",
             "ROLLBACK WORK TO sp1",
             "COMMIT AND CHAIN",
-            "START TRANSACTION",
-            "BEGIN TRANSACTION",
-            "SELECT 1; BEGIN",
+            "COMMIT WORK AND CHAIN",
+            "PREPARE TRANSACTION 'x'",
+            "COMMIT; SELECT 1",
+            "COMMIT /* non fermé",
         ] {
-            assert_eq!(Control::of(sql), Control::Ambiguous, "{sql}");
+            assert_eq!(of(sql), Control::Ambiguous, "{sql}");
             assert_eq!(
-                Control::of(sql).after(TransactionState::Open, true),
+                of(sql).state_after(TransactionState::Open, true),
                 TransactionState::Unknown
             );
         }
         assert_eq!(
-            Control::of("SAVEPOINT sp1").after(TransactionState::Closed, true),
+            of("SAVEPOINT sp1").state_after(TransactionState::Closed, true),
             TransactionState::Unknown,
             "savepoint hors transaction"
         );
         assert_eq!(
-            Control::of("BEGIN").after(TransactionState::Closed, false),
+            of("BEGIN").state_after(TransactionState::Closed, false),
             TransactionState::Closed
-        );
-    }
-
-    /// Le `COMMIT` vérifié change la forme envoyée, pas le suivi de l'état.
-    #[test]
-    fn a_commit_ends_the_transaction_like_a_rollback() {
-        for before in [
-            TransactionState::Closed,
-            TransactionState::Open,
-            TransactionState::Unknown,
-        ] {
-            for succeeded in [true, false] {
-                assert_eq!(
-                    Control::Commit.after(before, succeeded),
-                    Control::End.after(before, succeeded),
-                    "{before:?}, {succeeded}"
-                );
-            }
-        }
-        assert_eq!(
-            Control::Commit.after(TransactionState::Open, false),
-            TransactionState::Unknown,
-            "COMMIT refusé : session à remettre en état"
         );
     }
 }

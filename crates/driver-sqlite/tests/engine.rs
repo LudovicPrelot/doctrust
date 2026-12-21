@@ -7,6 +7,8 @@
 //! résolution ABORT, une instruction refusée n'avorte pas la transaction, contrairement à
 //! PostgreSQL. DOCT-120 : les instructions de contrôle passées à une transaction sont
 //! refusées sans être envoyées, chaque instruction d'une chaîne étant examinée.
+//! DOCT-121 : envoyées par `Lease::exec`, les formes longues (`BEGIN TRANSACTION`, `COMMIT
+//! TRANSACTION`…) sont suivies comme leurs formes courtes.
 //!
 //! L'attente d'un écrivain concurrent puis `SQLITE_BUSY` est couverte par
 //! `round_trip.rs`. Données synthétiques ; base en mémoire, ou fichier temporaire pour
@@ -418,46 +420,146 @@ async fn every_statement_of_a_sqlite_string_is_examined() {
 /// `COMMIT` (« cannot commit - no transaction is active »). Le moteur est lu en
 /// autocommit : l'issue est qualifiée d'inconnue, jamais validée ni annulée, et l'état
 /// suivi reste à vérifier. `SQLITE_ERROR` est générique : la catégorie reste `Driver`,
-/// là où PostgreSQL rend `TransactionState`.
+/// là où PostgreSQL rend `TransactionState`. DOCT-121 : les formes longues du `COMMIT`
+/// (`COMMIT TRANSACTION`, `END TRANSACTION`) sont qualifiées comme lui.
 #[tokio::test]
 async fn a_commit_without_an_open_transaction_has_an_unknown_outcome() {
-    for (closer, durable) in [("ROLLBACK", vec![]), ("COMMIT", vec!["alpha"])] {
+    for commit in ["COMMIT", "COMMIT TRANSACTION", "end transaction;"] {
+        for (closer, durable) in [("ROLLBACK", vec![]), ("COMMIT", vec!["alpha"])] {
+            let case = format!("{closer} puis {commit}");
+            let db = TempDb::new();
+            let pool = pool(Driver::file(&db.0), 1);
+            let mut lease = pool.acquire().await.expect("acquire");
+            lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+            lease.exec(Query::new(P, "BEGIN")).await.expect("BEGIN");
+            lease
+                .exec(insert_account(1, "alpha"))
+                .await
+                .expect("insertion");
+            lease.exec(Query::new(P, closer)).await.expect(closer);
+            let error = lease
+                .exec(Query::new(P, commit))
+                .await
+                .expect_err("aucune transaction ouverte : rien à valider");
+            assert_eq!(error.kind(), DbErrorKind::Driver, "{case}");
+            assert_eq!(
+                error.commit_outcome(),
+                Some(CommitOutcome::Unknown),
+                "{case}"
+            );
+            assert!(lease.session().needs_reset(), "{case} : état à vérifier");
+
+            drop(lease);
+            let mut next = pool.acquire().await.expect("acquire");
+            assert_eq!(
+                pool.connector().opened(),
+                1,
+                "{case} : session remise en état, pas remplacée"
+            );
+            assert_eq!(
+                texts(&read_all(&mut next, labels()).await),
+                durable,
+                "{case}"
+            );
+        }
+    }
+}
+
+/// DOCT-121 : les formes longues de la grammaire SQLite (`BEGIN [DEFERRED | IMMEDIATE |
+/// EXCLUSIVE] TRANSACTION`, `COMMIT TRANSACTION`, `END TRANSACTION`, `ROLLBACK
+/// TRANSACTION`), envoyées par `Lease::exec`, sont suivies comme leurs formes courtes :
+/// la transaction est vue ouverte, puis close, et la session est rendue sans remise en
+/// état, sur la même connexion.
+#[tokio::test]
+async fn long_control_forms_are_tracked_without_a_reset() {
+    for (begin, end, durable) in [
+        ("BEGIN TRANSACTION", "COMMIT TRANSACTION", vec!["alpha"]),
+        (
+            "begin immediate transaction;",
+            "END TRANSACTION",
+            vec!["alpha"],
+        ),
+        (
+            "BEGIN EXCLUSIVE TRANSACTION",
+            "rollback transaction",
+            vec![],
+        ),
+    ] {
         let db = TempDb::new();
         let pool = pool(Driver::file(&db.0), 1);
         let mut lease = pool.acquire().await.expect("acquire");
         lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
 
-        lease.exec(Query::new(P, "BEGIN")).await.expect("BEGIN");
+        lease.exec(Query::new(P, begin)).await.expect(begin);
+        assert_eq!(
+            lease.session().transaction_state(),
+            TransactionState::Open,
+            "{begin}"
+        );
         lease
             .exec(insert_account(1, "alpha"))
             .await
             .expect("insertion");
-        lease.exec(Query::new(P, closer)).await.expect(closer);
-        let error = lease
-            .exec(Query::new(P, "COMMIT"))
-            .await
-            .expect_err("aucune transaction ouverte : rien à valider");
-        assert_eq!(error.kind(), DbErrorKind::Driver, "{closer}");
+        lease.exec(Query::new(P, end)).await.expect(end);
         assert_eq!(
-            error.commit_outcome(),
-            Some(CommitOutcome::Unknown),
-            "{closer}"
+            lease.session().transaction_state(),
+            TransactionState::Closed,
+            "{end}"
         );
-        assert!(lease.session().needs_reset(), "{closer} : état à vérifier");
+        assert!(
+            !lease.session().needs_reset(),
+            "{end} : aucune remise en état"
+        );
 
         drop(lease);
         let mut next = pool.acquire().await.expect("acquire");
-        assert_eq!(
-            pool.connector().opened(),
-            1,
-            "{closer} : session remise en état, pas remplacée"
-        );
+        assert_eq!(pool.connector().opened(), 1, "{end}");
         assert_eq!(
             texts(&read_all(&mut next, labels()).await),
             durable,
-            "{closer}"
+            "{end}"
         );
     }
+}
+
+/// DOCT-121 : un `;` dans un littéral ne fait pas d'une écriture une instruction de
+/// contrôle. L'état suivi ne change pas, hors transaction comme dans une transaction
+/// ouverte par `Lease::exec`, et la session est rendue sans remise en état.
+#[tokio::test]
+async fn a_semicolon_in_a_literal_is_not_a_control_statement() {
+    let db = TempDb::new();
+    let pool = pool(Driver::file(&db.0), 1);
+    let mut lease = pool.acquire().await.expect("acquire");
+    lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+    lease
+        .exec(Query::new(
+            P,
+            "INSERT INTO account (id, label) VALUES (1, 'a;b')",
+        ))
+        .await
+        .expect("insertion");
+    assert_eq!(
+        lease.session().transaction_state(),
+        TransactionState::Closed
+    );
+    lease.exec(Query::new(P, "BEGIN")).await.expect("BEGIN");
+    lease
+        .exec(Query::new(
+            P,
+            "UPDATE account SET label = 'c;d' WHERE id = 1",
+        ))
+        .await
+        .expect("mise à jour");
+    assert_eq!(lease.session().transaction_state(), TransactionState::Open);
+    lease.exec(Query::new(P, "COMMIT")).await.expect("COMMIT");
+    assert!(!lease.session().needs_reset(), "aucune remise en état");
+
+    drop(lease);
+    let mut next = pool.acquire().await.expect("acquire");
+    assert_eq!(pool.connector().opened(), 1);
+    assert_eq!(texts(&read_all(&mut next, labels()).await), ["c;d"]);
 }
 
 /// DOCT-119 : une résolution de conflit `ROLLBACK` annule toute la transaction au moteur,

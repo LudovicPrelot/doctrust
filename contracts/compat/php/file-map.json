@@ -14744,7 +14744,7 @@
     "project_files": [
         {
             "rust_target": "crates/dbal/src/control.rs",
-            "reason": "classement des instructions de contrôle de transaction, partagé par le refus de Transaction et les pilotes, sans source Doctrine (docs/moteur-rust.md § R2.3, DOCT-120)"
+            "reason": "classement des instructions de contrôle de transaction, partagé par le refus de Transaction et les pilotes (table des formes par moteur, formes longues comprises, et état de transaction qui en découle), sans source Doctrine (docs/moteur-rust.md § R2.3 et R3.1, DOCT-120, DOCT-121)"
         },
         {
             "rust_target": "crates/dbal/src/conversion.rs",

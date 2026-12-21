@@ -6,7 +6,9 @@
 //! et annulé au lieu d'être rapporté validé ; sans transaction ouverte, il est refusé
 //! d'issue inconnue. DOCT-120 : les instructions de contrôle passées à une transaction
 //! sont refusées sans être envoyées ; le serveur refuse lui-même ce que la première
-//! instruction ne montre pas.
+//! instruction ne montre pas. DOCT-121 : envoyées par `Lease::exec`, les formes longues
+//! (`COMMIT WORK`, `START TRANSACTION`…) sont suivies comme leurs formes courtes, et celles
+//! du `COMMIT` partent sous la forme vérifiée.
 //!
 //! Même instance que `round_trip.rs` : DSN de `ORM_TEST_POSTGRES_URL`, schéma propre à
 //! chaque test sous le rôle non privilégié, feature `test-postgres` pour échouer si la
@@ -568,6 +570,7 @@ async fn the_server_refuses_what_the_first_statement_does_not_show() {
 /// répondrait au `COMMIT` seul par un simple avertissement. Le `COMMIT` vérifié est
 /// refusé (`25P01`) ; le pilote ne sait pas ce qu'est devenue la transaction : l'issue
 /// est qualifiée d'inconnue, jamais validée ni annulée, et l'état suivi reste à vérifier.
+/// DOCT-121 : les formes longues du `COMMIT` partent, comme lui, sous la forme vérifiée.
 #[tokio::test]
 #[cfg_attr(
     not(feature = "test-postgres"),
@@ -575,7 +578,74 @@ async fn the_server_refuses_what_the_first_statement_does_not_show() {
 )]
 async fn a_commit_without_an_open_transaction_has_an_unknown_outcome() {
     in_schema(|url, schema| async move {
-        for (closer, durable) in [("ROLLBACK", vec![]), ("COMMIT", vec!["alpha"])] {
+        for commit in ["COMMIT", "COMMIT TRANSACTION", "end work;"] {
+            for (closer, durable) in [("ROLLBACK", vec![]), ("COMMIT", vec!["alpha"])] {
+                let case = format!("{closer} puis {commit}");
+                let pool = pool(&url, &schema, 1);
+                let mut lease = pool.acquire().await.expect("acquire");
+                lease
+                    .exec(Query::new(P, "DROP TABLE IF EXISTS account"))
+                    .await
+                    .expect("schéma");
+                lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+                lease.exec(Query::new(P, "BEGIN")).await.expect("BEGIN");
+                lease
+                    .exec(insert_account(1, "alpha"))
+                    .await
+                    .expect("insertion");
+                lease.exec(Query::new(P, closer)).await.expect(closer);
+                let error = lease
+                    .exec(Query::new(P, commit))
+                    .await
+                    .expect_err("aucune transaction ouverte : rien à valider");
+                assert_eq!(error.kind(), DbErrorKind::TransactionState, "{case}");
+                assert_eq!(error.code(), Some("25P01"), "{case}");
+                assert_eq!(
+                    error.commit_outcome(),
+                    Some(CommitOutcome::Unknown),
+                    "{case}"
+                );
+                assert!(lease.session().needs_reset(), "{case} : état à vérifier");
+
+                drop(lease);
+                let mut next = pool.acquire().await.expect("acquire");
+                assert_eq!(
+                    pool.connector().opened(),
+                    1,
+                    "{case} : session remise en état, pas remplacée"
+                );
+                assert_eq!(
+                    texts(&read_all(&mut next, labels()).await),
+                    durable,
+                    "{case}"
+                );
+            }
+        }
+    })
+    .await;
+}
+
+/// DOCT-121 : sur une transaction ouverte par `Lease::exec` puis avortée par une écriture
+/// refusée (`23505`), le serveur répondrait aux formes longues du `COMMIT` envoyées seules
+/// (`COMMIT WORK`, `END TRANSACTION`…) par l'étiquette `ROLLBACK`, sans erreur : le pilote
+/// rendrait `Ok` sur des écritures annulées. Elles partent sous la forme vérifiée, comme
+/// `COMMIT` (DOCT-119) : refus en `25P02`, et la remise en état clôt la transaction
+/// avortée sur la même connexion. Rien n'est écrit.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn a_long_commit_on_an_aborted_transaction_is_refused() {
+    in_schema(|url, schema| async move {
+        for commit in [
+            "COMMIT WORK",
+            "commit transaction;",
+            "END WORK",
+            "END TRANSACTION AND NO CHAIN",
+            "/* fin */ COMMIT AND NO CHAIN",
+        ] {
             let pool = pool(&url, &schema, 1);
             let mut lease = pool.acquire().await.expect("acquire");
             lease
@@ -589,33 +659,213 @@ async fn a_commit_without_an_open_transaction_has_an_unknown_outcome() {
                 .exec(insert_account(1, "alpha"))
                 .await
                 .expect("insertion");
-            lease.exec(Query::new(P, closer)).await.expect(closer);
-            let error = lease
-                .exec(Query::new(P, "COMMIT"))
+            let duplicate = lease
+                .exec(insert_account(1, "beta"))
                 .await
-                .expect_err("aucune transaction ouverte : rien à valider");
-            assert_eq!(error.kind(), DbErrorKind::TransactionState, "{closer}");
-            assert_eq!(error.code(), Some("25P01"), "{closer}");
-            assert_eq!(
-                error.commit_outcome(),
-                Some(CommitOutcome::Unknown),
-                "{closer}"
+                .expect_err("clé primaire en double");
+            assert_eq!(duplicate.code(), Some("23505"), "{commit}");
+            let error = lease
+                .exec(Query::new(P, commit))
+                .await
+                .expect_err("transaction avortée : jamais validée");
+            assert_eq!(error.kind(), DbErrorKind::TransactionState, "{commit}");
+            assert_eq!(error.code(), Some("25P02"), "{commit}");
+            assert!(
+                lease.session().needs_reset(),
+                "{commit} : transaction avortée à clore"
             );
-            assert!(lease.session().needs_reset(), "{closer} : état à vérifier");
 
             drop(lease);
             let mut next = pool.acquire().await.expect("acquire");
             assert_eq!(
                 pool.connector().opened(),
                 1,
-                "{closer} : session remise en état, pas remplacée"
+                "{commit} : session remise en état, pas remplacée"
             );
+            assert_eq!(
+                single_integer(&read_all(&mut next, count()).await),
+                0,
+                "{commit}"
+            );
+        }
+    })
+    .await;
+}
+
+/// DOCT-121 : `BEGIN` et `START TRANSACTION` avec leurs modes, `ROLLBACK WORK`, `ABORT` et
+/// `COMMIT AND NO CHAIN`, envoyés par `Lease::exec`, sont suivis comme leurs formes
+/// courtes : la transaction est vue ouverte, avec le niveau d'isolation demandé (le texte
+/// part tel quel), puis close, et la session est rendue sans remise en état.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn long_begin_and_rollback_forms_need_no_reset() {
+    in_schema(|url, schema| async move {
+        for (begin, isolation, end, durable) in [
+            (
+                "START TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ WRITE",
+                "serializable",
+                "ROLLBACK WORK",
+                vec![],
+            ),
+            (
+                "begin work isolation level repeatable read;",
+                "repeatable read",
+                "COMMIT AND NO CHAIN",
+                vec!["alpha"],
+            ),
+            (
+                "BEGIN TRANSACTION READ WRITE NOT DEFERRABLE",
+                "read committed",
+                "ABORT",
+                vec![],
+            ),
+        ] {
+            let pool = pool(&url, &schema, 1);
+            let mut lease = pool.acquire().await.expect("acquire");
+            lease
+                .exec(Query::new(P, "DROP TABLE IF EXISTS account"))
+                .await
+                .expect("schéma");
+            lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+            lease.exec(Query::new(P, begin)).await.expect(begin);
+            assert_eq!(
+                lease.session().transaction_state(),
+                TransactionState::Open,
+                "{begin}"
+            );
+            assert_eq!(
+                texts(&read_all(&mut lease, show_isolation()).await),
+                [isolation],
+                "{begin}"
+            );
+            lease
+                .exec(insert_account(1, "alpha"))
+                .await
+                .expect("insertion");
+            lease.exec(Query::new(P, end)).await.expect(end);
+            assert_eq!(
+                lease.session().transaction_state(),
+                TransactionState::Closed,
+                "{end}"
+            );
+            assert!(
+                !lease.session().needs_reset(),
+                "{end} : aucune remise en état"
+            );
+
+            drop(lease);
+            let mut next = pool.acquire().await.expect("acquire");
+            assert_eq!(pool.connector().opened(), 1, "{end}");
             assert_eq!(
                 texts(&read_all(&mut next, labels()).await),
                 durable,
-                "{closer}"
+                "{end}"
             );
         }
+    })
+    .await;
+}
+
+/// DOCT-121 : le serveur refuse un commentaire `/*` non fermé (« unterminated /* comment »,
+/// `42601`). Après `COMMIT`, il n'est pas lu comme un commentaire sauté : le pilote ne
+/// substitue pas le `COMMIT` vérifié à une instruction que le serveur refuse, le SQL part
+/// tel quel et son refus est rendu. La transaction, avortée, est close par la remise en
+/// état : rien n'est validé.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn an_unterminated_comment_is_never_committed() {
+    in_schema(|url, schema| async move {
+        for commit in ["COMMIT /* fin", "commit work /* a /* b */"] {
+            let pool = pool(&url, &schema, 1);
+            let mut lease = pool.acquire().await.expect("acquire");
+            lease
+                .exec(Query::new(P, "DROP TABLE IF EXISTS account"))
+                .await
+                .expect("schéma");
+            lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+            lease.exec(Query::new(P, "BEGIN")).await.expect("BEGIN");
+            lease
+                .exec(insert_account(1, "alpha"))
+                .await
+                .expect("insertion");
+            let error = lease
+                .exec(Query::new(P, commit))
+                .await
+                .expect_err("commentaire non fermé : refusé par le serveur");
+            assert_eq!(error.code(), Some("42601"), "{commit}");
+            assert!(
+                lease.session().needs_reset(),
+                "{commit} : transaction avortée à clore"
+            );
+
+            drop(lease);
+            let mut next = pool.acquire().await.expect("acquire");
+            assert_eq!(pool.connector().opened(), 1, "{commit}");
+            assert_eq!(
+                single_integer(&read_all(&mut next, count()).await),
+                0,
+                "{commit} : rien n'est validé"
+            );
+        }
+    })
+    .await;
+}
+
+/// DOCT-121 : un `;` dans un littéral ne fait pas d'une écriture une instruction de
+/// contrôle. Dans une `Transaction`, l'état reste ouvert : `lastInsertId` en échec
+/// (`55000`, aucune séquence tirée) passe par son savepoint et n'avorte pas la
+/// transaction, dont le `COMMIT` valide l'écriture. Hors transaction, la session est
+/// rendue sans remise en état.
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "moteur sur serveur : activer la feature de test du pilote et fournir son DSN (docs/moteur-rust.md § R3.3)"
+)]
+async fn a_semicolon_in_a_literal_is_not_a_control_statement() {
+    in_schema(|url, schema| async move {
+        let pool = pool(&url, &schema, 1);
+        let mut lease = pool.acquire().await.expect("acquire");
+        lease.exec(Query::new(P, ACCOUNT)).await.expect("schéma");
+
+        let mut transaction = lease.begin(P).await.expect("begin");
+        transaction
+            .exec(Query::new(
+                P,
+                "INSERT INTO account (id, label) VALUES (1, 'a;b')",
+            ))
+            .await
+            .expect("insertion");
+        let error = transaction
+            .lastInsertId()
+            .await
+            .expect_err("aucune séquence tirée dans la session");
+        assert_eq!(error.kind(), DbErrorKind::NoIdentityValue);
+        transaction
+            .commit()
+            .await
+            .expect("transaction saine : validée");
+
+        lease
+            .exec(Query::new(
+                P,
+                "INSERT INTO account (id, label) VALUES (2, 'c;d')",
+            ))
+            .await
+            .expect("insertion hors transaction");
+        assert_eq!(
+            lease.session().transaction_state(),
+            TransactionState::Closed
+        );
+        assert!(!lease.session().needs_reset(), "aucune remise en état");
+        assert_eq!(texts(&read_all(&mut lease, labels()).await), ["a;b", "c;d"]);
     })
     .await;
 }
