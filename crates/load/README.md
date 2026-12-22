@@ -1,11 +1,14 @@
 # Programme de charge
 
-`doctrust-load` exécute une charge déterministe par l'API publique de `doctrust-dbal` sur une base fraîche, puis vérifie ce qu'elle a observé : l'état final des écritures, les compteurs des lectures (docs/reference-php-et-memoire.md § X1.3). Il écrit une trace JSONL au format v1 de `tools/bench/README.md`, complété par les événements `measure` et `read`. C'est le programme que lance `tools/bench/run.py load`.
+`doctrust-load` exécute une charge déterministe par l'API publique de `doctrust-dbal` sur une base fraîche, puis vérifie ce qu'elle a observé : l'état final des écritures, les compteurs des lectures, la reprise du worker après ses fautes (docs/reference-php-et-memoire.md § X1.3). Il écrit une trace JSONL au format v1 de `tools/bench/README.md`, complété par les événements `measure`, `read`, `lot` et `pool`. C'est le programme que lance `tools/bench/run.py load`.
 
 ```sh
 cargo build --locked -p doctrust-load
 target/debug/doctrust-load --engine sqlite --scenario writes --rows 20000 --batch-size 500 --incomplete-batch 7
 target/debug/doctrust-load --engine sqlite --scenario reads --roots 1000 --fanout 50 --chunk 250
+target/debug/doctrust-load --engine sqlite --scenario worker --requests 2000 --concurrency 4 --rate 500 --keys 64 --corpus 1000
+target/debug/doctrust-load --engine sqlite --scenario slow-consumer --requests 200 --concurrency 4 --rate 100 --keys 64 --corpus 1000 --consumer-delay-us 500
+target/debug/doctrust-load --engine sqlite --scenario growth --rows 2000 --batch-size 100 --payload 65536
 cargo test --locked -p doctrust-load                           # unitaires et SQLite
 cargo test --locked -p doctrust-load --features test-postgres  # + PostgreSQL réel
 ```
@@ -14,7 +17,7 @@ Les tests PostgreSQL demandent `ORM_TEST_POSTGRES_URL` (`sh tools/db/postgres-te
 
 Ce crate n'est pas un fichier miroir de Doctrine. Il ne figure pas dans `contracts/compat/php/file-map.json`, qui ne déclare que les fichiers propres aux crates du manifeste ; `crates/conformance` suit la même règle.
 
-Chaque scénario implémente `harness::Load` : initialisation hors section mesurée, section mesurée, vérification. Le cadre commun (`harness.rs`) lit le DSN, crée la base fraîche, borne la trace de `lifecycle start` à `lifecycle end` et supprime la base dans tous les cas. Les options d'un scénario sont refusées dans l'autre.
+Chaque scénario implémente `harness::Load` : initialisation hors section mesurée, section mesurée, vérification. Le cadre commun (`harness.rs`) lit le DSN, crée la base fraîche, borne la trace de `lifecycle start` à `lifecycle end` et supprime la base dans tous les cas. Les options d'un scénario sont refusées dans les autres, et le refus nomme l'option et le scénario.
 
 ## Scénario `writes` (X1.3 point 1)
 
@@ -64,6 +67,39 @@ Les pilotes n'exposent aucun compteur, et le ticket exclut de changer le contrat
 
 Ce que ces compteurs ne voient pas : les échanges du protocole que le pilote fait de lui-même (préparation et description d'une instruction par SQLx, messages `Parse`, `Bind`, `Execute` et `Sync` de PostgreSQL, cache d'instructions de SQLite), les octets du réseau et l'encodage des lignes sur le fil, les tampons internes du pilote. Les mesurer demanderait une instrumentation des pilotes, donc un changement de contrat.
 
+## Scénarios `worker` et `slow-consumer` (X1.3 point 3)
+
+```
+doctrust-load --engine <sqlite|postgres> --scenario worker --requests <n> --concurrency <1-4> --rate <lots/s> --keys <n> --corpus <n>
+doctrust-load --engine <sqlite|postgres> --scenario slow-consumer <mêmes options> --consumer-delay-us <µs>
+```
+
+Un worker durable traite `--requests` lots dans ce seul processus, sur un pool de `--concurrency` sessions. Le lot d'indice `i` (dès 0) part à `i / --rate` secondes du début de la section mesurée, sans dérive cumulée. Au plus `--concurrency` lots (quatre au plus) sont en cours en même temps. Un lot en retard part dès qu'un lot en cours se termine ; tant qu'il n'est pas parti, il n'occupe aucune session.
+
+- **Données**, écrites hors section mesurée :
+  - `slot (id BIGINT PRIMARY KEY, hits BIGINT NOT NULL)` : `--keys` clés (au moins 2), à zéro ;
+  - `corpus (id BIGINT PRIMARY KEY, label TEXT NOT NULL)` : `--corpus` lignes (au moins 64), libellés `item-<id>`. Ce corpus ne change jamais : chaque lecture a une attente fixe.
+- **Lot `n`**, de 1 à `--requests`. Une écriture, puis une lecture, chacune sur son propre emprunt :
+  - **Écriture.** Une transaction incrémente `hits` de deux clés distinctes, `(n−1) mod keys + 1` et `((n−1)×7+3) mod keys + 1` (la suivante si elles se confondent). Elle les prend dans l'ordre croissant, ce qui évite les interblocages sous PostgreSQL. Tous les 20 lots (`worker`), elle insère ensuite une clé existante : la clé primaire la refuse et `rollback_after` annule le lot entier.
+  - **Lecture.** Soixante-quatre lignes du corpus en keyset (`SELECT id, label FROM corpus WHERE id > ? ORDER BY id LIMIT ?`), après l'identifiant `((n−1)×37) mod (corpus−63)`. Tous les 25 lots (`worker`), elle s'arrête après 5 lignes et lâche son flux. Le pilote doit alors signaler la session à remettre en état (`needs_reset`), sans quoi le lot échoue.
+  - **Reprise.** Après chaque échec (écriture non validée, lecture incomplète), un nouvel emprunt travaille : il ne doit pas demander de remise en état, et compte le corpus (`SELECT COUNT(*) FROM corpus`). Le pool rend ses sessions par une pile : sans `await` entre le retour et l'emprunt, c'est la session fautive qui revient, remise en état par le pool. Elle ne doit pas être remplacée : à la fin de la charge, le pilote n'a pas ouvert plus de connexions que le pool n'en garde. Le lot compte ces nouveaux emprunts (`recovered`).
+  - `slow-consumer` n'injecte aucune faute. Le lecteur prend ses lignes au rythme de `--consumer-delay-us` microsecondes par ligne (1 à 10⁶), à échéances absolues : la k-ième ligne lue, il attend k × délai depuis l'envoi de la requête, sans que l'arrondi de l'horloge ne s'accumule. Ses 64 lignes dépassent la file de 32 lignes du pilote SQLite : le moteur attend le lecteur, et l'instruction reste ouverte pendant toute la lecture. Les écritures des autres lots continuent pendant ce temps (sous SQLite, la base est en WAL), et aucune ne doit échouer.
+- **Section mesurée.** Du départ du premier lot à la fin du dernier. Chaque lot mesure son propre temps, de son départ à sa fin, attentes du pool comprises, et son retard : l'écart entre l'instant où il devait partir et son départ réel.
+- **Vérification**, hors section mesurée :
+  - chaque lot est comparé à son attente : issue de l'écriture et de la lecture, lignes lues, empreinte FNV-1a 64 bits des lignes `"<id>\t<libellé>\n"`, nouveaux emprunts ; une erreur exactement, `constraint_violation`, sur un lot de violation, aucune ailleurs ;
+  - le pool doit avoir toutes ses sessions rendues (`idle` = `open`), au moins une, sans en avoir ouvert plus que sa taille, et aucune remplacée (`opened` = `open`) ;
+  - une connexion neuve relit `slot` : lignes, somme des `hits` et empreinte des lignes `"<id>\t<hits>\n"`. Chaque lot validé compte ses deux clés.
+
+Les lots se terminent dans un ordre variable. Leurs événements sont gardés, puis émis dans l'ordre des lots : deux lancements aux mêmes arguments donnent la même trace, hors durées et hors état du pool (`open`, `peak`, `opened`).
+
+## Scénario `growth` (X1.3 point 3)
+
+```
+doctrust-load --engine <sqlite|postgres> --scenario growth --rows <n> --batch-size <n> --payload <octets>
+```
+
+Le scénario `writes`, sans faute injectée, sur la table `growth (id BIGINT PRIMARY KEY, label TEXT NOT NULL)`. L'entrée `id` porte une charge utile de `--payload` octets (1 à 2²⁰) : `record-<id>;` répété, puis tronqué. Le stockage croît donc d'environ `rows × payload` octets. Des lancements à charge utile croissante donnent l'insertion à volume croissant, que X1.4 exploite pour les caches de pages SQLite. La vérification et les événements sont ceux de `writes`, sous `growth` dans `db_state`. `--incomplete-batch` y est refusé.
+
 ## Base fraîche
 
 | Moteur | Base | Suppression |
@@ -76,7 +112,7 @@ Ce que ces compteurs ne voient pas : les échanges du protocole que le pilote fa
 
 ## Événements
 
-L'identifiant de la trace (`case`) vaut `load.writes` ou `load.reads`. L'étape (`step`) est l'indice du paquet ou de la lecture ; l'étape qui suit la dernière porte la durée de la charge, et pour `writes` l'état final.
+L'identifiant de la trace (`case`) vaut `load.<scénario>` : `load.writes`, `load.reads`, `load.worker`, `load.slow-consumer` ou `load.growth`. L'étape (`step`) est l'indice du paquet, de la lecture ou du lot (le lot `n` à l'étape `n−1`). L'étape qui suit la dernière porte la durée de la charge et, sauf pour `reads`, l'état final.
 
 | Phase, étape | Événement | `data` |
 | --- | --- | --- |
@@ -88,17 +124,23 @@ L'identifiant de la trace (`case`) vaut `load.writes` ou `load.reads`. L'étape 
 | `run`, lecture `i` (`reads`) | `read` | `{"query": "page" \| "export" \| "join", "mode": "stream" \| "buffered", "sql": [<textes>], "round_trips", "rows", "bytes", "digest": "fnv1a64:<16 hex>"}` |
 | `run`, lecture `i` en échec (`reads`) | `error` | l'erreur (ci-dessous), puis arrêt après la mesure (code 1) |
 | `run`, chaque lecture (`reads`) | `measure` | `{"scope": "query", "elapsed_us": <durée de la lecture, emprunt compris>}`. Elle comprend aussi le relevé des compteurs, fait ligne à ligne pendant la lecture (octets, empreinte) : c'est la durée de lecture d'un consommateur qui touche chaque valeur, pas celle du pilote seul |
-| `run`, après la dernière étape | `measure` | `{"scope": "run", "elapsed_us": <somme des durées des étapes>}` : l'émission des événements, que ralentit un lecteur lent, n'y entre pas |
-| `run`, après le dernier paquet (`writes`) | `db_state` | `{"state": {"record": {"rows", "min_id", "max_id", "digest": "fnv1a64:<16 hex>"}}}` |
+| `run`, lot `i` de violation (`worker`) | `error` | l'erreur de clé primaire (ci-dessous) |
+| `run`, lot `i` (`worker`, `slow-consumer`) | `lot` | `{"write": "committed" \| "rolled_back" \| "unknown", "read": "complete" \| "abandoned" \| "failed", "rows", "digest": "fnv1a64:<16 hex>", "recovered"}` |
+| `run`, chaque lot (`worker`, `slow-consumer`) | `measure` | `{"scope": "lot", "elapsed_us": <durée du lot, de son départ à sa fin, attentes du pool comprises>}` |
+| `run`, chaque lot (`worker`, `slow-consumer`) | `measure` | `{"scope": "lag", "elapsed_us": <retard du départ du lot sur l'instant prévu par le débit>}`, émis après la durée du lot |
+| `run`, après la dernière étape | `measure` | `{"scope": "run", "elapsed_us": <durée>}` : pour `writes`, `growth` et `reads`, somme des durées des étapes ; pour `worker` et `slow-consumer`, durée écoulée de la section mesurée, lots simultanés compris. L'émission des événements, que ralentit un lecteur lent, n'y entre pas |
+| `run`, après le dernier lot (`worker`, `slow-consumer`) | `pool` | `{"size", "open", "idle", "peak", "opened"}` : taille du pool, sessions ouvertes et inactives après la charge, lots simultanés au plus, connexions ouvertes par le pilote depuis le début |
+| `run`, après le dernier paquet (`writes`, `growth`) | `db_state` | `{"state": {"record" \| "growth": {"rows", "min_id", "max_id", "digest": "fnv1a64:<16 hex>"}}}` |
+| `run`, après le pool (`worker`, `slow-consumer`) | `db_state` | `{"state": {"slot": {"rows", "hits", "digest": "fnv1a64:<16 hex>"}}}` |
 | `cleanup` | `lifecycle` | `{"status": "end"}` |
 
-L'événement `error` porte `category`, `phase` et `transient`. Il porte aussi `sql_state` sous PostgreSQL ou `engine_code` sous SQLite, avec le code étendu numérique, par exemple `1555` pour `SQLITE_CONSTRAINT_PRIMARYKEY`. Il porte enfin `constraint`, dérivé du code. Il ne porte pas de `message` : la trace d'une charge se compare telle quelle à celle du témoin (X1.3.d), et ne contient aucune valeur liée. Seules les durées (`measure`) varient d'un lancement à l'autre.
+L'événement `error` porte `category`, `phase` et `transient`. Il porte aussi `sql_state` sous PostgreSQL ou `engine_code` sous SQLite, avec le code étendu numérique, par exemple `1555` pour `SQLITE_CONSTRAINT_PRIMARYKEY`. Il porte enfin `constraint`, dérivé du code. Il ne porte pas de `message` : la trace d'une charge se compare telle quelle à celle du témoin (X1.3.d), et ne contient aucune valeur liée. Seules les durées (`measure`) et, pour le worker, l'état du pool (`pool`) varient d'un lancement à l'autre.
 
 ## Codes de sortie
 
 | Code | Sens |
 | --- | --- |
 | 0 | charge terminée, état final ou lectures conformes, base supprimée |
-| 1 | charge arrêtée : un paquet autre que l'incomplet refusé, le paquet incomplet validé ou refusé pour une autre raison, état final faux, relecture impossible, lecture en échec ou différente de son attente, ou base non supprimée |
-| 2 | usage invalide : argument inconnu, manquant ou répété, scénario ou moteur inconnu, option d'un autre scénario ; `writes` : `--rows` hors de 1 à 2⁶³−1, `--batch-size` nul, `--incomplete-batch` hors des paquets ; `reads` : `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu. stdout reste vide |
+| 1 | charge arrêtée : un paquet autre que l'incomplet refusé, le paquet incomplet validé ou refusé pour une autre raison, état final faux, relecture impossible, lecture en échec ou différente de son attente ; un lot différent de son attente, une erreur inattendue, un abandon non signalé, un nouvel emprunt à remettre en état ou au compte faux, un pool qui garde une session ou dépasse sa taille ; ou base non supprimée. La trace s'arrête au premier lot faux, après ses événements |
+| 2 | usage invalide : argument inconnu, manquant ou répété, scénario ou moteur inconnu, option d'un autre scénario ; `writes` et `growth` : `--rows` hors de 1 à 2⁶³−1, `--batch-size` nul, `--incomplete-batch` hors des paquets ; `growth` : `--payload` hors de 1 à 2²⁰ ; `reads` : `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `worker` et `slow-consumer` : `--requests`, `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶. stdout reste vide |
 | 3 | environnement absent : `ORM_TEST_POSTGRES_URL` absente ou vide sous PostgreSQL (stdout reste vide), base, table ou données initiales impossibles à créer |

@@ -4,6 +4,8 @@
 //! - X1.3.a : écritures par lots déterministes et état final vérifié.
 //! - X1.3.b : page, export incrémental et jointure, avec leurs compteurs, identiques à
 //!   ceux de SQLite au marqueur près.
+//! - X1.3.c : worker durable avec ses fautes, consommateur lent et insertion à volume
+//!   croissant ; lots identiques à ceux de SQLite.
 //!
 //! Le DSN vient de `ORM_TEST_POSTGRES_URL`. Avec la feature `test-postgres`, son absence
 //! fait échouer chaque test ; sans elle, les tests sont compilés et déclarés ignorés.
@@ -190,4 +192,66 @@ fn the_reads_match_sqlite_apart_from_their_markers() {
             "forme {roots} × {fanout}, paquets de {chunk}"
         );
     }
+}
+
+/// Worker de 200 lots, quatre à la fois : 10 violations, 8 abandons de lecture.
+const WORKER: WorkerLoad = WorkerLoad {
+    requests: 200,
+    concurrency: 4,
+    rate: 100_000,
+    keys: 8,
+    corpus: 200,
+    delay_us: None,
+};
+
+/// Lance une charge de worker et vérifie ce que vérifie [`left_nothing`].
+fn worker_on_server(load: &WorkerLoad) -> Option<Run> {
+    let url = server()?;
+    let run = load.run_ok(ENGINE, &[]);
+    left_nothing(&url, &run);
+    Some(run)
+}
+
+/// Événements `lot` d'une trace, dans l'ordre.
+fn lots(events: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    events
+        .iter()
+        .filter(|e| e["event"] == "lot")
+        .map(|e| e["data"].clone())
+        .collect()
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn the_worker_recovers_after_each_fault_and_matches_sqlite() {
+    let Some(server) = worker_on_server(&WORKER) else {
+        return;
+    };
+    WORKER.check(&server.events, DUPLICATE);
+    let file = WORKER.run_ok("sqlite", &[]);
+    assert_eq!(lots(&server.events), lots(&file.events));
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn the_slow_consumer_and_the_growth_run_on_the_server() {
+    let slow = WorkerLoad {
+        requests: 40,
+        delay_us: Some(500),
+        ..WORKER
+    };
+    let Some(run) = worker_on_server(&slow) else {
+        return;
+    };
+    slow.check(&run.events, DUPLICATE);
+    let url = server().expect("serveur");
+    let run = growth_ok(ENGINE, 300, 100, 2_048, &[]);
+    left_nothing(&url, &run);
+    check_growth(&run.events, 300, 100, 2_048);
 }

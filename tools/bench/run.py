@@ -9,13 +9,21 @@
         [--program-arg=<arg>]... [--timeout <secondes>] [--max-line-bytes <octets>]
     python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario reads --roots <n>
         --fanout <n> --chunk <n> [--mode <stream|buffered>] --out <dossier> [...]
+    python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario worker --requests <n>
+        --concurrency <1-4> --rate <lots/s> --keys <n> --corpus <n> --out <dossier> [...]
+    python -I tools/bench/run.py load ... --scenario slow-consumer <options de worker>
+        --consumer-delay-us <µs> --out <dossier> [...]
+    python -I tools/bench/run.py load ... --scenario growth --rows <n> --batch-size <n>
+        --payload <octets> --out <dossier> [...]
     python -I tools/bench/run.py endurance|compare ...   (X1.4 : pas encore disponibles)
 
 `load` (X1.3) lance une fois le programme de charge (target/debug/doctrust-load par
 défaut), lit sa trace comme `contract`, puis la compare à l'attente qu'il calcule
-lui-même : pour writes, résultat et erreur de chaque paquet, état final (lignes,
-identifiants extrêmes, empreinte FNV-1a 64 bits) ; pour reads, SQL, allers-retours,
-lignes, octets et empreinte de chaque lecture. Il rend 0 seulement pour une trace
+lui-même : pour writes et growth, résultat et erreur de chaque paquet, état final
+(lignes, identifiants extrêmes, empreinte FNV-1a 64 bits) ; pour reads, SQL,
+allers-retours, lignes, octets et empreinte de chaque lecture ; pour worker et
+slow-consumer, erreur et issue de chaque lot, état final de slot et pool rendu
+(toutes ses sessions inactives, jamais plus que sa taille). Il rend 0 seulement pour une trace
 complète et conforme ; ses mesures de durée sont reportées sans être jugées
 (tools/bench/README.md § Charges).
 
@@ -81,7 +89,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import IO, Any, Iterable, Iterator, Mapping
+from typing import IO, Any, Callable, Iterable, Iterator, Mapping
 from urllib.parse import urlsplit
 
 EXIT_OK = 0
@@ -1257,10 +1265,30 @@ def contract(args: argparse.Namespace) -> int:
 LOAD_PROGRAM = "target/debug/doctrust-load"  # cargo build --locked -p doctrust-load
 LOAD_TIMEOUT_S = 600.0
 LOAD_REPORT_VERSION = 1
-LOAD_CASES = {"reads": "load.reads", "writes": "load.writes"}
-# Options propres à chaque scénario ; celles de l'autre sont refusées.
-LOAD_OPTIONS = {"writes": ("rows", "batch_size", "incomplete_batch"), "reads": ("roots", "fanout", "chunk", "mode")}
-MEASURE_SCOPES = ("batch", "query", "run")
+LOAD_CASES = {"growth": "load.growth", "reads": "load.reads", "slow-consumer": "load.slow-consumer",
+              "worker": "load.worker", "writes": "load.writes"}
+WORKER_OPTIONS = ("requests", "concurrency", "rate", "keys", "corpus")
+WORKER_SCENARIOS = ("worker", "slow-consumer")
+# Options propres à chaque scénario ; celles des autres sont refusées.
+LOAD_OPTIONS = {"writes": ("rows", "batch_size", "incomplete_batch"), "reads": ("roots", "fanout", "chunk", "mode"),
+                "worker": WORKER_OPTIONS, "slow-consumer": (*WORKER_OPTIONS, "consumer_delay_us"),
+                "growth": ("rows", "batch_size", "payload")}
+ALL_LOAD_OPTIONS = tuple(dict.fromkeys(name for names in LOAD_OPTIONS.values() for name in names))
+MEASURE_SCOPES = ("batch", "query", "lot", "lag", "run")
+# Worker durable (crates/load/src/worker.rs) : rythme des fautes, tranche lue, bornes.
+WORKER_VIOLATION_EVERY = 20
+WORKER_ABANDON_EVERY = 25
+WORKER_SLICE = 64  # plus que la file de 32 lignes du pilote SQLite
+WORKER_ABANDON_AFTER = 5
+WORKER_STRIDE = 37
+WORKER_CONCURRENCY_MAX = 4
+WORKER_COUNT_MAX = 1_000_000
+WORKER_DELAY_MAX_US = 1_000_000
+PAYLOAD_MAX = 1 << 20  # growth : charge utile par entrée, en octets
+LOT_KEYS = {"write", "read", "rows", "digest", "recovered"}
+LOT_WRITES = ("committed", "rolled_back", "unknown")
+LOT_READS = ("complete", "abandoned", "failed")
+POOL_KEYS = {"size", "open", "idle", "peak", "opened"}
 READ_QUERIES = ("page", "export", "join")  # dans l'ordre des étapes
 READ_MODES = ("stream", "buffered")  # buffered : témoin diagnostique, résultat complet en mémoire
 READ_PAGE = 100  # racines par page
@@ -1278,6 +1306,8 @@ LOAD_BATCH_EVENTS = frozenset({"error", "result", "measure"})
 LOAD_FINAL_EVENTS = frozenset({"measure", "db_state"})
 LOAD_QUERY_EVENTS = frozenset({"error", "read", "measure"})
 LOAD_RUN_EVENTS = frozenset({"measure"})
+LOAD_LOT_EVENTS = frozenset({"error", "lot", "measure"})
+LOAD_WORKER_FINAL_EVENTS = frozenset({"measure", "pool", "db_state"})
 LOAD_FRAME_EVENTS = frozenset({"lifecycle"})
 ROWS_MAX = 2**63 - 1  # identifiants BIGINT
 BATCH_SIZE_MAX = 2**64 - 1  # u64 du programme
@@ -1315,8 +1345,31 @@ def check_read(kind: str, data: dict) -> None:
         raise TraceError("read : digest est fnv1a64: suivi de 16 chiffres hexadécimaux")
 
 
-# Une charge émet aussi ses durées et ses lectures ; une trace de cas les refuse toujours.
-LOAD_CHECKS = {**DATA_CHECKS, "measure": check_measure, "read": check_read}
+def check_lot(kind: str, data: dict) -> None:
+    """Lot d'un worker : issue de l'écriture et de la lecture, lignes lues, empreinte, nouveaux emprunts."""
+    exact_keys(kind, data, LOT_KEYS)
+    if data["write"] not in LOT_WRITES:
+        raise TraceError(f"lot : write parmi {', '.join(LOT_WRITES)}")
+    if data["read"] not in LOT_READS:
+        raise TraceError(f"lot : read parmi {', '.join(LOT_READS)}")
+    for key in ("rows", "recovered"):
+        if not is_int(data[key]) or data[key] < 0:
+            raise TraceError(f"lot : {key} est un entier positif ou nul")
+    if not isinstance(data["digest"], str) or not DIGEST.match(data["digest"]):
+        raise TraceError("lot : digest est fnv1a64: suivi de 16 chiffres hexadécimaux")
+
+
+def check_pool(kind: str, data: dict) -> None:
+    """État du pool d'un worker après la charge : taille, sessions ouvertes et inactives, lots simultanés,
+    sessions ouvertes par le pilote."""
+    exact_keys(kind, data, POOL_KEYS)
+    for key in sorted(POOL_KEYS):
+        if not is_int(data[key]) or data[key] < 0:
+            raise TraceError(f"pool : {key} est un entier positif ou nul")
+
+
+# Une charge émet aussi ses durées, ses lectures, ses lots et son pool ; une trace de cas les refuse toujours.
+LOAD_CHECKS = {**DATA_CHECKS, "measure": check_measure, "read": check_read, "lot": check_lot, "pool": check_pool}
 
 
 def fnv1a(value: int, data: bytes) -> int:
@@ -1326,8 +1379,16 @@ def fnv1a(value: int, data: bytes) -> int:
     return value
 
 
-def writes_expectation(rows: int, batch_size: int, incomplete: int | None, engine: str) -> tuple[list[dict], dict]:
+def growth_label(key: int, payload: int) -> str:
+    """Libellé d'une entrée de growth : record-<id>; répété puis tronqué à payload octets (ASCII)."""
+    unit = f"record-{key};"
+    return (unit * (payload // len(unit) + 1))[:payload]
+
+
+def writes_expectation(rows: int, batch_size: int, incomplete: int | None, engine: str,
+                       payload: int | None = None) -> tuple[list[dict], dict]:
     """Attente du scénario writes, calculée sans le programme : résultat et erreur de chaque paquet, état final.
+    Avec payload (growth), chaque entrée porte growth_label sur la table growth, sans paquet incomplet.
 
     Contrat de commit : une transaction par paquet ; le paquet incomplet est annulé en entier.
     """
@@ -1345,9 +1406,52 @@ def writes_expectation(rows: int, batch_size: int, incomplete: int | None, engin
     for key in range(1, rows + 1):
         if key in skipped:
             continue
-        digest = fnv1a(digest, f"{key}\trecord-{key}\n".encode("utf-8"))
+        label = f"record-{key}" if payload is None else growth_label(key, payload)
+        digest = fnv1a(digest, f"{key}\t{label}\n".encode("utf-8"))
         count, first, last = count + 1, first or key, key
-    state = {"record": {"rows": count, "min_id": first, "max_id": last, "digest": f"fnv1a64:{digest:016x}"}}
+    table = "record" if payload is None else "growth"
+    state = {table: {"rows": count, "min_id": first, "max_id": last, "digest": f"fnv1a64:{digest:016x}"}}
+    return steps, state
+
+
+def worker_lot(n: int, keys: int, corpus: int, faults: bool) -> tuple[tuple[int, int], bool, int, bool]:
+    """Plan du lot n (dès 1), comme Worker::lot : clés écrites (triées), violation, début de tranche, abandon."""
+    first = (n - 1) % keys + 1
+    second = ((n - 1) * 7 + 3) % keys + 1
+    if second == first:
+        second = first % keys + 1
+    violation = faults and n % WORKER_VIOLATION_EVERY == 0
+    after = ((n - 1) * WORKER_STRIDE) % (corpus - WORKER_SLICE + 1)
+    abandon = faults and n % WORKER_ABANDON_EVERY == 0
+    return (min(first, second), max(first, second)), violation, after, abandon
+
+
+def worker_expectation(requests: int, keys: int, corpus: int, faults: bool,
+                       engine: str) -> tuple[list[dict], dict]:
+    """Attente des scénarios worker (faults) et slow-consumer, calculée sans le programme (crates/load/README.md).
+
+    Lot n : écriture validée, ou annulée avec l'erreur de clé primaire tous les 20 lots ; lecture de 20 lignes
+    item-<id> du corpus après ((n-1)×37) mod (corpus-19), arrêtée après 5 tous les 25 lots ; un nouvel emprunt par
+    échec. État final : chaque clé de slot compte les lots validés qui l'ont écrite.
+    """
+    field, code = DUPLICATE_CODE[engine]
+    hits = [0] * keys
+    steps = []
+    for n in range(1, requests + 1):
+        pair, violation, after, abandon = worker_lot(n, keys, corpus, faults)
+        if not violation:
+            for key in pair:
+                hits[key - 1] += 1
+        digest, rows = FNV_OFFSET, WORKER_ABANDON_AFTER if abandon else WORKER_SLICE
+        for key in range(after + 1, after + rows + 1):
+            digest = fnv1a(digest, f"{key}\titem-{key}\n".encode("utf-8"))
+        lot = {"write": "rolled_back" if violation else "committed", "read": "abandoned" if abandon else "complete",
+               "rows": rows, "digest": f"fnv1a64:{digest:016x}", "recovered": int(violation) + int(abandon)}
+        steps.append({"error": {**DUPLICATE_ERROR, field: code} if violation else None, "lot": lot})
+    digest = FNV_OFFSET
+    for key, count in enumerate(hits, start=1):
+        digest = fnv1a(digest, f"{key}\t{count}\n".encode("utf-8"))
+    state = {"slot": {"rows": keys, "hits": sum(hits), "digest": f"fnv1a64:{digest:016x}"}}
     return steps, state
 
 
@@ -1385,10 +1489,29 @@ def reads_expectation(roots: int, fanout: int, chunk: int, mode: str, engine: st
             read("join", join, 1, children)]
 
 
+class Rule:
+    """Attente jugée par un prédicat et non par égalité, pour une valeur qui varie d'un lancement à l'autre ;
+    description tient lieu d'attendu dans les écarts."""
+
+    def __init__(self, description: str, holds: Callable[[Any], bool]) -> None:
+        self.description, self.holds = description, holds
+
+
+def pool_rule(size: int) -> Rule:
+    """Pool d'un worker après la charge : sa taille, toutes ses sessions rendues, ni sessions ni lots simultanés
+    au-delà de sa taille, aucune session remplacée (le pilote n'en a pas ouvert plus que le pool n'en garde).
+    open et peak varient d'un lancement à l'autre."""
+    def holds(pool: Any) -> bool:
+        return (isinstance(pool, dict) and all(is_int(pool.get(key)) for key in POOL_KEYS) and pool["size"] == size
+                and pool["idle"] == pool["open"] == pool["opened"] and 1 <= pool["open"] <= size
+                and 1 <= pool["peak"] <= size)
+    return Rule(f"size {size}, idle = open = opened, open et peak de 1 à {size}", holds)
+
+
 class LoadExpectation:
     """Attente d'une charge pour compare_load.
 
-    steps : par étape, son libellé et ses contrôles (type, attendu ou None pour « absent »), sous
+    steps : par étape, son libellé et ses contrôles (type, attendu, None pour « absent », ou Rule), sous
     <prefix>/<libellé>/<type> ; step_events : types admis à une étape. final_checks : contrôles (chemin, type,
     attendu) de l'étape qui suit la dernière ; final_events : types admis à cette étape, dont les inattendus
     sont relevés sous <final>/<type>.
@@ -1412,12 +1535,22 @@ class LoadExpectation:
         return cls("/queries", [(read["query"], [("error", None), ("read", read)]) for read in reads],
                    LOAD_QUERY_EVENTS, "/run", [], LOAD_RUN_EVENTS)
 
+    @classmethod
+    def worker(cls, steps: list[dict], state: dict, size: int) -> LoadExpectation:
+        """Lots sous /lots/<i> (lot i+1) ; à l'étape finale, l'état de slot sous /state et le pool sous /pool."""
+        return cls("/lots", [(str(index), [("error", step["error"]), ("lot", step["lot"])])
+                             for index, step in enumerate(steps)], LOAD_LOT_EVENTS,
+                   "/run", [("/state", "db_state", {"state": state}), ("/pool", "pool", pool_rule(size))],
+                   LOAD_WORKER_FINAL_EVENTS)
+
 
 def compare_load(expectation: LoadExpectation, events: Iterable[dict], secrets: list[str]) -> dict:
     """Compare une trace de charge à son attente. Chaque contrôle porte un chemin : /batches/<i>/error,
-    /batches/<i>/result, /state pour writes ; /queries/<nom>/error, /queries/<nom>/read pour reads. Tout autre
-    événement est inattendu : hors des types admis à son étape (LOAD_BATCH_EVENTS, LOAD_FINAL_EVENTS,
-    LOAD_QUERY_EVENTS, LOAD_RUN_EVENTS, lifecycle seul en setup et cleanup), il est relevé une fois par étape et
+    /batches/<i>/result, /state pour writes et growth ; /queries/<nom>/error, /queries/<nom>/read pour reads ;
+    /lots/<i>/error, /lots/<i>/lot, /state, /pool pour worker et slow-consumer. Tout autre événement est
+    inattendu : hors des types admis à son étape (LOAD_BATCH_EVENTS, LOAD_FINAL_EVENTS, LOAD_QUERY_EVENTS,
+    LOAD_RUN_EVENTS, LOAD_LOT_EVENTS, LOAD_WORKER_FINAL_EVENTS, lifecycle seul en setup et cleanup), il est
+    relevé une fois par étape et
     par type sous /setup/<type>, <étape>/<type> ou /cleanup/<type> ; une étape au-delà de l'étape finale l'est
     sous /steps/<n>. Les écarts suivent l'ordre de la trace : le setup en tête, le cleanup en fin. Les mesures
     ne sont pas jugées."""
@@ -1430,7 +1563,12 @@ def compare_load(expectation: LoadExpectation, events: Iterable[dict], secrets: 
             frames[event["phase"]].setdefault(event["event"], []).append(event["data"])
 
     def excerpt(value: Any) -> str | None:
+        if isinstance(value, Rule):
+            return bound(value.description, secrets)
         return None if value is None else bound(json.dumps(value, ensure_ascii=False), secrets)
+
+    def holds(expected: Any, value: Any) -> bool:
+        return expected.holds(value) if isinstance(expected, Rule) else canonical_equal(value, expected)
 
     checked, differences = 0, []
 
@@ -1443,7 +1581,7 @@ def compare_load(expectation: LoadExpectation, events: Iterable[dict], secrets: 
             status, seen = "unexpected", values[0]
         elif not values:
             status, seen = "missing", None
-        elif len(values) > 1 or not canonical_equal(values[0], expected):
+        elif len(values) > 1 or not holds(expected, values[0]):
             status, seen = "mismatch", values if len(values) > 1 else values[0]
         else:
             return
@@ -1480,25 +1618,39 @@ def compare_load(expectation: LoadExpectation, events: Iterable[dict], secrets: 
 
 
 def load_measures(events: Iterable[dict], scenario: str) -> dict:
-    """Durées relevées par le programme, reportées sans jugement (X1.4 les exploite) : pour writes, la charge
-    et le résumé des paquets ; pour reads, la charge et chaque lecture, par nom. Une mesure hors de la phase run
+    """Durées relevées par le programme, reportées sans jugement (X1.4 les exploite) : pour writes et growth, la
+    charge et le résumé des paquets ; pour reads, la charge et chaque lecture, par nom ; pour worker et
+    slow-consumer, la charge, le résumé des durées et des retards des lots, et le dernier état du pool. Une mesure hors de la phase run
     n'est pas reportée : compare_load la relève déjà comme inattendue."""
-    batch, queries, run_us = [], {}, None
+    batch, lots, lags, queries, run_us, pool = [], [], [], {}, None, None
     for event in events:
-        if event["event"] != "measure" or event["phase"] != "run":
+        if event["phase"] != "run":
+            continue
+        if event["event"] == "pool":
+            pool = event["data"]
+        if event["event"] != "measure":
             continue
         scope, elapsed = event["data"]["scope"], event["data"]["elapsed_us"]
         if scope == "run":
             run_us = elapsed
         elif scope == "batch":
             batch.append(elapsed)
+        elif scope == "lot":
+            lots.append(elapsed)
+        elif scope == "lag":
+            lags.append(elapsed)
         elif scope == "query":
             step = event["step"]
             queries[READ_QUERIES[step] if step < len(READ_QUERIES) else str(step)] = elapsed
+
+    def summary(values: list[int]) -> dict | None:
+        return {"min": min(values), "median": statistics.median_low(values), "max": max(values)} if values else None
+
     if scenario == "reads":
         return {"run_us": run_us, "queries_us": queries}
-    summary = {"min": min(batch), "median": statistics.median_low(batch), "max": max(batch)} if batch else None
-    return {"run_us": run_us, "batches": len(batch), "batch_us": summary}
+    if scenario in WORKER_SCENARIOS:
+        return {"run_us": run_us, "lots": len(lots), "lot_us": summary(lots), "lag_us": summary(lags), "pool": pool}
+    return {"run_us": run_us, "batches": len(batch), "batch_us": summary(batch)}
 
 
 def load(args: argparse.Namespace) -> int:
@@ -1525,20 +1677,29 @@ def load(args: argparse.Namespace) -> int:
                     "lancer l'exécutable directement", EXIT_USAGE)
 
     case_id = LOAD_CASES[args.scenario]
-    argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario]
-    if args.scenario == "writes":
-        argv += ["--rows", str(args.rows), "--batch-size", str(args.batch_size)]
-        if args.incomplete_batch is not None:
-            argv += ["--incomplete-batch", str(args.incomplete_batch)]
-        parameters = {"rows": args.rows, "batch_size": args.batch_size, "incomplete_batch": args.incomplete_batch}
-        steps, state = writes_expectation(args.rows, args.batch_size, args.incomplete_batch, args.engine)
+    parameters = {name: getattr(args, name) for name in LOAD_OPTIONS[args.scenario]}
+    if args.scenario == "reads":
+        parameters["mode"] = parameters["mode"] or "stream"
+    argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario,
+            *(arg for name, value in parameters.items() if value is not None
+              for arg in (f"--{name.replace('_', '-')}", str(value)))]
+    expected: dict
+    if args.scenario in ("writes", "growth"):
+        steps, state = writes_expectation(args.rows, args.batch_size, args.incomplete_batch, args.engine,
+                                          args.payload)
         expectation, expected = LoadExpectation.writes(steps, state), {"expected_state": state}
-    else:
-        mode = args.mode or "stream"
-        argv += ["--roots", str(args.roots), "--fanout", str(args.fanout), "--chunk", str(args.chunk), "--mode", mode]
-        parameters = {"roots": args.roots, "fanout": args.fanout, "chunk": args.chunk, "mode": mode}
-        reads = reads_expectation(args.roots, args.fanout, args.chunk, mode, args.engine)
+    elif args.scenario == "reads":
+        reads = reads_expectation(args.roots, args.fanout, args.chunk, parameters["mode"], args.engine)
         expectation, expected = LoadExpectation.reads(reads), {"expected_reads": reads}
+    else:
+        faults = args.scenario == "worker"
+        lots, state = worker_expectation(args.requests, args.keys, args.corpus, faults, args.engine)
+        violations = sum(lot["lot"]["write"] == "rolled_back" for lot in lots)
+        abandons = sum(lot["lot"]["read"] == "abandoned" for lot in lots)
+        expectation = LoadExpectation.worker(lots, state, args.concurrency)
+        expected = {"expected_state": state,
+                    "expected_faults": {"violations": violations, "abandons": abandons,
+                                        "recovered": violations + abandons}}
     # Résultat complet gardé en mémoire : témoin diagnostique, jamais présenté comme un flux.
     diagnostic = parameters.get("mode") == "buffered"
     report: dict = {
@@ -1595,27 +1756,38 @@ def load(args: argparse.Namespace) -> int:
 
 
 def load_parameters_problem(args: argparse.Namespace) -> str | None:
-    """Options du scénario : celles de l'autre sont refusées, les siennes bornées comme le programme les borne
-    (identifiants BIGINT, paquets en u64)."""
-    other = next(name for name in LOAD_OPTIONS if name != args.scenario)
-    foreign = [name for name in LOAD_OPTIONS[other] if getattr(args, name) is not None]
+    """Options du scénario : celles des autres sont refusées, les siennes exigées (sauf --incomplete-batch et
+    --mode) et bornées comme le programme les borne (identifiants BIGINT, paquets en u64, worker.rs)."""
+    own = LOAD_OPTIONS[args.scenario]
+    foreign = [name for name in ALL_LOAD_OPTIONS if name not in own and getattr(args, name) is not None]
     if foreign:
         return f"--{foreign[0].replace('_', '-')} n'appartient pas au scénario {args.scenario}"
-    if args.scenario == "writes":
-        if args.rows is None or args.batch_size is None:
-            return "le scénario writes exige --rows et --batch-size"
+    required = [name for name in own if name not in ("incomplete_batch", "mode")]
+    if any(getattr(args, name) is None for name in required):
+        flags = [f"--{name.replace('_', '-')}" for name in required]
+        return f"le scénario {args.scenario} exige {', '.join(flags[:-1])} et {flags[-1]}"
+    if args.scenario in ("writes", "growth"):
         if not 1 <= args.rows <= ROWS_MAX or not 1 <= args.batch_size <= BATCH_SIZE_MAX:
             return f"--rows va de 1 à {ROWS_MAX} (identifiants BIGINT), --batch-size de 1 à {BATCH_SIZE_MAX}"
         batches = -(-args.rows // args.batch_size)
         if args.incomplete_batch is not None and not 0 <= args.incomplete_batch < batches:
             return f"--incomplete-batch : indice de paquet de 0 à {batches - 1}"
+        if args.payload is not None and not 1 <= args.payload <= PAYLOAD_MAX:
+            return f"--payload va de 1 à {PAYLOAD_MAX} octets"
         return None
-    if args.roots is None or args.fanout is None or args.chunk is None:
-        return "le scénario reads exige --roots, --fanout et --chunk"
-    if (not 1 <= args.roots <= ROWS_MAX or args.fanout < 1 or args.roots * args.fanout > ROWS_MAX
-            or not 1 <= args.chunk <= ROWS_MAX):
-        return (f"--roots, --fanout et --chunk valent au moins 1 ; --roots × --fanout et --chunk au plus {ROWS_MAX} "
-                "(identifiants BIGINT)")
+    if args.scenario == "reads":
+        if (not 1 <= args.roots <= ROWS_MAX or args.fanout < 1 or args.roots * args.fanout > ROWS_MAX
+                or not 1 <= args.chunk <= ROWS_MAX):
+            return (f"--roots, --fanout et --chunk valent au moins 1 ; --roots × --fanout et --chunk au plus "
+                    f"{ROWS_MAX} (identifiants BIGINT)")
+        return None
+    bounds = {"requests": (1, WORKER_COUNT_MAX), "concurrency": (1, WORKER_CONCURRENCY_MAX),
+              "rate": (1, WORKER_COUNT_MAX), "keys": (2, WORKER_COUNT_MAX), "corpus": (WORKER_SLICE, WORKER_COUNT_MAX),
+              "consumer_delay_us": (1, WORKER_DELAY_MAX_US)}
+    for name in own:
+        low, high = bounds[name]
+        if not low <= getattr(args, name) <= high:
+            return f"--{name.replace('_', '-')} : entre {low} et {high}, lu {getattr(args, name)}"
     return None
 
 
@@ -1657,8 +1829,10 @@ def build_parser() -> argparse.ArgumentParser:
     charge = commands.add_parser("load", help="exécute une charge et vérifie ce qu'elle observe (X1.3)")
     charge.add_argument("--engine", required=True, choices=ENGINES)
     charge.add_argument("--scenario", required=True, choices=sorted(LOAD_CASES))
-    charge.add_argument("--rows", type=int, help="writes : nombre d'entrées (identifiants 1 à n)")
-    charge.add_argument("--batch-size", type=int, help="writes : entrées par paquet, une transaction chacun")
+    charge.add_argument("--rows", type=int, help="writes, growth : nombre d'entrées (identifiants 1 à n)")
+    charge.add_argument("--batch-size", type=int, help="writes, growth : entrées par paquet, une transaction chacun")
+    charge.add_argument("--payload", type=int,
+                        help=f"growth : octets de charge utile par entrée, de 1 à {PAYLOAD_MAX}")
     charge.add_argument("--incomplete-batch", type=int,
                         help="writes : indice (dès 0) du paquet qui reçoit la faute injectée et doit être annulé")
     charge.add_argument("--roots", type=int, help="reads : nombre de racines (identifiants 1 à n)")
@@ -1666,6 +1840,16 @@ def build_parser() -> argparse.ArgumentParser:
     charge.add_argument("--chunk", type=int, help="reads : racines par paquet de l'export incrémental")
     charge.add_argument("--mode", choices=READ_MODES,
                         help="reads : stream (défaut), ou buffered, témoin diagnostique à résultats complets")
+    charge.add_argument("--requests", type=int, help="worker, slow-consumer : nombre de lots")
+    charge.add_argument("--concurrency", type=int,
+                        help=f"worker, slow-consumer : lots simultanés et taille du pool, au plus "
+                             f"{WORKER_CONCURRENCY_MAX}")
+    charge.add_argument("--rate", type=int, help="worker, slow-consumer : lots lancés par seconde (débit fixé)")
+    charge.add_argument("--keys", type=int, help="worker, slow-consumer : clés de slot, au moins 2")
+    charge.add_argument("--corpus", type=int,
+                        help=f"worker, slow-consumer : lignes du corpus lu, au moins {WORKER_SLICE}")
+    charge.add_argument("--consumer-delay-us", type=int,
+                        help="slow-consumer : attente par ligne lue, en microsecondes")
     charge.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
     charge.add_argument("--program", default=LOAD_PROGRAM,
                         help=f"exécutable du programme de charge (défaut : {LOAD_PROGRAM})")

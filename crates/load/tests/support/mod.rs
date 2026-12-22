@@ -172,7 +172,7 @@ pub fn reads_ok(
     load_ok(engine, &args, READS_CASE, env)
 }
 
-fn load_ok(engine: &str, args: &[String], case: &str, env: &[(&str, Option<&str>)]) -> Run {
+pub fn load_ok(engine: &str, args: &[String], case: &str, env: &[(&str, Option<&str>)]) -> Run {
     let tmp = Scratch::new("load");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let run = run(&args, tmp.path(), env);
@@ -466,4 +466,284 @@ pub fn reads_with_neutral_markers(events: &[Json]) -> Vec<Json> {
             data
         })
         .collect()
+}
+
+pub const WORKER_CASE: &str = "load.worker";
+pub const SLOW_CASE: &str = "load.slow-consumer";
+pub const GROWTH_CASE: &str = "load.growth";
+/// Lignes lues par un lot complet, recopiées de `crates/load/README.md` : plus que la
+/// file de 32 lignes du pilote SQLite, pour que le lecteur lent retienne le moteur.
+pub const SLICE: u64 = 64;
+
+/// Charge d'un worker : lots, concurrence, débit, clés, corpus, et délai par ligne du
+/// consommateur lent (`None` : scénario `worker`, avec ses fautes).
+#[derive(Debug, Clone, Copy)]
+pub struct WorkerLoad {
+    pub requests: u64,
+    pub concurrency: u64,
+    pub rate: u64,
+    pub keys: u64,
+    pub corpus: u64,
+    pub delay_us: Option<u64>,
+}
+
+impl WorkerLoad {
+    pub fn case(&self) -> &'static str {
+        if self.delay_us.is_some() {
+            SLOW_CASE
+        } else {
+            WORKER_CASE
+        }
+    }
+
+    pub fn args(&self, engine: &str) -> Vec<String> {
+        let scenario = if self.delay_us.is_some() {
+            "slow-consumer"
+        } else {
+            "worker"
+        };
+        let mut args: Vec<String> = [
+            "--engine",
+            engine,
+            "--scenario",
+            scenario,
+            "--requests",
+            &self.requests.to_string(),
+            "--concurrency",
+            &self.concurrency.to_string(),
+            "--rate",
+            &self.rate.to_string(),
+            "--keys",
+            &self.keys.to_string(),
+            "--corpus",
+            &self.corpus.to_string(),
+        ]
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .collect();
+        if let Some(delay) = self.delay_us {
+            args.push("--consumer-delay-us".to_owned());
+            args.push(delay.to_string());
+        }
+        args
+    }
+
+    /// Clés du lot `n`, faute d'écriture, première ligne lue moins un, abandon : la règle
+    /// de `crates/load/README.md`, recopiée ici.
+    fn lot(&self, n: u64) -> ([u64; 2], bool, u64, bool) {
+        let first = (n - 1) % self.keys + 1;
+        let mut second = ((n - 1) * 7 + 3) % self.keys + 1;
+        if second == first {
+            second = first % self.keys + 1;
+        }
+        let faults = self.delay_us.is_none();
+        (
+            [first.min(second), first.max(second)],
+            faults && n.is_multiple_of(20),
+            ((n - 1) * 37) % (self.corpus - SLICE + 1),
+            faults && n.is_multiple_of(25),
+        )
+    }
+
+    /// Événement `lot` attendu du lot `n`.
+    pub fn expected_lot(&self, n: u64) -> Json {
+        let (_, violation, after, abandon) = self.lot(n);
+        let rows = if abandon { 5 } else { SLICE };
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for id in after + 1..=after + rows {
+            for byte in format!("{id}\titem-{id}\n").bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        json!({
+            "write": if violation { "rolled_back" } else { "committed" },
+            "read": if abandon { "abandoned" } else { "complete" },
+            "rows": rows,
+            "digest": format!("fnv1a64:{hash:016x}"),
+            "recovered": u64::from(violation) + u64::from(abandon),
+        })
+    }
+
+    /// État attendu de `slot` : chaque lot validé a compté ses deux clés.
+    pub fn expected_slots(&self) -> Json {
+        let mut hits = vec![0u64; self.keys as usize];
+        for n in 1..=self.requests {
+            let (keys, violation, _, _) = self.lot(n);
+            if !violation {
+                for key in keys {
+                    hits[(key - 1) as usize] += 1;
+                }
+            }
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for (id, count) in (1u64..).zip(&hits) {
+            for byte in format!("{id}\t{count}\n").bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        json!({"slot": {
+            "rows": self.keys,
+            "hits": hits.iter().sum::<u64>(),
+            "digest": format!("fnv1a64:{hash:016x}"),
+        }})
+    }
+
+    /// Lance la charge et vérifie code 0, trace bien formée, base supprimée.
+    pub fn run_ok(&self, engine: &str, env: &[(&str, Option<&str>)]) -> Run {
+        load_ok(engine, &self.args(engine), self.case(), env)
+    }
+
+    /// Vérifie la trace d'une charge réussie : par lot, l'erreur attendue sur l'écriture
+    /// fautive, son événement `lot`, sa durée et son retard ; puis la durée de la charge,
+    /// le pool (toutes ses sessions rendues, jamais plus que sa taille, aucune remplacée)
+    /// et l'état de `slot`. Rend l'événement `pool`.
+    pub fn check(&self, events: &[Json], code: (&str, &str)) -> Json {
+        for n in 1..=self.requests {
+            let step = n - 1;
+            let (_, violation, _, _) = self.lot(n);
+            let errors = at(events, step, "error");
+            if violation {
+                assert_eq!(
+                    errors,
+                    vec![json!({
+                        "category": "constraint_violation",
+                        "phase": "execute",
+                        "constraint": "unique",
+                        "transient": false,
+                        code.0: code.1,
+                    })],
+                    "lot {n}"
+                );
+            } else {
+                assert!(errors.is_empty(), "lot {n} : {errors:?}");
+            }
+            assert_eq!(
+                at(events, step, "lot"),
+                vec![self.expected_lot(n)],
+                "lot {n}"
+            );
+            let measures = at(events, step, "measure");
+            let scopes: Vec<_> = measures.iter().map(|m| m["scope"].clone()).collect();
+            assert_eq!(
+                scopes,
+                [json!("lot"), json!("lag")],
+                "lot {n} : {measures:?}"
+            );
+            assert!(
+                measures.iter().all(|m| m["elapsed_us"].is_u64()),
+                "{measures:?}"
+            );
+        }
+        let last = self.requests;
+        let measures = at(events, last, "measure");
+        assert_eq!(measures.len(), 1, "{measures:?}");
+        assert_eq!(measures[0]["scope"], json!("run"));
+        let pools = at(events, last, "pool");
+        assert_eq!(pools.len(), 1, "{pools:?}");
+        let pool = pools[0].clone();
+        let field = |name: &str| pool[name].as_u64().expect("entier");
+        assert_eq!(field("size"), self.concurrency, "{pool}");
+        assert_eq!(field("idle"), field("open"), "session non rendue : {pool}");
+        assert!((1..=self.concurrency).contains(&field("open")), "{pool}");
+        assert!((1..=self.concurrency).contains(&field("peak")), "{pool}");
+        assert_eq!(field("opened"), field("open"), "session remplacée : {pool}");
+        assert_eq!(
+            at(events, last, "db_state"),
+            vec![json!({"state": self.expected_slots()})]
+        );
+        let last_step = events.iter().filter_map(|e| e["step"].as_u64()).max();
+        assert_eq!(last_step, Some(last), "aucune étape après l'état final");
+        let kinds = ["lifecycle", "error", "lot", "measure", "pool", "db_state"];
+        for event in events {
+            assert!(
+                kinds.contains(&event["event"].as_str().unwrap_or("")),
+                "{event}"
+            );
+        }
+        pool
+    }
+}
+
+/// La trace sans ses mesures ni l'état du pool, qui varient d'un lancement à l'autre.
+pub fn without_measures_and_pool(events: &[Json]) -> Vec<Json> {
+    without_measures(events)
+        .into_iter()
+        .filter(|e| e["event"] != json!("pool"))
+        .collect()
+}
+
+/// Arguments du scénario `growth`.
+pub fn growth_args(engine: &str, rows: u64, batch: u64, payload: u64) -> Vec<String> {
+    [
+        "--engine",
+        engine,
+        "--scenario",
+        "growth",
+        "--rows",
+        &rows.to_string(),
+        "--batch-size",
+        &batch.to_string(),
+        "--payload",
+        &payload.to_string(),
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect()
+}
+
+/// Lance le scénario `growth` avec les contrôles de [`writes_ok`].
+pub fn growth_ok(
+    engine: &str,
+    rows: u64,
+    batch: u64,
+    payload: u64,
+    env: &[(&str, Option<&str>)],
+) -> Run {
+    load_ok(
+        engine,
+        &growth_args(engine, rows, batch, payload),
+        GROWTH_CASE,
+        env,
+    )
+}
+
+/// État final attendu de `growth` : chaque entrée porte `record-<id>;` répété sur
+/// `payload` octets.
+pub fn expected_growth(rows: u64, payload: u64) -> Json {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for id in 1..=rows {
+        let unit = format!("record-{id};");
+        let text: String = unit.chars().cycle().take(payload as usize).collect();
+        for byte in format!("{id}\t{text}\n").bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    json!({"growth": {
+        "rows": rows,
+        "min_id": 1,
+        "max_id": rows,
+        "digest": format!("fnv1a64:{hash:016x}"),
+    }})
+}
+
+/// Vérifie la trace d'un scénario `growth` : chaque paquet validé, puis l'état final.
+pub fn check_growth(events: &[Json], rows: u64, batch: u64, payload: u64) {
+    let batches = rows.div_ceil(batch);
+    for index in 0..batches {
+        let size = ((index + 1) * batch).min(rows) - index * batch;
+        assert_eq!(
+            at(events, index, "result"),
+            vec![json!({"affected": size, "commit_outcome": "committed"})],
+            "paquet {index}"
+        );
+        assert!(at(events, index, "error").is_empty(), "paquet {index}");
+        assert_eq!(at(events, index, "measure").len(), 1, "paquet {index}");
+    }
+    assert_eq!(
+        at(events, batches, "db_state"),
+        vec![json!({"state": expected_growth(rows, payload)})]
+    );
 }

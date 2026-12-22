@@ -59,6 +59,10 @@ pub trait Fresh {
 
     fn timer(&self) -> Self::Timer;
 
+    /// Sessions que `driver` a ouvertes depuis sa création : plus que le pool n'en garde
+    /// si une session a été écartée et remplacée.
+    fn opened(driver: &Self::Driver) -> usize;
+
     /// Supprime la base ; rend la raison d'un échec.
     fn remove(&mut self, rt: &Runtime) -> Result<(), String>;
 }
@@ -138,6 +142,10 @@ impl Fresh for SqliteFile {
 
     fn timer(&self) -> Self::Timer {
         doctrust_driver_sqlite::TokioTimer
+    }
+
+    fn opened(driver: &SqliteDriver) -> usize {
+        driver.opened()
     }
 
     fn remove(&mut self, _rt: &Runtime) -> Result<(), String> {
@@ -223,6 +231,10 @@ impl Fresh for PostgresSchema {
 
     fn timer(&self) -> Self::Timer {
         doctrust_driver_postgres::TokioTimer
+    }
+
+    fn opened(driver: &PgDriver) -> usize {
+        driver.opened()
     }
 
     fn remove(&mut self, rt: &Runtime) -> Result<(), String> {

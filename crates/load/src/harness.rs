@@ -20,7 +20,7 @@ pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Charge exécutée sur une base fraîche.
 pub trait Load {
     /// Identifiant de la charge dans les événements (`case`).
-    const CASE: &'static str;
+    fn case(&self) -> &'static str;
 
     /// Initialise la base, exécute la section mesurée et vérifie le résultat ; les
     /// événements de setup et de run vont sur `emitter`.
@@ -55,7 +55,7 @@ pub fn run<L: Load, W: Write>(engine: Engine, load: &L, out: W) -> Result<(), Fa
         .build()
         .map_err(|e| Failure::Environment(format!("environnement Tokio : {e}")))?;
     let platform = engine.platform();
-    let mut emitter = Emitter::new(L::CASE, out);
+    let mut emitter = Emitter::new(load.case(), out);
     emitter.emit(Phase::Setup, "lifecycle", json!({"status": "start"}))?;
     let outcome = match url {
         None => match SqliteFile::create() {
@@ -140,6 +140,10 @@ mod tests {
             doctrust_driver_sqlite::TokioTimer
         }
 
+        fn opened(driver: &Self::Driver) -> usize {
+            <SqliteFile as Fresh>::opened(driver)
+        }
+
         fn remove(&mut self, rt: &Runtime) -> Result<(), String> {
             self.removals.set(self.removals.get() + 1);
             if let Some(file) = self.file.as_mut() {
@@ -171,7 +175,7 @@ mod tests {
     #[test]
     fn the_base_is_removed_when_its_driver_is_refused() {
         let rt = runtime();
-        let load = Writes(Plan::new(4, 2, None).expect("plan"));
+        let load = Writes::records(Plan::new(4, 2, None).expect("plan"));
         for remove_fails in [false, true] {
             let removals = Rc::new(Cell::new(0));
             let fresh = Faulty {
@@ -179,7 +183,7 @@ mod tests {
                 remove_fails,
                 removals: Rc::clone(&removals),
             };
-            let mut emitter = Emitter::new(Writes::CASE, Vec::new());
+            let mut emitter = Emitter::new(load.case(), Vec::new());
             let outcome = execute(&rt, Platform::Sqlite, &load, fresh, &mut emitter);
             // Le refus du pilote l'emporte sur l'échec de la suppression.
             assert!(
@@ -199,14 +203,14 @@ mod tests {
     #[test]
     fn a_failed_removal_stops_a_conforming_load() {
         let rt = runtime();
-        let load = Writes(Plan::new(4, 2, None).expect("plan"));
+        let load = Writes::records(Plan::new(4, 2, None).expect("plan"));
         let removals = Rc::new(Cell::new(0));
         let fresh = Faulty {
             file: Some(SqliteFile::create().expect("fichier")),
             remove_fails: true,
             removals: Rc::clone(&removals),
         };
-        let mut emitter = Emitter::new(Writes::CASE, Vec::new());
+        let mut emitter = Emitter::new(load.case(), Vec::new());
         let outcome = execute(&rt, Platform::Sqlite, &load, fresh, &mut emitter);
         assert!(
             matches!(&outcome, Err(Failure::Stopped(reason)) if reason.starts_with("nettoyage")),

@@ -22,6 +22,13 @@ pub fn label(id: u64) -> String {
     format!("record-{id}")
 }
 
+/// Charge utile de l'entrée `id` du scénario `growth` : `record-<id>;` répété jusqu'à
+/// `size` octets ASCII, le dernier motif tronqué.
+pub fn payload(id: u64, size: usize) -> String {
+    let unit = format!("record-{id};");
+    unit.repeat(size.div_ceil(unit.len()))[..size].to_owned()
+}
+
 /// Ajoute `bytes` à l'empreinte FNV-1a 64 bits `hash`.
 pub fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
     for byte in bytes {
@@ -89,8 +96,14 @@ impl Plan {
         (1..=self.rows).filter(move |id| !skipped.as_ref().is_some_and(|ids| ids.contains(id)))
     }
 
-    /// État final attendu.
+    /// État final attendu, libellés `record-<id>`.
+    #[cfg(test)]
     pub fn expected(&self) -> State {
+        self.expected_by(label)
+    }
+
+    /// État final attendu, chaque entrée portant le libellé `label(id)`.
+    pub fn expected_by(&self, label: impl Fn(u64) -> String) -> State {
         let mut state = State::default();
         for id in self.kept() {
             state.push(id, &label(id));
@@ -205,6 +218,21 @@ mod tests {
             Plan::new(2_000, 500, None).expect("plan").kept().count(),
             2_000
         );
+    }
+
+    #[test]
+    fn a_payload_repeats_its_label_to_its_size() {
+        assert_eq!(payload(7, 1), "r");
+        assert_eq!(payload(7, 9), "record-7;");
+        assert_eq!(payload(7, 20), "record-7;record-7;re");
+        assert_eq!(payload(12, 1_024).len(), 1_024);
+        let plan = Plan::new(3, 2, None).expect("plan");
+        let mut state = State::default();
+        for id in 1..=3 {
+            state.push(id, &payload(id, 5));
+        }
+        assert_eq!(plan.expected_by(|id| payload(id, 5)), state);
+        assert_ne!(plan.expected(), state);
     }
 
     #[test]
