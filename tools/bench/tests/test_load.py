@@ -46,7 +46,19 @@ class LoadTest(unittest.TestCase):
                 f"--program-arg={FAKE}", f"--program-arg={variant}"]
         if incomplete is not None:
             argv += ["--incomplete-batch", str(incomplete)]
-        argv += list(extra)
+        return self.invoke(argv + list(extra), pg_url)
+
+    def launch_reads(self, variant: str, *extra: str, engine: str = "sqlite", roots: int = 250, fanout: int = 3,
+                     chunk: int = 100, mode: str | None = None, pg_url: str | None = PG_URL) -> tuple[int, str]:
+        """Lance run.py load --scenario reads en processus, comme launch."""
+        argv = ["load", "--engine", engine, "--scenario", "reads", "--roots", str(roots), "--fanout", str(fanout),
+                "--chunk", str(chunk), "--out", str(self.out), "--program", sys.executable,
+                f"--program-arg={FAKE}", f"--program-arg={variant}"]
+        if mode is not None:
+            argv += ["--mode", mode]
+        return self.invoke(argv + list(extra), pg_url)
+
+    def invoke(self, argv: list[str], pg_url: str | None) -> tuple[int, str]:
         err, out = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             if pg_url is None:
@@ -60,8 +72,8 @@ class LoadTest(unittest.TestCase):
     def report(self) -> dict:
         return json.loads((self.out / "report.json").read_text(encoding="utf-8"))
 
-    def program_stderr(self) -> list[str]:
-        return (self.out / "stderr" / "load.writes.log").read_text(encoding="utf-8").splitlines()
+    def program_stderr(self, case: str = "load.writes") -> list[str]:
+        return (self.out / "stderr" / f"{case}.log").read_text(encoding="utf-8").splitlines()
 
     def program_temp(self) -> pathlib.Path:
         """Dossier temporaire reçu par le programme : TMPDIR, TMP et TEMP le désignent tous trois."""
@@ -203,13 +215,150 @@ class LoadTest(unittest.TestCase):
         self.assertEqual((report["status"], report["run"]["trace"]), ("abnormal", "invalid"))
         self.assertIn("elapsed_us", report["run"]["problem"]["reason"])
 
-    def test_contract_traces_still_refuse_measures(self) -> None:
+    def test_contract_traces_still_refuse_measures_and_reads(self) -> None:
         checker = run.TraceChecker("dbal.a.b", [])
         checker.check(b'{"v": 1, "case": "dbal.a.b", "phase": "setup", "event": "lifecycle", '
                       b'"data": {"status": "start"}}')
         with self.assertRaises(run.TraceError):
             checker.check(b'{"v": 1, "case": "dbal.a.b", "phase": "run", "step": 0, "event": "measure", '
                           b'"data": {"scope": "batch", "elapsed_us": 1}}')
+        read = run.reads_expectation(1, 1, 1, "stream", "sqlite")[0]
+        line = json.dumps({"v": 1, "case": "dbal.a.b", "phase": "run", "step": 0, "event": "read", "data": read})
+        with self.assertRaises(run.TraceError):
+            checker.check(line.encode("utf-8"))
+
+    # --- scénario reads ------------------------------------------------------
+
+    def test_conforming_reads_exit_zero_with_their_report(self) -> None:
+        code, err = self.launch_reads("ok")
+        self.assertEqual(code, 0, err)
+        report = self.report()
+        self.assertEqual((report["status"], report["scenario"]), ("conforming", "reads"))
+        self.assertEqual(report["parameters"], {"roots": 250, "fanout": 3, "chunk": 100, "mode": "stream"})
+        self.assertIs(report["diagnostic"], False)
+        self.assertNotIn("expected_state", report)
+        self.assertEqual([read["query"] for read in report["expected_reads"]], ["page", "export", "join"])
+        comparison = report["comparison"]
+        # Trois lectures (lecture et absence d'erreur), rien à l'étape finale.
+        self.assertEqual((comparison["checked"], comparison["diverging"]), (6, 0))
+        self.assertIsNone(comparison["observed_state"])
+        self.assertEqual(report["measures"], {"run_us": 1000, "queries_us": {"page": 100, "export": 101, "join": 102}})
+        argv = json.loads(self.program_stderr("load.reads")[0])
+        self.assertEqual(argv, ["--engine", "sqlite", "--scenario", "reads", "--roots", "250", "--fanout", "3",
+                                "--chunk", "100", "--mode", "stream"])
+        self.assertTrue(self.stdout.startswith("conforming load.reads sqlite"), self.stdout)
+        self.assertNotIn("témoin", self.stdout)
+
+    def test_buffered_reads_are_reported_as_a_diagnostic_witness(self) -> None:
+        code, err = self.launch_reads("ok", mode="buffered", engine="postgres")
+        self.assertEqual(code, 0, err)
+        report = self.report()
+        self.assertIs(report["diagnostic"], True)
+        self.assertEqual(report["parameters"]["mode"], "buffered")
+        self.assertEqual({read["mode"] for read in report["expected_reads"]}, {"buffered"})
+        self.assertIn("témoin diagnostique", self.stdout)
+
+    def test_reads_expectation_counts_rows_bytes_and_round_trips(self) -> None:
+        page, export, join = run.reads_expectation(250, 3, 100, "stream", "postgres")
+        digest, size = run.FNV_OFFSET, 0
+        for key in range(76, 176):
+            digest = run.fnv1a(digest, f"{key}\troot-{key}\n".encode())
+            size += 8 + len(f"root-{key}")
+        self.assertEqual(page, {"query": "page", "mode": "stream",
+                                "sql": ["SELECT id, label FROM root WHERE id > $1 ORDER BY id LIMIT $2"],
+                                "round_trips": 1, "rows": 100, "bytes": size, "digest": f"fnv1a64:{digest:016x}"})
+        self.assertEqual((export["rows"], export["round_trips"]), (250, 3))
+        self.assertEqual((join["rows"], join["round_trips"]), (300, 1))
+        self.assertEqual(join["sql"], ["SELECT r.id, r.label, c.id, c.label FROM root r JOIN child c "
+                                       "ON c.root_id = r.id WHERE r.id > $1 AND r.id <= $2 ORDER BY r.id, c.id"])
+        # Paquets pleins : un dernier paquet, vide, clôt l'export ; moins de racines qu'une page.
+        self.assertEqual(run.reads_expectation(200, 1, 100, "stream", "sqlite")[1]["round_trips"], 3)
+        page, export, join = run.reads_expectation(42, 50, 500, "buffered", "sqlite")
+        self.assertEqual((page["rows"], export["round_trips"], join["rows"]), (42, 1, 2100))
+        self.assertEqual(page["sql"], ["SELECT id, label FROM root WHERE id > ? ORDER BY id LIMIT ?"])
+
+    def test_reads_divergences_are_located_by_query(self) -> None:
+        for variant, path, status in (("bad-digest", "/queries/export/read", "mismatch"),
+                                      ("no-state", "/queries/join/read", "missing"),
+                                      ("extra-error", "/queries/page/error", "unexpected"),
+                                      ("late-step", "/steps/4", "unexpected")):
+            with self.subTest(variant):
+                code, err = self.launch_reads(variant)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(self.report()["status"], "divergent")
+                self.assertEqual((self.first_diff()["path"], self.first_diff()["status"]), (path, status))
+                self.tearDown()
+                self.setUp()
+
+    def test_reads_events_outside_their_step_are_divergent_in_trace_order(self) -> None:
+        code, err = self.launch_reads("extra-events")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        differences = [(d["path"], d["status"]) for d in report["comparison"]["differences"]]
+        self.assertEqual(differences, [("/setup/db_state", "unexpected"), ("/queries/page/db_state", "unexpected"),
+                                       ("/run/result", "unexpected"), ("/cleanup/error", "unexpected")])
+        self.assertEqual(report["comparison"]["checked"], 6)
+
+    def test_a_measure_outside_the_run_is_divergent_and_left_out_of_the_measures(self) -> None:
+        code, err = self.launch_reads("setup-measure")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        differences = [(d["path"], d["status"]) for d in report["comparison"]["differences"]]
+        self.assertEqual(differences, [("/setup/measure", "unexpected")])
+        self.assertEqual(report["measures"], {"run_us": 1000, "queries_us": {"page": 100, "export": 101, "join": 102}})
+
+    def test_a_state_in_the_reads_is_divergent_and_never_reported_as_observed(self) -> None:
+        reads = run.reads_expectation(10, 1, 5, "stream", "sqlite")
+        events = [{"phase": "run", "step": index, "event": "read", "data": read} for index, read in enumerate(reads)]
+        events.append({"phase": "run", "step": len(reads), "event": "db_state", "data": {"state": {"root": {}}}})
+        comparison = run.compare_load(run.LoadExpectation.reads(reads), events, [])
+        differences = [(d["path"], d["status"]) for d in comparison["differences"]]
+        self.assertEqual(differences, [("/run/db_state", "unexpected")])
+        self.assertIsNone(comparison["observed_state"])
+
+    def test_a_value_in_the_recorded_sql_is_an_invalid_trace(self) -> None:
+        code, err = self.launch_reads("literal-sql")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        self.assertEqual((report["status"], report["run"]["trace"]), ("abnormal", "invalid"))
+        reason = report["run"]["problem"]["reason"]
+        self.assertIn("marqueurs", reason)
+        self.assertNotIn("LIMIT", reason)
+
+    def test_malformed_reads_are_refused(self) -> None:
+        good = run.reads_expectation(10, 1, 5, "stream", "postgres")[0]
+        run.check_read("read", good)
+        for change in ({"query": "scan"}, {"mode": "memory"}, {"sql": []}, {"sql": [""]}, {"sql": "SELECT 1"},
+                       {"sql": ["SELECT id FROM root WHERE label = 'x'"]}, {"sql": ["SELECT 1"]},
+                       {"round_trips": -1}, {"rows": 1.5}, {"bytes": True}, {"digest": "fnv1a64:12"},
+                       {"digest": "FNV1A64:0123456789abcdef"}):
+            with self.subTest(change):
+                with self.assertRaises(run.TraceError):
+                    run.check_read("read", {**good, **change})
+        with self.assertRaises(run.TraceError):
+            run.check_read("read", {key: value for key, value in good.items() if key != "bytes"})
+
+    def test_bad_reads_parameters_are_usage_errors(self) -> None:
+        for roots, fanout, chunk in ((0, 1, 1), (10, 0, 1), (10, 1, 0), (-1, 1, 1), (2**62, 2, 1), (10, 1, 2**63)):
+            with self.subTest((roots, fanout, chunk)):
+                code, err = self.launch_reads("ok", roots=roots, fanout=fanout, chunk=chunk)
+                self.assertEqual(code, 2, err)
+                self.assertFalse(self.out.exists())
+        for extra in (("--rows", "10"), ("--batch-size", "5"), ("--incomplete-batch", "0"), ("--mode", "all")):
+            with self.subTest(extra):
+                code, err = self.launch_reads("ok", *extra)
+                self.assertEqual(code, 2, err)
+                self.assertFalse(self.out.exists())
+        for extra in (("--roots", "10"), ("--fanout", "2"), ("--chunk", "5"), ("--mode", "stream")):
+            with self.subTest(extra):
+                code, err = self.launch("ok", *extra)
+                self.assertEqual(code, 2, err)
+                self.assertIn("n'appartient pas au scénario writes", err)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = run.main(["load", "--engine", "sqlite", "--scenario", "reads", "--roots", "10", "--fanout", "2",
+                             "--out", str(self.out)])
+        self.assertEqual(code, 2)
+        self.assertIn("--chunk", err.getvalue())
 
     # --- attente -------------------------------------------------------------
 
@@ -268,9 +417,14 @@ class LoadTest(unittest.TestCase):
 
     def test_unknown_scenario_is_a_usage_error(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
-            code = run.main(["load", "--engine", "sqlite", "--scenario", "reads", "--rows", "10",
+            code = run.main(["load", "--engine", "sqlite", "--scenario", "export", "--rows", "10",
                              "--batch-size", "5", "--out", str(self.out)])
         self.assertEqual(code, 2)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = run.main(["load", "--engine", "sqlite", "--scenario", "writes", "--rows", "10",
+                             "--out", str(self.out)])
+        self.assertEqual(code, 2)
+        self.assertIn("--batch-size", err.getvalue())
 
     # --- secrets -------------------------------------------------------------
 

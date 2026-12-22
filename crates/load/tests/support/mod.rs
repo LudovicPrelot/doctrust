@@ -12,7 +12,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_doctrust-load");
-pub const CASE: &str = "load.writes";
+pub const WRITES_CASE: &str = "load.writes";
+pub const READS_CASE: &str = "load.reads";
 pub const POSTGRES_URL: &str = "ORM_TEST_POSTGRES_URL";
 
 const ENVELOPE: [&str; 6] = ["v", "case", "phase", "step", "event", "data"];
@@ -118,6 +119,33 @@ pub fn writes_args(engine: &str, rows: u64, batch: u64, incomplete: Option<u64>)
     args
 }
 
+/// Arguments du scénario `reads` ; `mode` absent : celui par défaut.
+pub fn reads_args(
+    engine: &str,
+    roots: u64,
+    fanout: u64,
+    chunk: u64,
+    mode: Option<&str>,
+) -> Vec<String> {
+    let mut args = vec![
+        "--engine".to_owned(),
+        engine.to_owned(),
+        "--scenario".to_owned(),
+        "reads".to_owned(),
+        "--roots".to_owned(),
+        roots.to_string(),
+        "--fanout".to_owned(),
+        fanout.to_string(),
+        "--chunk".to_owned(),
+        chunk.to_string(),
+    ];
+    if let Some(mode) = mode {
+        args.push("--mode".to_owned());
+        args.push(mode.to_owned());
+    }
+    args
+}
+
 /// Lance le scénario `writes` et vérifie : code 0, trace bien formée, base supprimée ;
 /// sous SQLite, son chemin est annoncé sur stderr, dans le dossier temporaire reçu.
 pub fn writes_ok(
@@ -127,12 +155,29 @@ pub fn writes_ok(
     incomplete: Option<u64>,
     env: &[(&str, Option<&str>)],
 ) -> Run {
-    let tmp = Scratch::new("writes");
     let args = writes_args(engine, rows, batch, incomplete);
+    load_ok(engine, &args, WRITES_CASE, env)
+}
+
+/// Lance le scénario `reads`, avec les mêmes contrôles que [`writes_ok`].
+pub fn reads_ok(
+    engine: &str,
+    roots: u64,
+    fanout: u64,
+    chunk: u64,
+    mode: Option<&str>,
+    env: &[(&str, Option<&str>)],
+) -> Run {
+    let args = reads_args(engine, roots, fanout, chunk, mode);
+    load_ok(engine, &args, READS_CASE, env)
+}
+
+fn load_ok(engine: &str, args: &[String], case: &str, env: &[(&str, Option<&str>)]) -> Run {
+    let tmp = Scratch::new("load");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let run = run(&args, tmp.path(), env);
     assert_eq!(run.code, Some(0), "code {:?}\n{}", run.code, run.stderr);
-    check_trace(&run.events);
+    check_trace(&run.events, case);
     assert!(tmp.entries().is_empty(), "base laissée {:?}", tmp.entries());
     if engine == "sqlite" {
         let announced = run
@@ -146,8 +191,8 @@ pub fn writes_ok(
 }
 
 /// Contrôle la forme d'une trace : enveloppe, ordre des phases et des étapes,
-/// `lifecycle` aux deux bouts.
-pub fn check_trace(events: &[Json]) {
+/// `lifecycle` aux deux bouts, `case` de la charge.
+pub fn check_trace(events: &[Json], case: &str) {
     assert!(events.len() >= 2, "trace trop courte {events:?}");
     let mut phase = 0;
     let mut step = 0;
@@ -157,7 +202,7 @@ pub fn check_trace(events: &[Json]) {
             assert!(ENVELOPE.contains(&key.as_str()), "champ {key} : {event}");
         }
         assert_eq!(event["v"], json!(1), "{event}");
-        assert_eq!(event["case"], json!(CASE), "{event}");
+        assert_eq!(event["case"], json!(case), "{event}");
         let current = PHASES
             .iter()
             .position(|p| event["phase"] == json!(p))
@@ -280,4 +325,145 @@ pub fn check_writes(
     );
     let last_step = events.iter().filter_map(|e| e["step"].as_u64()).max();
     assert_eq!(last_step, Some(batches), "aucune étape après l'état final");
+}
+
+/// SQL du scénario `reads`, recopié ici : marqueurs `?` sous SQLite, `$n` sous PostgreSQL.
+pub fn reads_sql(engine: &str) -> (String, String) {
+    let (first, second) = if engine == "postgres" {
+        ("$1", "$2")
+    } else {
+        ("?", "?")
+    };
+    (
+        format!("SELECT id, label FROM root WHERE id > {first} ORDER BY id LIMIT {second}"),
+        format!(
+            "SELECT r.id, r.label, c.id, c.label FROM root r JOIN child c ON c.root_id = r.id \
+             WHERE r.id > {first} AND r.id <= {second} ORDER BY r.id, c.id"
+        ),
+    )
+}
+
+/// Compteurs d'une lecture recalculés ici : lignes, octets (8 par entier, longueur
+/// UTF-8 d'un texte), empreinte FNV-1a 64 bits des lignes `"<v1>\t<v2>…\n"`.
+struct Count {
+    rows: u64,
+    bytes: u64,
+    hash: u64,
+}
+
+impl Count {
+    fn new() -> Self {
+        Self {
+            rows: 0,
+            bytes: 0,
+            hash: 0xcbf2_9ce4_8422_2325,
+        }
+    }
+
+    /// Ligne `(entiers, textes)` en alternance entier, texte.
+    fn row(&mut self, pairs: &[(u64, String)]) {
+        let mut line = Vec::new();
+        for (number, text) in pairs {
+            self.bytes += 8 + text.len() as u64;
+            line.push(format!("{number}\t{text}"));
+        }
+        for byte in format!("{}\n", line.join("\t")).bytes() {
+            self.hash ^= u64::from(byte);
+            self.hash = self.hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.rows += 1;
+    }
+
+    fn read(self, query: &str, mode: &str, sql: &str, round_trips: u64) -> Json {
+        json!({
+            "query": query,
+            "mode": mode,
+            "sql": [sql],
+            "round_trips": round_trips,
+            "rows": self.rows,
+            "bytes": self.bytes,
+            "digest": format!("fnv1a64:{:016x}", self.hash),
+        })
+    }
+}
+
+/// Événements `read` attendus du scénario `reads`, dans l'ordre des étapes : page de 100
+/// racines au milieu, export par paquets de `chunk` jusqu'au premier incomplet, jointure
+/// de la page à ses enfants.
+pub fn expected_reads(engine: &str, roots: u64, fanout: u64, chunk: u64, mode: &str) -> Vec<Json> {
+    let (keyset, join) = reads_sql(engine);
+    let after = roots.saturating_sub(100) / 2;
+    let page = after + 1..=(after + 100).min(roots);
+    let root = |id: u64| (id, format!("root-{id}"));
+    let mut first = Count::new();
+    for id in page.clone() {
+        first.row(&[root(id)]);
+    }
+    let mut export = Count::new();
+    for id in 1..=roots {
+        export.row(&[root(id)]);
+    }
+    let mut joined = Count::new();
+    for id in page {
+        for child in (id - 1) * fanout + 1..=id * fanout {
+            joined.row(&[root(id), (child, format!("child-{child}"))]);
+        }
+    }
+    vec![
+        first.read("page", mode, &keyset, 1),
+        export.read("export", mode, &keyset, roots / chunk + 1),
+        joined.read("join", mode, &join, 1),
+    ]
+}
+
+/// Vérifie la trace d'un scénario `reads` réussi : à chaque étape, sa lecture attendue
+/// et sa durée, sans erreur ; puis la durée de la charge, à l'étape qui suit.
+pub fn check_reads(events: &[Json], engine: &str, roots: u64, fanout: u64, chunk: u64, mode: &str) {
+    let expected = expected_reads(engine, roots, fanout, chunk, mode);
+    for (index, read) in (0u64..).zip(&expected) {
+        assert_eq!(
+            at(events, index, "read"),
+            vec![read.clone()],
+            "étape {index}"
+        );
+        assert!(at(events, index, "error").is_empty(), "étape {index}");
+        let measures = at(events, index, "measure");
+        assert_eq!(measures.len(), 1, "étape {index} : {measures:?}");
+        assert_eq!(measures[0]["scope"], json!("query"));
+        assert!(measures[0]["elapsed_us"].is_u64(), "{measures:?}");
+    }
+    let last = expected.len() as u64;
+    let measures = at(events, last, "measure");
+    assert_eq!(measures.len(), 1, "{measures:?}");
+    assert_eq!(measures[0]["scope"], json!("run"));
+    assert!(measures[0]["elapsed_us"].is_u64(), "{measures:?}");
+    let run: Vec<&Json> = events.iter().filter(|e| e["phase"] == "run").collect();
+    assert_eq!(run.len(), 3 * 2 + 1, "{run:?}");
+    let kinds: Vec<&Json> = events.iter().map(|e| &e["event"]).collect();
+    assert!(
+        kinds
+            .iter()
+            .all(|kind| ["lifecycle", "read", "measure"].contains(&kind.as_str().unwrap_or(""))),
+        "{kinds:?}"
+    );
+}
+
+/// Lectures d'une trace, SQL ramené aux marqueurs `?` : comparables entre moteurs.
+pub fn reads_with_neutral_markers(events: &[Json]) -> Vec<Json> {
+    events
+        .iter()
+        .filter(|e| e["event"] == "read")
+        .map(|e| {
+            let mut data = e["data"].clone();
+            for sql in data["sql"].as_array_mut().expect("sql") {
+                let text = sql
+                    .as_str()
+                    .expect("texte")
+                    .replace("$1", "?")
+                    .replace("$2", "?");
+                *sql = json!(text);
+            }
+            data
+        })
+        .collect()
 }

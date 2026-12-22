@@ -179,6 +179,34 @@ jobs:
           sh tools/evidence/run.sh --task X1.2 --toolchain "rust:1.99.1-bookworm"
           -- python3 -I tools/bench/run.py contract --engine sqlite --layer dbal
           --fixtures contracts/fixtures --known-gaps tools/bench/known-gaps.json --out artifacts/X1.2/sqlite-dbal
+      # X1.3 (docs/reference-php-et-memoire.md § X1.3) : run.py load rejoue les charges sur
+      # le vrai programme, même si le rejeu X1.2 diverge, et vérifie leur état final et leurs
+      # compteurs. Le témoin à résultats complets (buffered) est un diagnostic, pas une cible.
+      - name: Programme de charge
+        id: load-build
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p doctrust-load
+      - name: charge writes sqlite
+        if: ${{ !cancelled() && steps.load-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py load --engine sqlite --scenario writes
+          --rows 20000 --batch-size 500 --incomplete-batch 7 --out artifacts/X1.3/sqlite-writes
+      - name: charge reads sqlite
+        if: ${{ !cancelled() && steps.load-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py load --engine sqlite --scenario reads
+          --roots 1000 --fanout 50 --chunk 250 --mode stream --out artifacts/X1.3/sqlite-reads
+      - name: témoin diagnostique reads sqlite
+        if: ${{ !cancelled() && steps.load-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py load --engine sqlite --scenario reads
+          --roots 1000 --fanout 50 --chunk 250 --mode buffered --out artifacts/X1.3/sqlite-reads-buffered
       - name: Preuves du run
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

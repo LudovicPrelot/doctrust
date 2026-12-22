@@ -18,7 +18,8 @@
 
 use crate::entries::{label, Plan, State};
 use crate::events::{Emitter, Phase};
-use crate::fresh::{Engine, Fresh, PostgresSchema, SqliteFile, POSTGRES_URL};
+use crate::fresh::Fresh;
+use crate::harness::{micros, setup_failure, Load, ACQUIRE_TIMEOUT};
 use crate::observe;
 use crate::Failure;
 use doctrust_dbal::pool::{Connector, Pool, Timer};
@@ -31,191 +32,124 @@ use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 
-/// Identifiant de la charge dans les événements.
-pub const CASE: &str = "load.writes";
-
 const CREATE_TABLE: &str = "CREATE TABLE record (id BIGINT PRIMARY KEY, label TEXT NOT NULL)";
 const READ_STATE: &str = "SELECT id, label FROM record ORDER BY id";
 
-/// Délai d'emprunt d'une session.
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Charge d'écriture du plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Writes(pub Plan);
 
-/// Exécute la charge `plan` sur `engine` ; les événements vont sur `out`.
-///
-/// Un DSN absent est refusé avant le premier événement : stdout reste vide. Ensuite la
-/// trace va de `lifecycle start` à `lifecycle end`, même arrêtée, et la base est
-/// supprimée dans tous les cas.
-pub fn run<W: Write>(engine: Engine, plan: &Plan, out: W) -> Result<(), Failure> {
-    let url = match engine {
-        Engine::Sqlite => None,
-        Engine::Postgres => match std::env::var(POSTGRES_URL) {
-            Ok(url) if !url.trim().is_empty() => Some(url),
-            _ => {
-                return Err(Failure::Environment(format!(
-                    "{POSTGRES_URL} absente ou vide : DSN PostgreSQL requis"
-                )))
-            }
-        },
-    };
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| Failure::Environment(format!("environnement Tokio : {e}")))?;
-    let platform = engine.platform();
-    let mut emitter = Emitter::new(CASE, out);
-    emitter.emit(Phase::Setup, "lifecycle", json!({"status": "start"}))?;
-    let outcome = match url {
-        None => match SqliteFile::create() {
-            Ok(fresh) => execute(&rt, platform, plan, fresh, &mut emitter),
-            Err(e) => Err(Failure::Environment(format!("base SQLite : {e}"))),
-        },
-        Some(url) => match PostgresSchema::create(&rt, url) {
-            Ok(fresh) => execute(&rt, platform, plan, fresh, &mut emitter),
-            Err(error) => setup_failure(&mut emitter, platform, &error, "schéma PostgreSQL"),
-        },
-    };
-    emitter.emit(Phase::Cleanup, "lifecycle", json!({"status": "end"}))?;
-    outcome
-}
+impl Load for Writes {
+    const CASE: &'static str = "load.writes";
 
-/// Charge puis supprime la base ; le premier échec l'emporte, la suppression a lieu
-/// dans tous les cas.
-fn execute<F: Fresh, W: Write>(
-    rt: &Runtime,
-    platform: Platform,
-    plan: &Plan,
-    mut fresh: F,
-    emitter: &mut Emitter<W>,
-) -> Result<(), Failure> {
-    let outcome = load(rt, platform, plan, &fresh, emitter);
-    let removed = fresh
-        .remove(rt)
-        .map_err(|reason| Failure::Stopped(format!("nettoyage : {reason}")));
-    if let (Err(_), Err(cleanup)) = (&outcome, &removed) {
-        eprintln!("doctrust-load: {cleanup}");
-    }
-    outcome.and(removed)
-}
+    fn load<F: Fresh, W: Write>(
+        &self,
+        rt: &Runtime,
+        platform: Platform,
+        fresh: &F,
+        emitter: &mut Emitter<W>,
+    ) -> Result<(), Failure> {
+        let plan = &self.0;
+        let driver = match fresh.driver() {
+            Ok(driver) => driver,
+            Err(error) => return setup_failure(emitter, platform, &error, "base fraîche"),
+        };
+        let pool = Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT);
+        if let Err(error) = rt.block_on(create_table(&pool, platform)) {
+            return setup_failure(emitter, platform, &error, "table record");
+        }
 
-/// Erreur observée pendant l'initialisation : émise en phase `setup`.
-fn setup_failure<W: Write>(
-    emitter: &mut Emitter<W>,
-    platform: Platform,
-    error: &DbError,
-    what: &str,
-) -> Result<(), Failure> {
-    emitter.emit(Phase::Setup, "error", observe::error_data(platform, error))?;
-    Err(Failure::Environment(format!(
-        "{what} impossible à préparer : {error}"
-    )))
-}
-
-fn load<F: Fresh, W: Write>(
-    rt: &Runtime,
-    platform: Platform,
-    plan: &Plan,
-    fresh: &F,
-    emitter: &mut Emitter<W>,
-) -> Result<(), Failure> {
-    let driver = match fresh.driver() {
-        Ok(driver) => driver,
-        Err(error) => return setup_failure(emitter, platform, &error, "base fraîche"),
-    };
-    let pool = Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT);
-    if let Err(error) = rt.block_on(create_table(&pool, platform)) {
-        return setup_failure(emitter, platform, &error, "table record");
-    }
-
-    let insert = insert_sql(platform);
-    let mut total = Duration::ZERO;
-    let mut stop = None;
-    for index in 0..plan.batches() {
-        let step = Phase::Run(index);
-        let incomplete = plan.incomplete() == Some(index);
-        let begun = Instant::now();
-        let outcome = rt.block_on(write_batch(
-            &pool,
-            platform,
-            &insert,
-            plan.batch(index),
-            incomplete,
-        ));
-        let elapsed = begun.elapsed();
-        total += elapsed;
-        match outcome {
-            Ok(affected) => {
-                emitter.emit(
-                    step,
-                    "result",
-                    json!({"affected": affected, "commit_outcome": "committed"}),
-                )?;
-                if incomplete {
-                    stop = Some(format!(
-                        "paquet {index} validé : la faute injectée n'a pas été refusée"
-                    ));
+        let insert = insert_sql(platform);
+        let mut total = Duration::ZERO;
+        let mut stop = None;
+        for index in 0..plan.batches() {
+            let step = Phase::Run(index);
+            let incomplete = plan.incomplete() == Some(index);
+            let begun = Instant::now();
+            let outcome = rt.block_on(write_batch(
+                &pool,
+                platform,
+                &insert,
+                plan.batch(index),
+                incomplete,
+            ));
+            let elapsed = begun.elapsed();
+            total += elapsed;
+            match outcome {
+                Ok(affected) => {
+                    emitter.emit(
+                        step,
+                        "result",
+                        json!({"affected": affected, "commit_outcome": "committed"}),
+                    )?;
+                    if incomplete {
+                        stop = Some(format!(
+                            "paquet {index} validé : la faute injectée n'a pas été refusée"
+                        ));
+                    }
+                }
+                Err(error) => {
+                    let outcome = unit_outcome(&error);
+                    emitter.emit(step, "error", observe::error_data(platform, &error))?;
+                    emitter.emit(step, "result", json!({"commit_outcome": outcome}))?;
+                    let expected = incomplete
+                        && error.kind() == DbErrorKind::ConstraintViolation
+                        && outcome == "rolled_back";
+                    if !expected {
+                        stop = Some(format!("paquet {index} : {error}"));
+                    }
                 }
             }
-            Err(error) => {
-                let outcome = unit_outcome(&error);
-                emitter.emit(step, "error", observe::error_data(platform, &error))?;
-                emitter.emit(step, "result", json!({"commit_outcome": outcome}))?;
-                let expected = incomplete
-                    && error.kind() == DbErrorKind::ConstraintViolation
-                    && outcome == "rolled_back";
-                if !expected {
-                    stop = Some(format!("paquet {index} : {error}"));
-                }
+            emitter.emit(
+                step,
+                "measure",
+                json!({"scope": "batch", "elapsed_us": micros(elapsed)}),
+            )?;
+            if stop.is_some() {
+                break;
             }
         }
+        if let Some(reason) = stop {
+            return Err(Failure::Stopped(reason));
+        }
+
+        let after = Phase::Run(plan.batches());
         emitter.emit(
-            step,
+            after,
             "measure",
-            json!({"scope": "batch", "elapsed_us": micros(elapsed)}),
+            json!({"scope": "run", "elapsed_us": micros(total)}),
         )?;
-        if stop.is_some() {
-            break;
+        // Connexion neuve, hors du pool de la charge : l'état lu est celui qui a été validé.
+        let reader = match fresh.driver() {
+            Ok(driver) => Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT),
+            Err(error) => {
+                emitter.emit(after, "error", observe::error_data(platform, &error))?;
+                return Err(Failure::Stopped(format!("relecture : {error}")));
+            }
+        };
+        let observed = match rt.block_on(read_state(&reader, platform)) {
+            Ok(Ok(state)) => state,
+            Ok(Err(reason)) => return Err(Failure::Stopped(format!("relecture : {reason}"))),
+            Err(error) => {
+                emitter.emit(after, "error", observe::error_data(platform, &error))?;
+                return Err(Failure::Stopped(format!("relecture : {error}")));
+            }
+        };
+        emitter.emit(
+            after,
+            "db_state",
+            json!({"state": {"record": observed.to_json()}}),
+        )?;
+        let expected = plan.expected();
+        if observed != expected {
+            return Err(Failure::Stopped(format!(
+                "état final faux : attendu {}, observé {}",
+                expected.to_json(),
+                observed.to_json()
+            )));
         }
+        Ok(())
     }
-    if let Some(reason) = stop {
-        return Err(Failure::Stopped(reason));
-    }
-
-    let after = Phase::Run(plan.batches());
-    emitter.emit(
-        after,
-        "measure",
-        json!({"scope": "run", "elapsed_us": micros(total)}),
-    )?;
-    // Connexion neuve, hors du pool de la charge : l'état lu est celui qui a été validé.
-    let reader = match fresh.driver() {
-        Ok(driver) => Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT),
-        Err(error) => {
-            emitter.emit(after, "error", observe::error_data(platform, &error))?;
-            return Err(Failure::Stopped(format!("relecture : {error}")));
-        }
-    };
-    let observed = match rt.block_on(read_state(&reader, platform)) {
-        Ok(Ok(state)) => state,
-        Ok(Err(reason)) => return Err(Failure::Stopped(format!("relecture : {reason}"))),
-        Err(error) => {
-            emitter.emit(after, "error", observe::error_data(platform, &error))?;
-            return Err(Failure::Stopped(format!("relecture : {error}")));
-        }
-    };
-    emitter.emit(
-        after,
-        "db_state",
-        json!({"state": {"record": observed.to_json()}}),
-    )?;
-    let expected = plan.expected();
-    if observed != expected {
-        return Err(Failure::Stopped(format!(
-            "état final faux : attendu {}, observé {}",
-            expected.to_json(),
-            observed.to_json()
-        )));
-    }
-    Ok(())
 }
 
 /// Issue d'une unité en échec : annulée avec certitude, sauf issue de `COMMIT` inconnue
@@ -227,10 +161,6 @@ fn unit_outcome(error: &DbError) -> &'static str {
         None if error.cleanup().is_some() => "unknown",
         None => "rolled_back",
     }
-}
-
-fn micros(duration: Duration) -> u64 {
-    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
 /// `INSERT` d'une entrée, marqueurs de la plateforme.
@@ -316,8 +246,6 @@ async fn read_state<C: Connector, T: Timer>(
 mod tests {
     use super::*;
     use doctrust_dbal::Operation;
-    use std::cell::Cell;
-    use std::rc::Rc;
 
     #[test]
     fn inserts_use_the_platform_markers() {
@@ -346,105 +274,5 @@ mod tests {
         let commit = DbError::new(Operation::Commit, DbErrorKind::ConstraintViolation)
             .with_commit_outcome(CommitOutcome::RolledBack);
         assert_eq!(unit_outcome(&commit), "rolled_back");
-    }
-
-    /// Base fraîche dont le pilote est refusé (`file` absent) ou dont la suppression
-    /// échoue ; compte ses suppressions.
-    struct Faulty {
-        file: Option<SqliteFile>,
-        remove_fails: bool,
-        removals: Rc<Cell<u32>>,
-    }
-
-    impl Fresh for Faulty {
-        type Driver = <SqliteFile as Fresh>::Driver;
-        type Timer = <SqliteFile as Fresh>::Timer;
-
-        fn driver(&self) -> Result<Self::Driver, DbError> {
-            match &self.file {
-                Some(file) => file.driver(),
-                None => Err(DbError::new(Operation::Acquire, DbErrorKind::Driver)),
-            }
-        }
-
-        fn timer(&self) -> Self::Timer {
-            doctrust_driver_sqlite::TokioTimer
-        }
-
-        fn remove(&mut self, rt: &Runtime) -> Result<(), String> {
-            self.removals.set(self.removals.get() + 1);
-            if let Some(file) = self.file.as_mut() {
-                file.remove(rt)?;
-            }
-            if self.remove_fails {
-                Err("suppression refusée".to_owned())
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    fn runtime() -> Runtime {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("Tokio")
-    }
-
-    fn events(out: Vec<u8>) -> Vec<serde_json::Value> {
-        String::from_utf8(out)
-            .expect("UTF-8")
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("JSON"))
-            .collect()
-    }
-
-    #[test]
-    fn the_base_is_removed_when_its_driver_is_refused() {
-        let rt = runtime();
-        let plan = Plan::new(4, 2, None).expect("plan");
-        for remove_fails in [false, true] {
-            let removals = Rc::new(Cell::new(0));
-            let fresh = Faulty {
-                file: None,
-                remove_fails,
-                removals: Rc::clone(&removals),
-            };
-            let mut emitter = Emitter::new(CASE, Vec::new());
-            let outcome = execute(&rt, Platform::Sqlite, &plan, fresh, &mut emitter);
-            // Le refus du pilote l'emporte sur l'échec de la suppression.
-            assert!(
-                matches!(&outcome, Err(Failure::Environment(reason)) if reason.starts_with("base fraîche")),
-                "suppression en échec : {remove_fails} ; {outcome:?}"
-            );
-            assert_eq!(removals.get(), 1);
-            let events = events(emitter.into_inner());
-            assert_eq!(events.len(), 1, "{events:?}");
-            assert_eq!(
-                (&events[0]["phase"], &events[0]["event"]),
-                (&json!("setup"), &json!("error"))
-            );
-        }
-    }
-
-    #[test]
-    fn a_failed_removal_stops_a_conforming_load() {
-        let rt = runtime();
-        let plan = Plan::new(4, 2, None).expect("plan");
-        let removals = Rc::new(Cell::new(0));
-        let fresh = Faulty {
-            file: Some(SqliteFile::create().expect("fichier")),
-            remove_fails: true,
-            removals: Rc::clone(&removals),
-        };
-        let mut emitter = Emitter::new(CASE, Vec::new());
-        let outcome = execute(&rt, Platform::Sqlite, &plan, fresh, &mut emitter);
-        assert!(
-            matches!(&outcome, Err(Failure::Stopped(reason)) if reason.starts_with("nettoyage")),
-            "{outcome:?}"
-        );
-        assert_eq!(removals.get(), 1);
-        let events = events(emitter.into_inner());
-        assert_eq!(events.last().expect("événements")["event"], "db_state");
     }
 }

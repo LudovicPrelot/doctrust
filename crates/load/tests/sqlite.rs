@@ -1,5 +1,8 @@
-//! X1.3.a sur SQLite : écritures par lots déterministes dans un fichier neuf, supprimé
-//! à la fin, et état final vérifié. Données synthétiques.
+//! X1.3 sur SQLite, dans un fichier neuf supprimé à la fin. Données synthétiques.
+//!
+//! - X1.3.a : écritures par lots déterministes et état final vérifié.
+//! - X1.3.b : page, export incrémental et jointure, avec leurs compteurs, en flux et en
+//!   témoin diagnostique `buffered`.
 
 mod support;
 
@@ -55,6 +58,61 @@ fn two_runs_give_the_same_trace_apart_from_measures() {
 #[test]
 fn the_postgres_url_is_not_needed_under_sqlite() {
     writes_ok(ENGINE, 10, 5, None, &[(POSTGRES_URL, None)]);
+    reads_ok(ENGINE, 10, 1, 5, None, &[(POSTGRES_URL, None)]);
+}
+
+#[test]
+fn the_reads_return_their_rows_and_counters() {
+    let run = reads_ok(ENGINE, 250, 3, 100, None, &[]);
+    check_reads(&run.events, ENGINE, 250, 3, 100, "stream");
+    // Page centrée : racines 76 à 175 ; export en 3 paquets ; 300 lignes jointes.
+    let reads = at(&run.events, 0, "read");
+    assert_eq!(reads[0]["rows"], json!(100));
+    assert_eq!(at(&run.events, 1, "read")[0]["round_trips"], json!(3));
+    assert_eq!(at(&run.events, 2, "read")[0]["rows"], json!(300));
+}
+
+#[test]
+fn the_buffered_witness_reads_the_same_rows_as_the_stream() {
+    let stream = reads_ok(ENGINE, 250, 3, 100, Some("stream"), &[]);
+    let buffered = reads_ok(ENGINE, 250, 3, 100, Some("buffered"), &[]);
+    check_reads(&buffered.events, ENGINE, 250, 3, 100, "buffered");
+    let without_mode = |run: &Run| -> Vec<serde_json::Value> {
+        run.events
+            .iter()
+            .filter(|e| e["event"] == "read")
+            .map(|e| {
+                let mut data = e["data"].clone();
+                data.as_object_mut().expect("objet").remove("mode");
+                data
+            })
+            .collect()
+    };
+    assert_eq!(without_mode(&stream), without_mode(&buffered));
+}
+
+#[test]
+fn the_export_ends_on_an_empty_chunk_or_a_short_one() {
+    // 200 racines en paquets de 100 : un troisième paquet, vide, clôt l'export.
+    let run = reads_ok(ENGINE, 200, 1, 100, None, &[]);
+    check_reads(&run.events, ENGINE, 200, 1, 100, "stream");
+    // Moins de racines qu'une page, paquet plus grand que la table, fort fan-out.
+    let run = reads_ok(ENGINE, 42, 50, 500, Some("buffered"), &[]);
+    check_reads(&run.events, ENGINE, 42, 50, 500, "buffered");
+    assert_eq!(at(&run.events, 2, "read")[0]["rows"], json!(2_100));
+    // Paquets d'une racine.
+    let run = reads_ok(ENGINE, 3, 2, 1, None, &[]);
+    check_reads(&run.events, ENGINE, 3, 2, 1, "stream");
+}
+
+#[test]
+fn two_reads_runs_give_the_same_trace_apart_from_measures() {
+    let first = reads_ok(ENGINE, 150, 2, 40, None, &[]);
+    let second = reads_ok(ENGINE, 150, 2, 40, None, &[]);
+    assert_eq!(
+        without_measures(&first.events),
+        without_measures(&second.events)
+    );
 }
 
 #[test]
@@ -63,6 +121,13 @@ fn a_bad_command_line_is_a_usage_failure() {
     let base = ["--engine", "sqlite", "--scenario", "writes"];
     let with = |extra: &[&'static str]| -> Vec<&'static str> {
         base.iter().chain(extra.iter()).copied().collect()
+    };
+    let reads = |extra: &[&'static str]| -> Vec<&'static str> {
+        ["--engine", "sqlite", "--scenario", "reads"]
+            .iter()
+            .chain(extra.iter())
+            .copied()
+            .collect()
     };
     for args in [
         vec![],
@@ -104,6 +169,32 @@ fn a_bad_command_line_is_a_usage_failure() {
             "--batch-size",
             "1",
         ],
+        with(&["--rows", "10", "--batch-size", "5", "--chunk", "5"]),
+        reads(&["--roots", "10", "--fanout", "2"]),
+        reads(&["--roots", "0", "--fanout", "2", "--chunk", "5"]),
+        reads(&["--roots", "10", "--fanout", "0", "--chunk", "5"]),
+        reads(&["--roots", "10", "--fanout", "2", "--chunk", "0"]),
+        reads(&[
+            "--roots",
+            "4611686018427387904",
+            "--fanout",
+            "2",
+            "--chunk",
+            "5",
+        ]),
+        reads(&[
+            "--roots", "10", "--fanout", "2", "--chunk", "5", "--mode", "all",
+        ]),
+        reads(&[
+            "--roots",
+            "10",
+            "--fanout",
+            "2",
+            "--chunk",
+            "5",
+            "--incomplete-batch",
+            "0",
+        ]),
     ] {
         let run = run(&args, tmp.path(), &[]);
         assert_eq!(run.code, Some(2), "{args:?}\n{}", run.stderr);

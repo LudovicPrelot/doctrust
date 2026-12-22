@@ -147,6 +147,23 @@ else
   in_step "le rapport SQLite est publié en artefact" conformance "Preuves du run" 'name:[[:space:]]*preuves-conformance-sqlite[[:space:]]*$'
   in_step "le rapport SQLite est publié même en échec" conformance "Preuves du run" '^[[:space:]]*if:[[:space:]]*always\(\)[[:space:]]*$'
   in_step "le rapport PostgreSQL est publié même en échec" postgres "Preuves du run" '^[[:space:]]*if:[[:space:]]*always\(\)[[:space:]]*$'
+  # X1.3 : run.py load rejoue writes, reads et le témoin buffered sur le vrai programme, dans
+  # le job SQLite, même si le rejeu X1.2 diverge, mais pas sans programme compilé.
+  in_step "le job SQLite compile le programme de charge" conformance "Programme de charge" 'cargo build --locked -p doctrust-load[[:space:]]*$'
+  in_step "la compilation du programme de charge porte un id" conformance "Programme de charge" '^[[:space:]]*id:[[:space:]]*load-build[[:space:]]*$'
+  in_step "le programme de charge est compilé même si le rejeu X1.2 diverge" conformance "Programme de charge" '^[[:space:]]*if:[[:space:]]*\$\{\{ !cancelled\(\) \}\}[[:space:]]*$'
+  count_in_job "les trois charges passent par l'enregistreur de preuves (X1.3)" conformance 'sh tools/evidence/run\.sh --task X1\.3 ' 3
+  count_in_job "aucun job serveur ne rejoue de charge X1.3" postgres 'tools/evidence/run\.sh --task X1\.3 ' 0
+  load_if="^[[:space:]]*if:[[:space:]]*\\\$\\{\\{ !cancelled\\(\\) && steps\\.load-build\\.outcome == 'success' \\}\\}[[:space:]]*\$"
+  for step in "charge writes sqlite" "charge reads sqlite" "témoin diagnostique reads sqlite"; do
+    in_step "« $step » a lieu même si X1.2 diverge, pas sans programme" conformance "$step" "$load_if"
+    in_step "« $step » passe par l'enregistreur" conformance "$step" 'sh tools/evidence/run\.sh --task X1\.3 '
+  done
+  in_step "la charge writes vérifie le paquet incomplet" conformance "charge writes sqlite" '^[[:space:]]*-- python3 -I tools/bench/run\.py load --engine sqlite --scenario writes[[:space:]]*$'
+  in_step "la charge writes garde son rapport" conformance "charge writes sqlite" '--incomplete-batch 7 --out artifacts/X1\.3/sqlite-writes[[:space:]]*$'
+  in_step "la charge reads lit en flux" conformance "charge reads sqlite" '^[[:space:]]*-- python3 -I tools/bench/run\.py load --engine sqlite --scenario reads[[:space:]]*$'
+  in_step "la charge reads garde son rapport" conformance "charge reads sqlite" '--mode stream --out artifacts/X1\.3/sqlite-reads[[:space:]]*$'
+  in_step "le témoin buffered garde son rapport à part" conformance "témoin diagnostique reads sqlite" '--mode buffered --out artifacts/X1\.3/sqlite-reads-buffered[[:space:]]*$'
   others=$(grep -Eo 'rust:[0-9][^[:space:]"]*' "$WF" | grep -Fxv "rust:$CHANNEL-bookworm" || true)
   if [ -z "$others" ]; then ok "toute mention d'image Rust suit le canal"
   else ko "toute mention d'image Rust suit le canal" "$(printf '%s' "$others" | tr '\n' ' ')"; fi

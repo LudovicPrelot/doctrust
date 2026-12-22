@@ -1,0 +1,219 @@
+//! Cadre commun des charges : DSN, environnement Tokio, base fraîche, trace de
+//! `lifecycle start` à `lifecycle end`, suppression de la base dans tous les cas.
+//!
+//! Chaque scénario implémente [`Load`] : initialisation hors section mesurée, section
+//! mesurée, vérification. Le cadre ne connaît ni ses tables ni ses événements de run.
+
+use crate::events::{Emitter, Phase};
+use crate::fresh::{Engine, Fresh, PostgresSchema, SqliteFile, POSTGRES_URL};
+use crate::observe;
+use crate::Failure;
+use doctrust_dbal::{DbError, Platform};
+use serde_json::json;
+use std::io::Write;
+use std::time::Duration;
+use tokio::runtime::Runtime;
+
+/// Délai d'emprunt d'une session.
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Charge exécutée sur une base fraîche.
+pub trait Load {
+    /// Identifiant de la charge dans les événements (`case`).
+    const CASE: &'static str;
+
+    /// Initialise la base, exécute la section mesurée et vérifie le résultat ; les
+    /// événements de setup et de run vont sur `emitter`.
+    fn load<F: Fresh, W: Write>(
+        &self,
+        rt: &Runtime,
+        platform: Platform,
+        fresh: &F,
+        emitter: &mut Emitter<W>,
+    ) -> Result<(), Failure>;
+}
+
+/// Exécute `load` sur `engine` ; les événements vont sur `out`.
+///
+/// Un DSN absent est refusé avant le premier événement : stdout reste vide. Ensuite la
+/// trace va de `lifecycle start` à `lifecycle end`, même arrêtée, et la base est
+/// supprimée dans tous les cas.
+pub fn run<L: Load, W: Write>(engine: Engine, load: &L, out: W) -> Result<(), Failure> {
+    let url = match engine {
+        Engine::Sqlite => None,
+        Engine::Postgres => match std::env::var(POSTGRES_URL) {
+            Ok(url) if !url.trim().is_empty() => Some(url),
+            _ => {
+                return Err(Failure::Environment(format!(
+                    "{POSTGRES_URL} absente ou vide : DSN PostgreSQL requis"
+                )))
+            }
+        },
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Failure::Environment(format!("environnement Tokio : {e}")))?;
+    let platform = engine.platform();
+    let mut emitter = Emitter::new(L::CASE, out);
+    emitter.emit(Phase::Setup, "lifecycle", json!({"status": "start"}))?;
+    let outcome = match url {
+        None => match SqliteFile::create() {
+            Ok(fresh) => execute(&rt, platform, load, fresh, &mut emitter),
+            Err(e) => Err(Failure::Environment(format!("base SQLite : {e}"))),
+        },
+        Some(url) => match PostgresSchema::create(&rt, url) {
+            Ok(fresh) => execute(&rt, platform, load, fresh, &mut emitter),
+            Err(error) => setup_failure(&mut emitter, platform, &error, "schéma PostgreSQL"),
+        },
+    };
+    emitter.emit(Phase::Cleanup, "lifecycle", json!({"status": "end"}))?;
+    outcome
+}
+
+/// Charge puis supprime la base ; le premier échec l'emporte, la suppression a lieu
+/// dans tous les cas.
+fn execute<L: Load, F: Fresh, W: Write>(
+    rt: &Runtime,
+    platform: Platform,
+    load: &L,
+    mut fresh: F,
+    emitter: &mut Emitter<W>,
+) -> Result<(), Failure> {
+    let outcome = load.load(rt, platform, &fresh, emitter);
+    let removed = fresh
+        .remove(rt)
+        .map_err(|reason| Failure::Stopped(format!("nettoyage : {reason}")));
+    if let (Err(_), Err(cleanup)) = (&outcome, &removed) {
+        eprintln!("doctrust-load: {cleanup}");
+    }
+    outcome.and(removed)
+}
+
+/// Erreur observée pendant l'initialisation : émise en phase `setup`, code 3.
+pub fn setup_failure<W: Write>(
+    emitter: &mut Emitter<W>,
+    platform: Platform,
+    error: &DbError,
+    what: &str,
+) -> Result<(), Failure> {
+    emitter.emit(Phase::Setup, "error", observe::error_data(platform, error))?;
+    Err(Failure::Environment(format!(
+        "{what} impossible à préparer : {error}"
+    )))
+}
+
+/// Durée en microsecondes, saturée.
+pub fn micros(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entries::Plan;
+    use crate::writes::Writes;
+    use doctrust_dbal::{DbErrorKind, Operation};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// Base fraîche dont le pilote est refusé (`file` absent) ou dont la suppression
+    /// échoue ; compte ses suppressions.
+    struct Faulty {
+        file: Option<SqliteFile>,
+        remove_fails: bool,
+        removals: Rc<Cell<u32>>,
+    }
+
+    impl Fresh for Faulty {
+        type Driver = <SqliteFile as Fresh>::Driver;
+        type Timer = <SqliteFile as Fresh>::Timer;
+
+        fn driver(&self) -> Result<Self::Driver, DbError> {
+            match &self.file {
+                Some(file) => file.driver(),
+                None => Err(DbError::new(Operation::Acquire, DbErrorKind::Driver)),
+            }
+        }
+
+        fn timer(&self) -> Self::Timer {
+            doctrust_driver_sqlite::TokioTimer
+        }
+
+        fn remove(&mut self, rt: &Runtime) -> Result<(), String> {
+            self.removals.set(self.removals.get() + 1);
+            if let Some(file) = self.file.as_mut() {
+                file.remove(rt)?;
+            }
+            if self.remove_fails {
+                Err("suppression refusée".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn runtime() -> Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio")
+    }
+
+    fn events(out: Vec<u8>) -> Vec<serde_json::Value> {
+        String::from_utf8(out)
+            .expect("UTF-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("JSON"))
+            .collect()
+    }
+
+    #[test]
+    fn the_base_is_removed_when_its_driver_is_refused() {
+        let rt = runtime();
+        let load = Writes(Plan::new(4, 2, None).expect("plan"));
+        for remove_fails in [false, true] {
+            let removals = Rc::new(Cell::new(0));
+            let fresh = Faulty {
+                file: None,
+                remove_fails,
+                removals: Rc::clone(&removals),
+            };
+            let mut emitter = Emitter::new(Writes::CASE, Vec::new());
+            let outcome = execute(&rt, Platform::Sqlite, &load, fresh, &mut emitter);
+            // Le refus du pilote l'emporte sur l'échec de la suppression.
+            assert!(
+                matches!(&outcome, Err(Failure::Environment(reason)) if reason.starts_with("base fraîche")),
+                "suppression en échec : {remove_fails} ; {outcome:?}"
+            );
+            assert_eq!(removals.get(), 1);
+            let events = events(emitter.into_inner());
+            assert_eq!(events.len(), 1, "{events:?}");
+            assert_eq!(
+                (&events[0]["phase"], &events[0]["event"]),
+                (&json!("setup"), &json!("error"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_removal_stops_a_conforming_load() {
+        let rt = runtime();
+        let load = Writes(Plan::new(4, 2, None).expect("plan"));
+        let removals = Rc::new(Cell::new(0));
+        let fresh = Faulty {
+            file: Some(SqliteFile::create().expect("fichier")),
+            remove_fails: true,
+            removals: Rc::clone(&removals),
+        };
+        let mut emitter = Emitter::new(Writes::CASE, Vec::new());
+        let outcome = execute(&rt, Platform::Sqlite, &load, fresh, &mut emitter);
+        assert!(
+            matches!(&outcome, Err(Failure::Stopped(reason)) if reason.starts_with("nettoyage")),
+            "{outcome:?}"
+        );
+        assert_eq!(removals.get(), 1);
+        let events = events(emitter.into_inner());
+        assert_eq!(events.last().expect("événements")["event"], "db_state");
+    }
+}
