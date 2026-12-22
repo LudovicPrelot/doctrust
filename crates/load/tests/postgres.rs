@@ -1,0 +1,144 @@
+//! X1.3.a sur PostgreSQL (instance de `tools/db/postgres-test.sh`, rôle non privilégié) :
+//! écritures par lots déterministes dans un schéma neuf, supprimé à la fin, et état
+//! final vérifié. Données synthétiques.
+//!
+//! Le DSN vient de `ORM_TEST_POSTGRES_URL`. Avec la feature `test-postgres`, son absence
+//! fait échouer chaque test ; sans elle, les tests sont compilés et déclarés ignorés.
+
+mod support;
+
+use doctrust_dbal::Driver::Connection::Connection as _;
+use doctrust_dbal::Query::Query;
+use doctrust_dbal::Result::Result as DbalResult;
+use doctrust_dbal::{Platform, Value};
+use doctrust_driver_postgres::Driver::PgSQL::Driver::Driver;
+use support::*;
+
+const ENGINE: &str = "postgres";
+/// SQLSTATE unique_violation.
+const DUPLICATE: (&str, &str) = ("sql_state", "23505");
+const MISSING: &str = "ORM_TEST_POSTGRES_URL absente : lancer `sh tools/db/postgres-test.sh up` \
+                       puis passer son fichier par --env-file (docs/moteur-rust.md § R3.3)";
+
+/// DSN de l'instance de test ; sous la feature `test-postgres`, son absence échoue.
+fn server() -> Option<String> {
+    match std::env::var(POSTGRES_URL) {
+        Ok(url) if !url.trim().is_empty() => Some(url),
+        _ if cfg!(feature = "test-postgres") => panic!("{MISSING}"),
+        _ => None,
+    }
+}
+
+/// Schéma annoncé par le programme sur stderr.
+fn schema_of(stderr: &str) -> String {
+    let start = stderr.find("x13_").expect("schéma annoncé sur stderr");
+    stderr[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// Le schéma existe-t-il encore ?
+fn schema_exists(url: &str, schema: &str) -> bool {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("environnement Tokio");
+    runtime.block_on(async {
+        let mut session = Driver::from_url(url)
+            .expect("DSN")
+            .connect()
+            .await
+            .expect("connexion");
+        let query = Query::new(
+            Platform::Postgres,
+            "SELECT count(*) FROM pg_namespace WHERE nspname = $1",
+        )
+        .with_params(vec![Value::from(schema)]);
+        let mut result = DbalResult::new(session.query(query).await.expect("lecture"));
+        let row = result
+            .fetchNumeric()
+            .await
+            .expect("ligne")
+            .expect("une ligne");
+        matches!(row.get(0), Ok(Value::Integer(1)))
+    })
+}
+
+/// Mot de passe du DSN (`scheme://role:mot-de-passe@hôte…`), s'il en porte un.
+fn password_of(url: &str) -> Option<&str> {
+    let (credentials, _) = url.split_once("://")?.1.rsplit_once('@')?;
+    credentials
+        .split_once(':')
+        .map(|(_, password)| password)
+        .filter(|password| !password.is_empty())
+}
+
+/// Lance la charge et vérifie que son schéma a disparu ; ni le DSN ni son mot de passe
+/// ne sortent.
+fn writes_on_server(rows: u64, batch: u64, incomplete: Option<u64>) -> Option<Run> {
+    let url = server()?;
+    let run = writes_ok(ENGINE, rows, batch, incomplete, &[]);
+    let schema = schema_of(&run.stderr);
+    assert!(!schema_exists(&url, &schema), "schéma {schema} laissé");
+    for secret in std::iter::once(url.as_str()).chain(password_of(&url)) {
+        assert!(
+            !run.stdout.contains(secret) && !run.stderr.contains(secret),
+            "DSN ou mot de passe écrit par le programme"
+        );
+    }
+    Some(run)
+}
+
+#[test]
+fn the_password_is_read_from_the_dsn() {
+    assert_eq!(
+        password_of("postgres://role:s3cret@db:5432/base?sslmode=disable"),
+        Some("s3cret")
+    );
+    assert_eq!(password_of("postgres://role@db/base"), None);
+    assert_eq!(password_of("postgres://role:@db/base"), None);
+    assert_eq!(password_of("db/base"), None);
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn twenty_thousand_entries_are_written_in_batches_and_verified() {
+    let Some(run) = writes_on_server(20_000, 500, None) else {
+        return;
+    };
+    check_writes(&run.events, 20_000, 500, None, DUPLICATE);
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn an_incomplete_batch_is_rolled_back_entirely_and_the_load_goes_on() {
+    for (rows, incomplete) in [(2_000, 2), (1_203, 2), (2_000, 0)] {
+        let Some(run) = writes_on_server(rows, 500, Some(incomplete)) else {
+            return;
+        };
+        check_writes(&run.events, rows, 500, Some(incomplete), DUPLICATE);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn two_runs_give_the_same_trace_apart_from_measures() {
+    let Some(first) = writes_on_server(3_000, 500, Some(1)) else {
+        return;
+    };
+    let second = writes_on_server(3_000, 500, Some(1)).expect("serveur");
+    assert_eq!(
+        without_measures(&first.events),
+        without_measures(&second.events)
+    );
+}

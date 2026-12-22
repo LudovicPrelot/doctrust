@@ -1,0 +1,276 @@
+//! Base fraîche d'une charge : création et suppression.
+//!
+//! - SQLite : un fichier neuf du dossier temporaire, supprimé avec ses journaux. Son
+//!   chemin part sur stderr.
+//! - PostgreSQL : un schéma neuf de la base désignée par `ORM_TEST_POSTGRES_URL`,
+//!   supprimé par `DROP SCHEMA … CASCADE`. Son nom part sur stderr, jamais le DSN : les
+//!   erreurs du DBAL sont expurgées.
+//!
+//! La suppression explicite rend son échec ; la garde `Drop` ne sert qu'en cas de
+//! panique. Un programme tué (`SIGKILL`) laisse sa base, ce qu'aucune garde ne couvre :
+//! le chemin ou le nom écrit sur stderr permet de la retrouver (`run.py load` le reporte).
+//! Adapté de `crates/conformance/src/database.rs`, dupliqué parce que ce crate n'a pas
+//! de bibliothèque.
+
+use doctrust_dbal::pool::{Connector, Timer};
+use doctrust_dbal::Driver::Connection::Connection as _;
+use doctrust_dbal::Query::Query;
+use doctrust_dbal::{DbError, Platform};
+use doctrust_driver_postgres::Driver::PgSQL::Driver::Driver as PgDriver;
+use doctrust_driver_sqlite::Driver::SQLite3::Driver::Driver as SqliteDriver;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::runtime::Runtime;
+
+/// Variable d'environnement du DSN PostgreSQL ; sa valeur n'est jamais recopiée.
+pub const POSTGRES_URL: &str = "ORM_TEST_POSTGRES_URL";
+
+/// Moteur de la charge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Sqlite,
+    Postgres,
+}
+
+impl Engine {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "sqlite" => Some(Engine::Sqlite),
+            "postgres" => Some(Engine::Postgres),
+            _ => None,
+        }
+    }
+
+    pub fn platform(self) -> Platform {
+        match self {
+            Engine::Sqlite => Platform::Sqlite,
+            Engine::Postgres => Platform::Postgres,
+        }
+    }
+}
+
+/// Base fraîche : pilote qui y mène, minuteur du pool et suppression.
+pub trait Fresh {
+    type Driver: Connector;
+    type Timer: Timer;
+
+    /// Pilote d'une connexion neuve à la base.
+    fn driver(&self) -> Result<Self::Driver, DbError>;
+
+    fn timer(&self) -> Self::Timer;
+
+    /// Supprime la base ; rend la raison d'un échec.
+    fn remove(&mut self, rt: &Runtime) -> Result<(), String>;
+}
+
+/// Délai d'attente des verrous des sessions d'administration.
+const LOCK_TIMEOUT: &str = "SET lock_timeout = '5s'";
+
+/// Instant présent en nanosecondes : rend uniques les noms de base d'un même pid.
+fn nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0)
+}
+
+/// Fichier SQLite neuf du dossier temporaire.
+pub struct SqliteFile {
+    path: PathBuf,
+    removed: bool,
+}
+
+/// Suffixes des fichiers d'une base SQLite : la base, ses journaux WAL et rollback.
+const SQLITE_FILES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+
+impl SqliteFile {
+    /// Crée le fichier, vide : il ne peut pas désigner une base existante.
+    pub fn create() -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!(
+            "doctrust-load-{}-{}.sqlite",
+            std::process::id(),
+            nanos()
+        ));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        eprintln!("doctrust-load: base SQLite {}", path.display());
+        Ok(Self {
+            path,
+            removed: false,
+        })
+    }
+
+    /// Supprime la base et ses journaux. Sous Windows, un fichier encore ouvert par
+    /// le fil d'une connexion qui se ferme résiste un instant : on réessaie.
+    fn remove_files(path: &Path) -> Result<(), String> {
+        for suffix in SQLITE_FILES {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            let file = PathBuf::from(file);
+            let mut attempt = 0;
+            loop {
+                match std::fs::remove_file(&file) {
+                    Ok(()) => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(e) if attempt == 40 => {
+                        return Err(format!("suppression de {} : {e}", file.display()))
+                    }
+                    Err(_) => {
+                        attempt += 1;
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Fresh for SqliteFile {
+    type Driver = SqliteDriver;
+    type Timer = doctrust_driver_sqlite::TokioTimer;
+
+    fn driver(&self) -> Result<SqliteDriver, DbError> {
+        Ok(SqliteDriver::file(&self.path))
+    }
+
+    fn timer(&self) -> Self::Timer {
+        doctrust_driver_sqlite::TokioTimer
+    }
+
+    fn remove(&mut self, _rt: &Runtime) -> Result<(), String> {
+        self.removed = true;
+        Self::remove_files(&self.path)
+    }
+}
+
+impl Drop for SqliteFile {
+    fn drop(&mut self) {
+        if !self.removed {
+            if let Err(reason) = Self::remove_files(&self.path) {
+                eprintln!("doctrust-load: nettoyage en échec : {reason}");
+            }
+        }
+    }
+}
+
+/// Schéma PostgreSQL neuf, sur la base du DSN.
+pub struct PostgresSchema {
+    url: String,
+    name: String,
+    removed: bool,
+}
+
+impl PostgresSchema {
+    /// Crée le schéma par une session d'administration. Son nom part sur stderr : un
+    /// schéma laissé par un programme tué se retrouve.
+    pub fn create(rt: &Runtime, url: String) -> Result<Self, DbError> {
+        let name = format!("x13_{}_{}", std::process::id(), nanos());
+        eprintln!("doctrust-load: schéma PostgreSQL {name}");
+        let quoted = quote(&name);
+        admin(rt, &url, &[format!("CREATE SCHEMA {quoted}")])?;
+        Ok(Self {
+            url,
+            name,
+            removed: false,
+        })
+    }
+
+    fn drop_schema(&self, rt: &Runtime) -> Result<(), String> {
+        let quoted = quote(&self.name);
+        admin(
+            rt,
+            &self.url,
+            &[format!("DROP SCHEMA IF EXISTS {quoted} CASCADE")],
+        )
+        .map_err(|error| format!("suppression du schéma {} : {error}", self.name))
+    }
+}
+
+/// Identifiant cité par PostgreSQL.
+fn quote(identifier: &str) -> String {
+    Platform::Postgres
+        .platform()
+        .quoteSingleIdentifier(identifier)
+}
+
+/// Exécute `statements` dans l'ordre sur une session hors pool ; s'arrête à la
+/// première erreur, rendue sans DSN (erreurs expurgées du DBAL).
+fn admin(rt: &Runtime, url: &str, statements: &[String]) -> Result<(), DbError> {
+    rt.block_on(async {
+        let mut session = PgDriver::from_url(url)?.connect().await?;
+        session
+            .exec(Query::new(Platform::Postgres, LOCK_TIMEOUT))
+            .await?;
+        for sql in statements {
+            session
+                .exec(Query::new(Platform::Postgres, sql.as_str()))
+                .await?;
+        }
+        Ok(())
+    })
+}
+
+impl Fresh for PostgresSchema {
+    type Driver = PgDriver;
+    type Timer = doctrust_driver_postgres::TokioTimer;
+
+    fn driver(&self) -> Result<PgDriver, DbError> {
+        Ok(PgDriver::from_url(&self.url)?.with_search_path(&self.name))
+    }
+
+    fn timer(&self) -> Self::Timer {
+        doctrust_driver_postgres::TokioTimer
+    }
+
+    fn remove(&mut self, rt: &Runtime) -> Result<(), String> {
+        self.removed = true;
+        self.drop_schema(rt)
+    }
+}
+
+impl Drop for PostgresSchema {
+    fn drop(&mut self) {
+        if self.removed {
+            return;
+        }
+        let outcome = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("environnement Tokio : {e}"))
+            .and_then(|rt| self.drop_schema(&rt));
+        if let Err(reason) = outcome {
+            eprintln!("doctrust-load: nettoyage en échec : {reason}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engines_are_named_and_mapped_to_their_platform() {
+        assert_eq!(Engine::parse("sqlite"), Some(Engine::Sqlite));
+        assert_eq!(Engine::parse("postgres"), Some(Engine::Postgres));
+        assert_eq!(Engine::parse("mysql"), None);
+        assert_eq!(Engine::Sqlite.platform(), Platform::Sqlite);
+        assert_eq!(Engine::Postgres.platform(), Platform::Postgres);
+    }
+
+    #[test]
+    fn a_sqlite_file_is_new_and_removed_with_its_journals() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio");
+        let mut fresh = SqliteFile::create().expect("fichier");
+        let path = fresh.path.clone();
+        let journal = PathBuf::from(format!("{}-journal", path.display()));
+        std::fs::write(&journal, b"").expect("journal");
+        assert!(path.exists());
+        fresh.remove(&rt).expect("suppression");
+        assert!(!path.exists() && !journal.exists());
+    }
+}
