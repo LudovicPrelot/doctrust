@@ -360,7 +360,6 @@ fn a_single_session_comes_back_healthy_after_each_fault() {
 
 #[test]
 fn the_slow_consumer_reads_every_row_while_writes_go_on() {
-    let _alone = exclusive();
     let load = WorkerLoad {
         requests: 40,
         concurrency: 4,
@@ -371,19 +370,18 @@ fn the_slow_consumer_reads_every_row_while_writes_go_on() {
     };
     let run = load.run_ok(ENGINE, &[]);
     load.check(&run.events, DUPLICATE);
-    // 64 lignes lues à 500 µs chacune : chaque lot dure au moins 32 ms. Les échéances sont
-    // absolues : une attente relative, arrondie à la milliseconde par l'horloge de Tokio,
-    // doublerait la durée médiane (64 ms). Les lots se chevauchent : leurs durées cumulées
-    // dépassent celle de la charge.
-    let mut lots: Vec<u64> = (0..40)
+    // 64 lignes lues à 500 µs chacune : chaque lot dure au moins 32 ms. Pas de borne haute
+    // en temps réel : elle mesurerait le tic de l'horloge système (15,6 ms sous Windows) et
+    // la charge du poste. Les échéances absolues sont vérifiées sur l'horloge virtuelle de
+    // Tokio (worker::tests). Les lots se chevauchent : leurs durées cumulées font plus du
+    // double de celle de la charge.
+    let lots: Vec<u64> = (0..40)
         .map(|step| measured(&run.events, step, "lot"))
         .collect();
     for (n, elapsed) in (1..).zip(&lots) {
         assert!(*elapsed >= 32_000, "lot {n} : {elapsed} µs");
     }
     let total: u64 = lots.iter().sum();
-    lots.sort_unstable();
-    assert!(lots[20] < 48_000, "durée médiane {} µs", lots[20]);
     let run_us = measured(&run.events, 40, "run");
     assert!(total > 2 * run_us, "lots {total} µs, charge {run_us} µs");
 }
@@ -409,7 +407,6 @@ fn growth_writes_its_payload_and_verifies_it() {
 
 #[test]
 fn the_sqlx_witness_replays_every_load_with_the_same_trace() {
-    let _alone = exclusive();
     let run = same_as_witness(
         ENGINE,
         &writes_args(ENGINE, 2_000, 100, Some(7)),

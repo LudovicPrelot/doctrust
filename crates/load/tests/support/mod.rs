@@ -10,7 +10,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_doctrust-load");
 pub const WRITES_CASE: &str = "load.writes";
@@ -19,14 +18,6 @@ pub const POSTGRES_URL: &str = "ORM_TEST_POSTGRES_URL";
 
 const ENVELOPE: [&str; 6] = ["v", "case", "phase", "step", "event", "data"];
 const PHASES: [&str; 3] = ["setup", "run", "cleanup"];
-
-/// Verrou des tests qui jugent une durée : tenu aussi par les tests qui lancent plusieurs
-/// charges d'affilée, pour que la durée mesurée ne dépende pas du processeur qu'ils prennent.
-/// Un test en échec ne le bloque pas pour les suivants.
-pub fn exclusive() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Dossier jetable, supprimé à la fin du test : sert de dossier temporaire au
 /// programme, pour vérifier qu'il n'y laisse aucune base.
