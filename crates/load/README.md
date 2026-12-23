@@ -1,6 +1,6 @@
 # Programme de charge
 
-`doctrust-load` exécute une charge déterministe par l'API publique de `doctrust-dbal` sur une base fraîche, puis vérifie ce qu'elle a observé : l'état final des écritures, les compteurs des lectures, la reprise du worker après ses fautes (docs/reference-php-et-memoire.md § X1.3). Il écrit une trace JSONL au format v1 de `tools/bench/README.md`, complété par les événements `measure`, `read`, `lot` et `pool`. C'est le programme que lance `tools/bench/run.py load`.
+`doctrust-load` exécute une charge déterministe par l'API publique de `doctrust-dbal` sur une base fraîche, puis vérifie ce qu'elle a observé : l'état final des écritures, les compteurs des lectures, la reprise du worker après ses fautes (docs/reference-php-et-memoire.md § X1.3). Il écrit une trace JSONL au format v1 de `tools/bench/README.md`, complété par les événements `measure`, `read`, `lot` et `pool`. C'est le programme que lance `tools/bench/run.py load`. Sous `--driver sqlx`, la section mesurée passe directement par SQLx, sans doctrust : c'est le témoin de coût (§ Témoin pilote direct).
 
 ```sh
 cargo build --locked -p doctrust-load
@@ -9,6 +9,7 @@ target/debug/doctrust-load --engine sqlite --scenario reads --roots 1000 --fanou
 target/debug/doctrust-load --engine sqlite --scenario worker --requests 2000 --concurrency 4 --rate 500 --keys 64 --corpus 1000
 target/debug/doctrust-load --engine sqlite --scenario slow-consumer --requests 200 --concurrency 4 --rate 100 --keys 64 --corpus 1000 --consumer-delay-us 500
 target/debug/doctrust-load --engine sqlite --scenario growth --rows 2000 --batch-size 100 --payload 65536
+target/debug/doctrust-load --engine sqlite --scenario writes --rows 20000 --batch-size 500 --driver sqlx
 cargo test --locked -p doctrust-load                           # unitaires et SQLite
 cargo test --locked -p doctrust-load --features test-postgres  # + PostgreSQL réel
 ```
@@ -100,6 +101,27 @@ doctrust-load --engine <sqlite|postgres> --scenario growth --rows <n> --batch-si
 
 Le scénario `writes`, sans faute injectée, sur la table `growth (id BIGINT PRIMARY KEY, label TEXT NOT NULL)`. L'entrée `id` porte une charge utile de `--payload` octets (1 à 2²⁰) : `record-<id>;` répété, puis tronqué. Le stockage croît donc d'environ `rows × payload` octets. Des lancements à charge utile croissante donnent l'insertion à volume croissant, que X1.4 exploite pour les caches de pages SQLite. La vérification et les événements sont ceux de `writes`, sous `growth` dans `db_state`. `--incomplete-batch` y est refusé.
 
+## Témoin pilote direct (X1.3 point 4)
+
+```
+doctrust-load --engine <sqlite|postgres> --scenario <scénario> <ses options> [--driver <doctrust|sqlx>]
+```
+
+`--driver sqlx` rejoue le scénario sur SQLx seul, comme le ferait une application sans doctrust. C'est la référence de coût que X1.4 compare à doctrust. Par défaut, `--driver doctrust`.
+
+- **Ce qui est commun aux deux pilotes.** La base fraîche, l'initialisation, la vérification et les événements. Les unités mesurées (paquet, lecture, lot) sont écrites une seule fois, sur les traits de `access.rs`. Les deux pilotes envoient donc les mêmes instructions avec les mêmes paramètres, ouvrent et valident les mêmes transactions, et lisent en flux ou en mémoire de la même façon. L'initialisation et la vérification passent toujours par doctrust : les deux bases sont relues par le même code.
+- **Ce qui change.** Seule la section mesurée change de pilote. Elle passe par `direct.rs`, un `sqlx::Pool` ouvert pour elle seule, puis fermé.
+- **Réglages repris de doctrust**, pour une comparaison à réglages égaux :
+  - SQLite : WAL, clés étrangères actives, `busy_timeout` de 5 s et file de 32 lignes, les constantes du pilote SQLite de doctrust ;
+  - PostgreSQL : DSN de `ORM_TEST_POSTGRES_URL`, `application_name` du pilote, `search_path` du schéma frais ;
+  - aucune instruction ni requête lente dans les journaux de SQLx.
+- **Pool.** Le pool SQLx a la taille de celui de doctrust : 1 session pour `writes`, `growth` et `reads`, `--concurrency` pour `worker` et `slow-consumer`. Il garde le même délai d'emprunt (5 s), sans test à l'emprunt ni fermeture des connexions inactives, et compte ses connexions ouvertes (`opened`). Le pool de doctrust sort de l'initialisation avec une session ouverte et inactive : avant la mesure, le témoin ouvre donc lui aussi une connexion, et attend son retour. Aucune des deux mesures ne compte l'ouverture de la première connexion. Une session ne revient pas au pool tout de suite : SQLx la rend par une tâche qui la teste d'abord (`ping`). Ce coût fait partie de la référence. Avant l'événement `pool`, le témoin attend donc, au plus le délai d'emprunt, que toutes ses sessions soient rendues.
+- **Remise en état.** SQLx ne signale aucune session à remettre en état : un flux lâché est clos par SQLx lui-même avant que la connexion ne serve à nouveau. Le worker n'exige `needs_reset` que de doctrust. Sous SQLx, la reprise est jugée par son seul résultat : nouvel emprunt, compte du corpus, lot conforme.
+- **Valeurs.** Les paramètres sont liés comme doctrust les lie, en entiers et en textes. Les valeurs lues sont décodées par leur type déclaré, et les textes sont empruntés à la ligne, sans copie.
+- **Erreurs.** Elles sont rangées dans les catégories de doctrust par les tables `classify` de ses pilotes, d'après le code du moteur (code étendu SQLite, SQLSTATE PostgreSQL), avec ce code ; les erreurs de SQLx sans code suivent la règle des pilotes (entrée-sortie, protocole et fil de travail arrêté : connexion perdue ; pool épuisé : délai). Elles portent l'opération sous laquelle doctrust les rapporte : `fetch` pour la lecture d'un flux, exécution comprise. Un `COMMIT` en échec a une issue inconnue. Une annulation en échec est reportée dans l'erreur, comme le fait `rollback_after`. En mode `buffered`, un résultat qui dépasse ses lignes attendues est refusé (`bound_exceeded`, sous `fetch`). Jamais de DSN ni de valeur liée dans un message.
+
+Les traces des deux pilotes sont identiques, hors durées (`measure`) et état du pool (`pool`). Le test `the_sqlx_witness_replays_every_load_with_the_same_trace` le vérifie sur chaque scénario, sous SQLite et sous PostgreSQL, et `run.py witness` le vérifie de l'extérieur avant tout rapport comparable (`tools/bench/README.md`).
+
 ## Base fraîche
 
 | Moteur | Base | Suppression |
@@ -142,5 +164,5 @@ L'événement `error` porte `category`, `phase` et `transient`. Il porte aussi `
 | --- | --- |
 | 0 | charge terminée, état final ou lectures conformes, base supprimée |
 | 1 | charge arrêtée : un paquet autre que l'incomplet refusé, le paquet incomplet validé ou refusé pour une autre raison, état final faux, relecture impossible, lecture en échec ou différente de son attente ; un lot différent de son attente, une erreur inattendue, un abandon non signalé, un nouvel emprunt à remettre en état ou au compte faux, un pool qui garde une session ou dépasse sa taille ; ou base non supprimée. La trace s'arrête au premier lot faux, après ses événements |
-| 2 | usage invalide : argument inconnu, manquant ou répété, scénario ou moteur inconnu, option d'un autre scénario ; `writes` et `growth` : `--rows` hors de 1 à 2⁶³−1, `--batch-size` nul, `--incomplete-batch` hors des paquets ; `growth` : `--payload` hors de 1 à 2²⁰ ; `reads` : `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `worker` et `slow-consumer` : `--requests`, `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶. stdout reste vide |
+| 2 | usage invalide : argument inconnu, manquant ou répété, scénario, moteur ou pilote inconnu, option d'un autre scénario ; `writes` et `growth` : `--rows` hors de 1 à 2⁶³−1, `--batch-size` nul, `--incomplete-batch` hors des paquets ; `growth` : `--payload` hors de 1 à 2²⁰ ; `reads` : `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `worker` et `slow-consumer` : `--requests`, `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶. stdout reste vide |
 | 3 | environnement absent : `ORM_TEST_POSTGRES_URL` absente ou vide sous PostgreSQL (stdout reste vide), base, table ou données initiales impossibles à créer |

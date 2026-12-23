@@ -39,9 +39,10 @@ class LoadTest(unittest.TestCase):
 
     def launch(self, variant: str, *extra: str, engine: str = "sqlite", rows: int = 1203, batch: int = 500,
                incomplete: int | None = 1, pg_url: str | None = PG_URL,
-               program: str | None = None) -> tuple[int, str]:
-        """Lance run.py load en processus ; sous postgres, pg_url fixe ORM_TEST_POSTGRES_URL (None la retire)."""
-        argv = ["load", "--engine", engine, "--scenario", "writes", "--rows", str(rows),
+               program: str | None = None, command: str = "load") -> tuple[int, str]:
+        """Lance run.py load (ou command) en processus ; sous postgres, pg_url fixe ORM_TEST_POSTGRES_URL (None la
+        retire)."""
+        argv = [command, "--engine", engine, "--scenario", "writes", "--rows", str(rows),
                 "--batch-size", str(batch), "--out", str(self.out), "--program", program or sys.executable,
                 f"--program-arg={FAKE}", f"--program-arg={variant}"]
         if incomplete is not None:
@@ -49,9 +50,10 @@ class LoadTest(unittest.TestCase):
         return self.invoke(argv + list(extra), pg_url)
 
     def launch_reads(self, variant: str, *extra: str, engine: str = "sqlite", roots: int = 250, fanout: int = 3,
-                     chunk: int = 100, mode: str | None = None, pg_url: str | None = PG_URL) -> tuple[int, str]:
+                     chunk: int = 100, mode: str | None = None, pg_url: str | None = PG_URL,
+                     command: str = "load") -> tuple[int, str]:
         """Lance run.py load --scenario reads en processus, comme launch."""
-        argv = ["load", "--engine", engine, "--scenario", "reads", "--roots", str(roots), "--fanout", str(fanout),
+        argv = [command, "--engine", engine, "--scenario", "reads", "--roots", str(roots), "--fanout", str(fanout),
                 "--chunk", str(chunk), "--out", str(self.out), "--program", sys.executable,
                 f"--program-arg={FAKE}", f"--program-arg={variant}"]
         if mode is not None:
@@ -60,9 +62,10 @@ class LoadTest(unittest.TestCase):
 
     def launch_worker(self, variant: str, *extra: str, scenario: str = "worker", engine: str = "sqlite",
                       requests: int = 100, concurrency: int = 4, rate: int = 1000, keys: int = 16, corpus: int = 200,
-                      delay: int | None = None, pg_url: str | None = PG_URL) -> tuple[int, str]:
+                      delay: int | None = None, pg_url: str | None = PG_URL,
+                      command: str = "load") -> tuple[int, str]:
         """Lance run.py load --scenario worker (ou slow-consumer, avec delay) en processus, comme launch."""
-        argv = ["load", "--engine", engine, "--scenario", scenario, "--requests", str(requests),
+        argv = [command, "--engine", engine, "--scenario", scenario, "--requests", str(requests),
                 "--concurrency", str(concurrency), "--rate", str(rate), "--keys", str(keys), "--corpus", str(corpus),
                 "--out", str(self.out), "--program", sys.executable, f"--program-arg={FAKE}",
                 f"--program-arg={variant}"]
@@ -71,9 +74,9 @@ class LoadTest(unittest.TestCase):
         return self.invoke(argv + list(extra), pg_url)
 
     def launch_growth(self, variant: str, *extra: str, rows: int = 30, batch: int = 7,
-                      payload: int = 40) -> tuple[int, str]:
+                      payload: int = 40, command: str = "load") -> tuple[int, str]:
         """Lance run.py load --scenario growth sous sqlite en processus, comme launch."""
-        argv = ["load", "--engine", "sqlite", "--scenario", "growth", "--rows", str(rows), "--batch-size", str(batch),
+        argv = [command, "--engine", "sqlite", "--scenario", "growth", "--rows", str(rows), "--batch-size", str(batch),
                 "--payload", str(payload), "--out", str(self.out), "--program", sys.executable,
                 f"--program-arg={FAKE}", f"--program-arg={variant}"]
         return self.invoke(argv + list(extra), PG_URL)
@@ -133,6 +136,8 @@ class LoadTest(unittest.TestCase):
         argv = json.loads((self.out / "stderr" / "load.writes.log").read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual(argv, ["--engine", "sqlite", "--scenario", "writes", "--rows", "20", "--batch-size", "5"])
         self.assertEqual(self.report()["parameters"]["incomplete_batch"], None)
+        self.assertEqual(self.report()["driver"], "doctrust")
+        self.assertNotIn("témoin", self.stdout)
 
     def test_postgres_expects_its_sql_state(self) -> None:
         code, err = self.launch("ok", engine="postgres")
@@ -599,6 +604,193 @@ class LoadTest(unittest.TestCase):
                                             "digest": f"fnv1a64:{digest:016x}"}})
         steps, _ = run.writes_expectation(10, 5, None, "postgres")
         self.assertEqual([step["error"] for step in steps], [None, None])
+
+    # --- témoin SQLx ----------------------------------------------------------
+
+    def run_report(self, driver: str) -> dict:
+        return json.loads((self.out / driver / "report.json").read_text(encoding="utf-8"))
+
+    def program_argv(self, driver: str, case: str) -> list[str]:
+        return json.loads((self.out / driver / "stderr" / f"{case}.log").read_text(encoding="utf-8").splitlines()[0])
+
+    def kept_events(self, driver: str, case: str) -> int:
+        lines = (self.out / driver / "traces" / f"{case}.jsonl").read_text(encoding="utf-8").splitlines()
+        return sum(json.loads(line)["event"] != "pool" for line in lines)
+
+    def test_load_passes_the_witness_driver_only_when_asked(self) -> None:
+        code, err = self.launch("ok", "--driver", "sqlx", rows=20, batch=5, incomplete=None)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.report()["driver"], "sqlx")
+        self.assertEqual(json.loads(self.program_stderr()[0]),
+                         ["--engine", "sqlite", "--scenario", "writes", "--driver", "sqlx", "--rows", "20",
+                          "--batch-size", "5"])
+        self.assertIn("témoin sqlx", self.stdout)
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = run.main(["load", "--engine", "sqlite", "--scenario", "writes", "--rows", "10",
+                             "--batch-size", "5", "--driver", "pdo", "--out", str(self.tmp / "other")])
+        self.assertEqual(code, 2)
+
+    def test_a_witness_with_identical_outputs_is_comparable_and_keeps_both_runs(self) -> None:
+        code, err = self.launch("ok", command="witness")
+        self.assertEqual(code, 0, err)
+        report = self.report()
+        self.assertEqual((report["schema_version"], report["command"], report["status"], report["reason"]),
+                         (run.WITNESS_REPORT_VERSION, "witness", "comparable", None))
+        self.assertEqual((report["engine"], report["scenario"]), ("sqlite", "writes"))
+        self.assertEqual(report["parameters"], {"rows": 1203, "batch_size": 500, "incomplete_batch": 1})
+        for driver in run.LOAD_DRIVERS:
+            sub = self.run_report(driver)
+            self.assertEqual((sub["driver"], sub["status"]), (driver, "conforming"))
+            self.assertEqual(report["runs"][driver], {
+                "status": "conforming", "exit_code": 0, "report": f"{driver}/report.json",
+                "trace": f"{driver}/traces/load.writes.jsonl"})
+            # Les coûts de chaque run sont reportés tels quels : le faux témoin est plus rapide.
+            self.assertEqual(report["costs"][driver], sub["measures"])
+        self.assertEqual((report["costs"]["doctrust"]["run_us"], report["costs"]["sqlx"]["run_us"]), (1000, 800))
+        self.assertNotIn("--driver", self.program_argv("doctrust", "load.writes"))
+        self.assertEqual(self.program_argv("sqlx", "load.writes")[4:6], ["--driver", "sqlx"])
+        identity = report["identity"]
+        self.assertEqual((identity["identical"], identity["diverging"], identity["first_diff"]), (True, 0, None))
+        self.assertEqual(identity["checked"], self.kept_events("doctrust", "load.writes"))
+        self.assertIn("comparable", self.stdout.splitlines()[-1])
+
+    def test_every_scenario_has_a_comparable_witness(self) -> None:
+        launches = {"reads": lambda: self.launch_reads("ok", command="witness"),
+                    "buffered": lambda: self.launch_reads("ok", mode="buffered", command="witness"),
+                    "worker": lambda: self.launch_worker("ok", command="witness"),
+                    "slow-consumer": lambda: self.launch_worker("ok", scenario="slow-consumer", requests=20,
+                                                                delay=200, command="witness"),
+                    "growth": lambda: self.launch_growth("ok", command="witness"),
+                    "postgres": lambda: self.launch_worker("ok", engine="postgres", command="witness")}
+        for name, launch in launches.items():
+            with self.subTest(name):
+                self.out = self.tmp / name
+                code, err = launch()
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.report()["status"], "comparable")
+                self.assertTrue(self.report()["identity"]["identical"])
+
+    def test_a_divergent_witness_run_is_not_comparable_and_computes_no_cost(self) -> None:
+        code, err = self.launch("sqlx-bad-digest", command="witness")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        self.assertEqual(report["status"], "not_comparable")
+        self.assertEqual({driver: run_["status"] for driver, run_ in report["runs"].items()},
+                         {"doctrust": "conforming", "sqlx": "divergent"})
+        self.assertIn("sqlx divergent", report["reason"])
+        self.assertIsNone(report["costs"])
+        first = report["identity"]["first_diff"]
+        self.assertEqual((first["status"], first["phase"], first["event"]), ("mismatch", "run", "db_state"))
+        self.assertIn("not_comparable", self.stdout.splitlines()[-1])
+
+    def test_identical_but_divergent_runs_are_not_comparable(self) -> None:
+        # Les deux runs ont la même empreinte fausse : traces identiques, mais aucun run conforme.
+        code, err = self.launch("bad-digest", command="witness")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        self.assertEqual({driver: run_["status"] for driver, run_ in report["runs"].items()},
+                         {"doctrust": "divergent", "sqlx": "divergent"})
+        self.assertTrue(report["identity"]["identical"])
+        self.assertEqual(report["status"], "not_comparable")
+        self.assertIn("doctrust divergent, sqlx divergent", report["reason"])
+        self.assertIsNone(report["costs"])
+
+    def test_conforming_runs_with_different_outputs_are_not_comparable(self) -> None:
+        # Le témoin émet le lot avant son erreur : chaque run reste conforme, mais leurs sorties diffèrent.
+        code, err = self.launch_worker("sqlx-swapped", command="witness")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        self.assertEqual({driver: run_["status"] for driver, run_ in report["runs"].items()},
+                         {"doctrust": "conforming", "sqlx": "conforming"})
+        self.assertEqual(report["status"], "not_comparable")
+        self.assertIn("sorties différentes", report["reason"])
+        self.assertIsNone(report["costs"])
+        first = report["identity"]["first_diff"]
+        self.assertEqual((first["status"], first["step"], first["event"]), ("mismatch", 19, "error"))
+
+    def test_witness_identity_ignores_durations_and_pool_and_locates_the_first_difference(self) -> None:
+        def event(phase: str, kind: str, data: dict, step: int | None = None) -> dict:
+            envelope = {"v": 1, "case": "load.worker", "phase": phase, "event": kind, "data": data}
+            return envelope if step is None else {**envelope, "step": step}
+
+        base = [event("setup", "lifecycle", {"status": "start"}), event("run", "lot", {"rows": 64}, 0),
+                event("run", "measure", {"scope": "lot", "elapsed_us": 10}, 0),
+                event("run", "pool", {"size": 2, "peak": 2}, 1),
+                event("run", "db_state", {"state": {"slot": {"rows": 2}}}, 1),
+                event("cleanup", "lifecycle", {"status": "end"})]
+        costlier = [*base[:2], event("run", "measure", {"scope": "lot", "elapsed_us": 99}, 0),
+                    event("run", "pool", {"size": 2, "peak": 1}, 1), *base[4:]]
+        same = run.witness_identity(iter(base), iter(costlier), [])  # lues au fil de l'eau
+        self.assertEqual((same["identical"], same["checked"], same["diverging"], same["first_diff"]),
+                         (True, 5, 0, None))
+        # Une mesure compte par sa portée : une autre portée, ou une mesure absente, est un écart.
+        lag = event("run", "measure", {"scope": "lag", "elapsed_us": 10}, 0)
+        scoped = run.witness_identity(base, [*base[:2], lag, *base[3:]], [])["first_diff"]
+        self.assertEqual((scoped["index"], scoped["status"], scoped["event"]), (2, "mismatch", "measure"))
+        self.assertIn('"scope": "lag"', scoped["sqlx"])
+        self.assertNotIn("elapsed_us", scoped["sqlx"])
+        unmeasured = run.witness_identity(base, [*base[:2], *base[3:]], [])["first_diff"]
+        self.assertEqual((unmeasured["index"], unmeasured["status"]), (2, "mismatch"))
+        state = event("run", "db_state", {"state": {"slot": {"rows": 3}}}, 1)
+        changed = run.witness_identity(base, [*base[:4], state, base[5]], [])
+        self.assertFalse(changed["identical"])
+        first = changed["first_diff"]
+        self.assertEqual((first["index"], first["status"], first["step"], first["event"]),
+                         (3, "mismatch", 1, "db_state"))  # rang compté hors pool
+        self.assertIn('"rows": 3', first["sqlx"])
+        self.assertIn('"rows": 2', first["doctrust"])
+        moved = run.witness_identity(base, [base[0], {**base[1], "step": 1}, *base[2:]], [])
+        self.assertEqual((moved["first_diff"]["index"], moved["first_diff"]["status"]), (1, "mismatch"))
+        missing = run.witness_identity(base, base[:-1], [])
+        self.assertEqual((missing["checked"], missing["first_diff"]["status"], missing["first_diff"]["sqlx"]),
+                         (5, "missing", None))
+        extra = run.witness_identity(base[:-1], base, [])
+        self.assertEqual((extra["first_diff"]["status"], extra["first_diff"]["doctrust"]), ("unexpected", None))
+        leak = event("run", "error", {"category": "driver", "phase": "execute", "message": "mdp-synthetique"}, 0)
+        hidden = run.witness_identity([leak], [], ["mdp-synthetique"])
+        self.assertNotIn("mdp-synthetique", json.dumps(hidden))
+        self.assertIn("***", hidden["first_diff"]["doctrust"])
+        many = [event("run", "lot", {"rows": n}, n) for n in range(run.LOAD_DIFFERENCES + 5)]
+        bounded = run.witness_identity(many, [], [])
+        self.assertEqual((bounded["diverging"], len(bounded["differences"])),
+                         (run.LOAD_DIFFERENCES + 5, run.LOAD_DIFFERENCES))
+
+    def test_witness_refusals_run_nothing(self) -> None:
+        self.out.mkdir()
+        (self.out / "x").write_text("x", encoding="utf-8")
+        code, err = self.launch("ok", command="witness")
+        self.assertEqual(code, 2, err)
+        self.assertFalse((self.out / "doctrust").exists())
+        self.out = self.tmp / "usage"
+        code, err = self.launch("ok", rows=0, command="witness")
+        self.assertEqual(code, 2, err)
+        self.assertFalse(self.out.exists())
+        self.out = self.tmp / "environment"
+        code, err = self.launch("ok", engine="postgres", pg_url=None, command="witness")
+        self.assertEqual(code, 3, err)
+        self.assertFalse(self.out.exists())
+        self.out = self.tmp / "program"
+        code, err = self.launch("ok", program=str(self.tmp / "absent"), command="witness")
+        self.assertEqual(code, 3, err)
+        self.assertFalse((self.out / "report.json").exists())
+        self.out = self.tmp / "driver"
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, _ = self.launch("ok", "--driver", "sqlx", command="witness")
+        self.assertEqual(code, 2)
+        self.assertFalse(self.out.exists())
+        self.out = self.tmp / "secret"
+        code, err = self.launch("ok", f"--program-arg={SECRET_DSN}", command="witness")
+        self.assertEqual(code, 2, err)
+        self.assertFalse(self.out.exists())
+
+    def test_secrets_never_reach_the_witness_outputs(self) -> None:
+        code, err = self.launch("leak", engine="postgres", pg_url=SECRET_DSN, command="witness")
+        self.assertEqual(code, 0, err)
+        files = [path for path in self.out.rglob("*") if path.is_file()]
+        self.assertGreaterEqual(len(files), 7)
+        for path in files:
+            self.assertNotIn("motdepasse-synthetique", path.read_text(encoding="utf-8"), path)
+        self.assertNotIn("motdepasse-synthetique", self.stdout + err)
 
     # --- refus ---------------------------------------------------------------
 

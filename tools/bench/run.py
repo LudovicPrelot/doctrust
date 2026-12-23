@@ -15,6 +15,8 @@
         --consumer-delay-us <µs> --out <dossier> [...]
     python -I tools/bench/run.py load ... --scenario growth --rows <n> --batch-size <n>
         --payload <octets> --out <dossier> [...]
+    python -I tools/bench/run.py load ... --driver sqlx ...   (le témoin pilote direct, X1.3.d)
+    python -I tools/bench/run.py witness <options de load, sans --driver>
     python -I tools/bench/run.py endurance|compare ...   (X1.4 : pas encore disponibles)
 
 `load` (X1.3) lance une fois le programme de charge (target/debug/doctrust-load par
@@ -26,6 +28,13 @@ slow-consumer, erreur et issue de chaque lot, état final de slot et pool rendu
 (toutes ses sessions inactives, jamais plus que sa taille). Il rend 0 seulement pour une trace
 complète et conforme ; ses mesures de durée sont reportées sans être jugées
 (tools/bench/README.md § Charges).
+
+`witness` (X1.3.d) rejoue la même charge sur doctrust puis sur le témoin SQLx
+(`load --driver sqlx`), chacun dans <out>/<pilote>, et ne déclare la paire comparable
+que si les deux runs sont conformes et leurs traces identiques, durées et pool exceptés.
+Seule une paire comparable reporte les coûts des deux runs ; aucun écart n'est calculé
+sur des sorties différentes. Il rend 0 pour une paire comparable, 1 sinon
+(tools/bench/README.md § Témoin pilote direct).
 
 `contract` lance le programme sous test une fois par cas de <fixtures>/<layer>/ prévu
 pour le moteur, sans shell, dans son propre groupe de processus :
@@ -74,6 +83,7 @@ from __future__ import annotations
 import argparse
 import collections
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -1265,6 +1275,11 @@ def contract(args: argparse.Namespace) -> int:
 LOAD_PROGRAM = "target/debug/doctrust-load"  # cargo build --locked -p doctrust-load
 LOAD_TIMEOUT_S = 600.0
 LOAD_REPORT_VERSION = 1
+LOAD_DRIVERS = ("doctrust", "sqlx")  # sqlx : témoin pilote direct, référence de coût (crates/load/README.md)
+WITNESS_REPORT_VERSION = 1
+# Propre à chaque pilote : le pool, jugé par chaque run (pool_rule). Les mesures, elles, n'entrent dans
+# l'identité que par leur portée (witness_identity) : leurs durées sont le coût comparé.
+WITNESS_IGNORED = frozenset({"pool"})
 LOAD_CASES = {"growth": "load.growth", "reads": "load.reads", "slow-consumer": "load.slow-consumer",
               "worker": "load.worker", "writes": "load.writes"}
 WORKER_OPTIONS = ("requests", "concurrency", "rate", "keys", "corpus")
@@ -1680,7 +1695,9 @@ def load(args: argparse.Namespace) -> int:
     parameters = {name: getattr(args, name) for name in LOAD_OPTIONS[args.scenario]}
     if args.scenario == "reads":
         parameters["mode"] = parameters["mode"] or "stream"
-    argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario,
+    # Le pilote doctrust, par défaut, garde l'argv d'avant le témoin.
+    driver = [] if args.driver == "doctrust" else ["--driver", args.driver]
+    argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario, *driver,
             *(arg for name, value in parameters.items() if value is not None
               for arg in (f"--{name.replace('_', '-')}", str(value)))]
     expected: dict
@@ -1708,6 +1725,7 @@ def load(args: argparse.Namespace) -> int:
         "event_format": FORMAT_VERSION,
         "engine": args.engine,
         "scenario": args.scenario,
+        "driver": args.driver,
         "parameters": parameters,
         "diagnostic": diagnostic,
         "program": [args.program, *args.program_arg],
@@ -1745,6 +1763,8 @@ def load(args: argparse.Namespace) -> int:
         notes.insert(0, f"trace {result['trace']} : {(result['problem'] or {}).get('reason')}")
     if diagnostic:
         notes.insert(0, "témoin diagnostique (résultats complets en mémoire)")
+    if args.driver != "doctrust":
+        notes.insert(0, f"témoin {args.driver}")
     print(f"{status:<10} {case_id} {args.engine} ({result['events']} événements)"
           + "".join(f" ; {note}" for note in notes) + f" ; rapport : {report_path}")
     if leftover is not None and "schema" in leftover:
@@ -1806,27 +1826,103 @@ def load_leftover(result: dict, stderr_path: pathlib.Path, scratch: pathlib.Path
     return leftover or None
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="run.py", description="Lanceur de conformité et de charges Doctrust "
-                                                                "(X1.2, X1.3).")
-    commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("contract", help="exécute les cas d'une couche sur un moteur")
-    run.add_argument("--engine", required=True, choices=ENGINES)
-    run.add_argument("--layer", required=True, choices=LAYERS)
-    run.add_argument("--fixtures", required=True, type=pathlib.Path, help="racine du corpus (contracts/fixtures)")
-    run.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
-    run.add_argument("--program", default=DEFAULT_PROGRAM,
-                     help=f"exécutable du programme sous test (défaut : {DEFAULT_PROGRAM})")
-    run.add_argument("--program-arg", action="append", default=[],
-                     help="argument fixe placé avant le protocole (répétable ; --program-arg=-x)")
-    run.add_argument("--case", action="append", default=[], help="ID d'un cas à exécuter (répétable)")
-    run.add_argument("--known-gaps", type=pathlib.Path,
-                     help="liste versionnée des écarts connus admis (tools/bench/known-gaps.json)")
-    run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="délai par cas, en secondes")
-    run.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
-                     help="taille maximale d'une ligne d'événement")
-    run.set_defaults(handler=contract)
-    charge = commands.add_parser("load", help="exécute une charge et vérifie ce qu'elle observe (X1.3)")
+def witness_identity(reference: Iterable[dict], witness: Iterable[dict], secrets: list[str]) -> dict:
+    """Compare, rang par rang et au fil de la lecture, la trace doctrust (reference) à celle du témoin, sans
+    leur pool (WITNESS_IGNORED) : phase, étape, type et données doivent coïncider. Une mesure n'y entre que par
+    sa portée (scope) : leur nombre, leur étape et leur portée doivent coïncider, pas leurs durées. Un
+    événement doctrust sans pendant chez le témoin est missing, un événement du témoin en plus unexpected, deux
+    événements différents mismatch. Chaque écart porte son rang (dès 0, pool exclu), la phase, l'étape et le
+    type de l'événement doctrust (du témoin s'il manque), et les deux événements en extraits bornés, secrets
+    masqués ; seuls les LOAD_DIFFERENCES premiers sont gardés. Passé le premier écart, un événement en plus ou
+    en moins décale tous les rangs suivants."""
+    def kept(events: Iterable[dict]) -> Iterator[tuple]:
+        for event in events:
+            if event["event"] in WITNESS_IGNORED:
+                continue
+            data = {"scope": event["data"].get("scope")} if event["event"] == "measure" else event["data"]
+            yield event["phase"], event.get("step"), event["event"], data
+
+    def excerpt(item: tuple | None) -> str | None:
+        if item is None:
+            return None
+        phase, step, kind, data = item
+        return bound(json.dumps({"phase": phase, "step": step, "event": kind, "data": data}, ensure_ascii=False),
+                     secrets)
+
+    checked, diverging, differences = 0, 0, []
+    for index, (ours, theirs) in enumerate(itertools.zip_longest(kept(reference), kept(witness))):
+        checked += 1
+        if ours is not None and theirs is not None and canonical_equal(list(ours), list(theirs)):
+            continue
+        diverging += 1
+        if len(differences) < LOAD_DIFFERENCES:
+            status = "missing" if theirs is None else "unexpected" if ours is None else "mismatch"
+            phase, step, kind, _ = ours if ours is not None else theirs
+            differences.append({"index": index, "phase": phase, "step": step, "event": kind, "status": status,
+                                "doctrust": excerpt(ours), "sqlx": excerpt(theirs)})
+    return {"identical": diverging == 0, "checked": checked, "diverging": diverging,
+            "first_diff": differences[0] if differences else None, "differences": differences}
+
+
+def witness(args: argparse.Namespace) -> int:
+    """Rejoue la charge sur doctrust puis sur le témoin SQLx, chacun dans <out>/<pilote> comme load, et ne
+    déclare la paire comparable que si les deux runs sont conformes et leurs traces identiques, durées et
+    pool exceptés. Seule une paire comparable reporte ses coûts : aucun écart n'est calculé sur des sorties différentes
+    (le calcul relève de X1.4)."""
+    out = pathlib.Path(args.out)
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        return fail(f"--out doit être absent ou vide : {out}", EXIT_USAGE)
+    case_id = LOAD_CASES[args.scenario]
+    reports, codes = {}, {}
+    for driver in LOAD_DRIVERS:
+        code = load(argparse.Namespace(**{**vars(args), "driver": driver, "out": str(out / driver)}))
+        path = out / driver / "report.json"
+        if not path.exists():
+            return code  # refus avant toute charge (usage, environnement) : rien à comparer
+        reports[driver], codes[driver] = json.loads(path.read_text(encoding="utf-8")), code
+
+    def events(driver: str) -> Iterable[dict]:
+        trace = out / driver / "traces" / f"{case_id}.jsonl"
+        return read_trace(trace) if trace.exists() else ()
+
+    identity = witness_identity(events("doctrust"), events("sqlx"), environment_secrets(os.environ))
+    failing = [f"{driver} {reports[driver]['status']}" for driver in LOAD_DRIVERS
+               if reports[driver]["status"] != "conforming"]
+    if failing:
+        reason = f"run non conforme : {', '.join(failing)}"
+    elif not identity["identical"]:
+        first = identity["first_diff"]
+        reason = (f"sorties différentes : {identity['diverging']} écart(s), le premier au rang {first['index']} "
+                  f"({first['phase']}, {first['event']}, {first['status']})")
+    else:
+        reason = None
+    status = "comparable" if reason is None else "not_comparable"
+    report = {
+        "schema_version": WITNESS_REPORT_VERSION,
+        "command": "witness",
+        "event_format": FORMAT_VERSION,
+        "engine": args.engine,
+        "scenario": args.scenario,
+        "parameters": reports["doctrust"]["parameters"],
+        "status": status,
+        "reason": reason,
+        "runs": {driver: {"status": reports[driver]["status"], "exit_code": codes[driver],
+                          "report": f"{driver}/report.json", "trace": f"{driver}/traces/{case_id}.jsonl"}
+                 for driver in LOAD_DRIVERS},
+        "identity": identity,
+        "costs": {driver: reports[driver]["measures"] for driver in LOAD_DRIVERS} if reason is None else None,
+    }
+    report_path = out / "report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"{status:<14} {case_id} {args.engine} doctrust/sqlx" + (f" ; {reason}" if reason else "")
+          + f" ; rapport : {report_path}")
+    if EXIT_ENVIRONMENT in codes.values():
+        return EXIT_ENVIRONMENT
+    return EXIT_OK if status == "comparable" else EXIT_ABNORMAL
+
+
+def add_load_arguments(charge: argparse.ArgumentParser) -> None:
+    """Options d'une charge, communes à load et à witness."""
     charge.add_argument("--engine", required=True, choices=ENGINES)
     charge.add_argument("--scenario", required=True, choices=sorted(LOAD_CASES))
     charge.add_argument("--rows", type=int, help="writes, growth : nombre d'entrées (identifiants 1 à n)")
@@ -1855,10 +1951,41 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"exécutable du programme de charge (défaut : {LOAD_PROGRAM})")
     charge.add_argument("--program-arg", action="append", default=[],
                         help="argument fixe placé avant le protocole (répétable ; --program-arg=-x)")
-    charge.add_argument("--timeout", type=float, default=LOAD_TIMEOUT_S, help="délai de la charge, en secondes")
+    charge.add_argument("--timeout", type=float, default=LOAD_TIMEOUT_S,
+                        help="délai de la charge, en secondes (de chaque run sous witness)")
     charge.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
                         help="taille maximale d'une ligne d'événement")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="run.py", description="Lanceur de conformité et de charges Doctrust "
+                                                                "(X1.2, X1.3).")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("contract", help="exécute les cas d'une couche sur un moteur")
+    run.add_argument("--engine", required=True, choices=ENGINES)
+    run.add_argument("--layer", required=True, choices=LAYERS)
+    run.add_argument("--fixtures", required=True, type=pathlib.Path, help="racine du corpus (contracts/fixtures)")
+    run.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
+    run.add_argument("--program", default=DEFAULT_PROGRAM,
+                     help=f"exécutable du programme sous test (défaut : {DEFAULT_PROGRAM})")
+    run.add_argument("--program-arg", action="append", default=[],
+                     help="argument fixe placé avant le protocole (répétable ; --program-arg=-x)")
+    run.add_argument("--case", action="append", default=[], help="ID d'un cas à exécuter (répétable)")
+    run.add_argument("--known-gaps", type=pathlib.Path,
+                     help="liste versionnée des écarts connus admis (tools/bench/known-gaps.json)")
+    run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="délai par cas, en secondes")
+    run.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
+                     help="taille maximale d'une ligne d'événement")
+    run.set_defaults(handler=contract)
+    charge = commands.add_parser("load", help="exécute une charge et vérifie ce qu'elle observe (X1.3)")
+    add_load_arguments(charge)
+    charge.add_argument("--driver", choices=LOAD_DRIVERS, default=LOAD_DRIVERS[0],
+                        help="doctrust (défaut), ou sqlx, le témoin pilote direct")
     charge.set_defaults(handler=load)
+    pair = commands.add_parser("witness", help="exécute une charge sur doctrust puis sur le témoin SQLx, et ne la "
+                                               "déclare comparable que si leurs sorties sont identiques (X1.3)")
+    add_load_arguments(pair)
+    pair.set_defaults(handler=witness)
     for name, message in UNAVAILABLE.items():
         commands.add_parser(name, help=message, add_help=False)
     return parser

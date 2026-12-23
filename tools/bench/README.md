@@ -1,6 +1,6 @@
 # Lanceur de conformité
 
-`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). Il n'utilise que la bibliothèque standard de Python.
+`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). `witness` rejoue une charge sur doctrust et sur le témoin SQLx, et n'admet la comparaison que si leurs sorties sont identiques (§ Témoin pilote direct). Il n'utilise que la bibliothèque standard de Python.
 
 ```sh
 cargo build --locked -p doctrust-conformance   # programme par défaut : target/debug/doctrust-conformance
@@ -263,7 +263,7 @@ python -I tools/bench/run.py load --engine sqlite --scenario growth --rows 2000 
 
 Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
 
-- **Protocole d'appel.** `<programme> [--program-arg…] --engine <moteur> --scenario <scénario>`, suivi des options du scénario dans cet ordre :
+- **Protocole d'appel.** `<programme> [--program-arg…] --engine <moteur> --scenario <scénario>`, puis `--driver sqlx` sous `load --driver sqlx` seulement, suivi des options du scénario dans cet ordre :
   - `writes` : `--rows <n> --batch-size <n> [--incomplete-batch <indice>]` ;
   - `reads` : `--roots <n> --fanout <n> --chunk <n> --mode <stream|buffered>` (le lanceur passe toujours le mode, `stream` par défaut) ;
   - `worker` : `--requests <n> --concurrency <1-4> --rate <lots/s> --keys <n> --corpus <n>` ;
@@ -300,7 +300,7 @@ Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
 
   Tout autre est inattendu, relevé une fois par étape et par type sous `/setup/<type>`, `/batches/<i>/<type>`, `/state/<type>`, `/queries/<lecture>/<type>`, `/lots/<i>/<type>`, `/run/<type>` ou `/cleanup/<type>`, comme toute étape au-delà de l'étape finale (`/steps/<n>`). Les écarts suivent l'ordre de la trace : le premier est celui du `setup` s'il y en a un, ceux du `cleanup` viennent en dernier. Les mesures ne sont pas jugées.
 - **Sorties dans `--out`** (absent ou vide) : `traces/load.<scénario>.jsonl`, `stderr/load.<scénario>.log` et `report.json` (`schema_version: 1`), qui contient :
-  - `command: load`, `engine`, `scenario`, `parameters` (les options du scénario, sous leur nom à tiret bas : `incomplete_batch` vaut `null` s'il est absent, `mode` vaut `stream` par défaut), `program`, `environment` (comme `contract`) ;
+  - `command: load`, `engine`, `scenario`, `driver` (`doctrust` par défaut, ou `sqlx`), `parameters` (les options du scénario, sous leur nom à tiret bas : `incomplete_batch` vaut `null` s'il est absent, `mode` vaut `stream` par défaut), `program`, `environment` (comme `contract`) ;
   - `diagnostic` : `true` pour `reads` en mode `buffered`, témoin diagnostique à résultats complets en mémoire, `false` sinon ;
   - `expected_state` (tous les scénarios sauf `reads`) ou `expected_reads` (`reads`) ; pour `worker` et `slow-consumer`, `expected_faults` : `violations`, `abandons` et `recovered` attendus ;
   - `status` : `conforming`, `divergent` si la trace est complète, `abnormal` sinon ;
@@ -308,10 +308,39 @@ Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
   - `comparison` : `verdict`, `checked`, `diverging`, `first_diff`, `differences` (20 au plus) et `observed_state` (l'état final unique de la trace, `null` pour `reads`) ;
   - `measures` : `run_us`, puis `batches` et `batch_us` (`min`, `median` basse, `max`) pour `writes` et `growth`, `queries_us` (durée par lecture) pour `reads`, ou `lots`, `lot_us` et `lag_us` (même résumé des durées et des retards des lots) et `pool` (dernier état observé) pour `worker` et `slow-consumer` ;
   - `leftover` : `null`, ou la base que la charge a pu laisser : `schema` et `drop` (voir « Base laissée »), `directory` si le dossier temporaire résiste à la suppression.
-- **Bilan.** Une ligne sur stdout : statut, charge, moteur, nombre d'événements, puis, s'il y a lieu, « témoin diagnostique », l'état de la trace et sa raison, et le premier écart.
+- **Bilan.** Une ligne sur stdout : statut, charge, moteur, nombre d'événements, puis, s'il y a lieu, « témoin sqlx », « témoin diagnostique », l'état de la trace et sa raison, et le premier écart.
 - **Codes.**
   - 0 : trace complète et conforme ;
   - 1 : trace anormale ou divergente ;
-  - 2 : usage invalide : option d'un autre scénario ou option requise absente ; `--rows` hors de 1 à 2⁶³−1 (identifiants `BIGINT`), `--batch-size` hors de 1 à 2⁶⁴−1, `--incomplete-batch` hors des paquets, `--payload` hors de 1 à 2²⁰ ; `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `--requests` ou `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶ ; `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ;
+  - 2 : usage invalide : option d'un autre scénario ou option requise absente, pilote inconnu ; `--rows` hors de 1 à 2⁶³−1 (identifiants `BIGINT`), `--batch-size` hors de 1 à 2⁶⁴−1, `--incomplete-batch` hors des paquets, `--payload` hors de 1 à 2²⁰ ; `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `--requests` ou `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶ ; `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ;
   - 3 : programme introuvable ou non lançable, ou `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL ;
+  - 70 : erreur interne.
+
+## Témoin pilote direct
+
+`witness` rejoue une charge sur doctrust, puis sur le témoin SQLx (`load --driver sqlx`, `crates/load/README.md` § Témoin pilote direct), et garde les deux traces (docs/reference-php-et-memoire.md § X1.3, point 4). Il prend les options de `load`, sauf `--driver`.
+
+```sh
+python -I tools/bench/run.py witness --engine sqlite --scenario worker --requests 2000 --concurrency 4 \
+  --rate 500 --keys 64 --corpus 1000 --out artifacts/X1.3/sqlite-witness-worker
+```
+
+- **Deux runs.** Chacun est un `load` complet, avec ses vérifications, son rapport et sa trace, dans `<out>/doctrust` puis `<out>/sqlx`. Les deux runs ont les mêmes options : seul `--driver sqlx` s'ajoute à l'argv du témoin. Un refus avant la charge (usage, environnement) arrête `witness` avec le code de `load`, sans `report.json` à la racine de `--out`.
+- **Identité des sorties.** Les deux traces sont comparées rang par rang, au fil de la lecture, sans leur pool (`pool`) : il est propre à chaque pilote, et déjà jugé par sa règle dans chaque run. Une mesure (`measure`) n'y entre que par sa portée (`scope`) : nombre, étape et portée des mesures doivent coïncider, pas leurs durées, qui sont le coût comparé. Phase, étape, type et données doivent coïncider : résultats et erreurs de chaque unité, lignes, octets et empreintes lues, état SQL final. Un ordre différent est un écart, même si chaque run reste conforme.
+  - Un écart vaut `missing` (un événement doctrust sans pendant chez le témoin), `unexpected` (un événement du témoin en plus) ou `mismatch`.
+  - Il porte son rang (dès 0, pool exclu), la phase, l'étape et le type de l'événement doctrust (ou du témoin, s'il manque), et les deux événements en extraits bornés, secrets masqués. Seuls les 20 premiers écarts sont gardés.
+  - Après un événement en plus ou en moins, les rangs suivants sont décalés : seul le premier écart localise la cause.
+- **Comparable.** La paire est `comparable` seulement si les deux runs sont `conforming` et leurs traces identiques. Sinon, elle est `not_comparable`, avec sa raison : un run non conforme, ou des sorties différentes.
+- **Aucun écart sur des sorties différentes.** Seule une paire comparable reporte ses coûts (`costs`). Une paire non comparable n'en reporte aucun. Le calcul des écarts de durée et de ressources relève de X1.4 (`compare`).
+- **Sorties dans `--out`** (absent ou vide) : `doctrust/` et `sqlx/`, ceux de `load`, puis `report.json` (`schema_version: 1`), qui contient :
+  - `command: witness`, `event_format`, `engine`, `scenario`, `parameters` (ceux de `load`) ;
+  - `status` : `comparable` ou `not_comparable`, et `reason` (`null` si comparable) ;
+  - `runs` : par pilote, `status` et `exit_code` de son `load`, et les chemins de son `report` et de sa `trace`, relatifs à `--out` ;
+  - `identity` : `identical`, `checked` (événements comparés), `diverging`, `first_diff`, `differences` (20 au plus) ;
+  - `costs` : par pilote, les `measures` de son rapport, ou `null` si la paire n'est pas comparable.
+- **Bilan.** Les deux lignes des runs, puis une ligne : statut, charge, moteur, raison s'il y a lieu, chemin du rapport.
+- **Codes.**
+  - 0 : paire comparable ;
+  - 1 : paire non comparable ;
+  - 2, 3 : refus de `load` avant la charge, ou `--out` non vide ; 3 aussi si un run n'a pu être lancé (son rapport est alors `abnormal`) ;
   - 70 : erreur interne.

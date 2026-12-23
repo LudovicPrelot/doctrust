@@ -228,7 +228,9 @@ dependencies = [
  "doctrust-dbal",
  "doctrust-driver-postgres",
  "doctrust-driver-sqlite",
+ "futures-core",
  "serde_json",
+ "sqlx",
  "tokio",
 ]
 

@@ -12,6 +12,7 @@
 //! Adapté de `crates/conformance/src/database.rs`, dupliqué parce que ce crate n'a pas
 //! de bibliothèque.
 
+use crate::direct::Direct;
 use doctrust_dbal::pool::{Connector, Timer};
 use doctrust_dbal::Driver::Connection::Connection as _;
 use doctrust_dbal::Query::Query;
@@ -62,6 +63,10 @@ pub trait Fresh {
     /// Sessions que `driver` a ouvertes depuis sa création : plus que le pool n'en garde
     /// si une session a été écartée et remplacée.
     fn opened(driver: &Self::Driver) -> usize;
+
+    /// Pool SQLx du témoin sur la même base, mêmes réglages que le pilote, `size`
+    /// connexions au plus.
+    fn direct(&self, rt: &Runtime, size: u32) -> Result<Direct, DbError>;
 
     /// Supprime la base ; rend la raison d'un échec.
     fn remove(&mut self, rt: &Runtime) -> Result<(), String>;
@@ -146,6 +151,11 @@ impl Fresh for SqliteFile {
 
     fn opened(driver: &SqliteDriver) -> usize {
         driver.opened()
+    }
+
+    fn direct(&self, rt: &Runtime, size: u32) -> Result<Direct, DbError> {
+        let _runtime = rt.enter();
+        Ok(Direct::sqlite(&self.path, size))
     }
 
     fn remove(&mut self, _rt: &Runtime) -> Result<(), String> {
@@ -235,6 +245,11 @@ impl Fresh for PostgresSchema {
 
     fn opened(driver: &PgDriver) -> usize {
         driver.opened()
+    }
+
+    fn direct(&self, rt: &Runtime, size: u32) -> Result<Direct, DbError> {
+        let _runtime = rt.enter();
+        Direct::postgres(&self.url, &self.name, size)
     }
 
     fn remove(&mut self, rt: &Runtime) -> Result<(), String> {

@@ -255,3 +255,42 @@ fn the_slow_consumer_and_the_growth_run_on_the_server() {
     left_nothing(&url, &run);
     check_growth(&run.events, 300, 100, 2_048);
 }
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn the_sqlx_witness_replays_every_load_with_the_same_trace() {
+    let Some(url) = server() else {
+        return;
+    };
+    let slow = WorkerLoad {
+        requests: 20,
+        delay_us: Some(200),
+        ..WORKER
+    };
+    for (args, case) in [
+        (writes_args(ENGINE, 2_000, 100, Some(7)), WRITES_CASE),
+        (growth_args(ENGINE, 300, 100, 2_048), GROWTH_CASE),
+        (
+            reads_args(ENGINE, 1_000, 3, 250, Some("stream")),
+            READS_CASE,
+        ),
+        (
+            reads_args(ENGINE, 1_000, 3, 250, Some("buffered")),
+            READS_CASE,
+        ),
+        (WORKER.args(ENGINE), WORKER_CASE),
+        (slow.args(ENGINE), SLOW_CASE),
+    ] {
+        let run = same_as_witness(ENGINE, &args, case, &[]);
+        left_nothing(&url, &run);
+        if case == WORKER_CASE {
+            WORKER.check(&run.events, DUPLICATE);
+        }
+        if case == SLOW_CASE {
+            slow.check(&run.events, DUPLICATE);
+        }
+    }
+}

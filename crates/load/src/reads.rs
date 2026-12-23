@@ -33,10 +33,11 @@
 //! (`scope: query`). À l'étape qui suit : `measure` (`scope: run`, somme des durées des
 //! lectures).
 
+use crate::access::{cells, Access, Cell, Dbal, Driver, Rows, Session};
 use crate::entries::{fnv1a, FNV_OFFSET};
 use crate::events::{Emitter, Phase};
 use crate::fresh::Fresh;
-use crate::harness::{micros, setup_failure, Load, ACQUIRE_TIMEOUT};
+use crate::harness::{micros, setup_failure, with_direct, Load, ACQUIRE_TIMEOUT};
 use crate::observe;
 use crate::Failure;
 use doctrust_dbal::pool::{Connector, Lease, Pool, Timer};
@@ -146,7 +147,7 @@ impl Shape {
     pub fn expected(&self, read: Read, platform: Platform) -> Tally {
         let mut tally = Tally::default();
         let push = |tally: &mut Tally, values: Vec<Value>| {
-            tally.row(&values).expect("valeurs entières et textuelles");
+            tally.row(&cells(&values).expect("valeurs entières et textuelles"));
         };
         match read {
             Read::Page => {
@@ -233,33 +234,31 @@ impl Tally {
         }
     }
 
-    /// Compte une ligne consommée. Seuls entiers et textes sont attendus.
-    fn row(&mut self, values: &[Value]) -> Result<(), String> {
+    /// Compte une ligne consommée (entiers et textes).
+    fn row(&mut self, cells: &[Cell<'_>]) {
         let mut line = String::new();
-        for (index, value) in values.iter().enumerate() {
+        for (index, cell) in cells.iter().enumerate() {
             if index > 0 {
                 line.push('\t');
             }
-            match value {
-                Value::Integer(number) => {
+            match cell {
+                Cell::Int(number) => {
                     self.bytes += 8;
                     line.push_str(&number.to_string());
                 }
-                Value::Text(text) => {
+                Cell::Text(text) => {
                     self.bytes += text.len() as u64;
                     line.push_str(text);
                 }
-                other => return Err(format!("valeur inattendue : {other:?}")),
             }
         }
         line.push('\n');
         self.rows += 1;
         self.digest = fnv1a(self.digest, line.as_bytes());
-        self.last_key = match values.first() {
-            Some(Value::Integer(key)) => Some(*key),
+        self.last_key = match cells.first() {
+            Some(Cell::Int(key)) => Some(*key),
             _ => None,
         };
-        Ok(())
     }
 
     pub fn to_json(&self, read: Read, mode: Mode) -> Json {
@@ -289,23 +288,48 @@ impl Load for Reads {
         rt: &Runtime,
         platform: Platform,
         fresh: &F,
+        driver: Driver,
         emitter: &mut Emitter<W>,
     ) -> Result<(), Failure> {
         let shape = &self.0;
-        let driver = match fresh.driver() {
-            Ok(driver) => driver,
+        let connector = match fresh.driver() {
+            Ok(connector) => connector,
             Err(error) => return setup_failure(emitter, platform, &error, "base fraîche"),
         };
-        let pool = Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT);
+        let pool = Pool::new(connector, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT);
         if let Err(error) = rt.block_on(setup(&pool, platform, shape)) {
             return setup_failure(emitter, platform, &error, "données de lecture");
         }
+        match driver {
+            Driver::Doctrust => {
+                let access = Dbal::new(&pool, platform, F::opened);
+                self.queries(rt, &access, platform, emitter)
+            }
+            Driver::Sqlx => {
+                drop(pool);
+                with_direct(rt, fresh, 1, platform, emitter, |direct, emitter| {
+                    self.queries(rt, direct, platform, emitter)
+                })
+            }
+        }
+    }
+}
 
+impl Reads {
+    /// Section mesurée : une lecture par étape, puis la durée de la charge.
+    fn queries<A: Access, W: Write>(
+        &self,
+        rt: &Runtime,
+        access: &A,
+        platform: Platform,
+        emitter: &mut Emitter<W>,
+    ) -> Result<(), Failure> {
+        let shape = &self.0;
         let mut total = Duration::ZERO;
         for (index, read) in (0u64..).zip(READS) {
             let step = Phase::Run(index);
             let begun = Instant::now();
-            let outcome = rt.block_on(perform(&pool, platform, shape, read));
+            let outcome = rt.block_on(perform(access, platform, shape, read));
             let elapsed = begun.elapsed();
             total += elapsed;
             let stop = match outcome {
@@ -505,13 +529,13 @@ pub async fn insert<C: Connector, T: Timer>(
 }
 
 /// Exécute la lecture `read` et rend ses compteurs.
-async fn perform<C: Connector, T: Timer>(
-    pool: &Pool<C, T>,
+async fn perform<A: Access>(
+    access: &A,
     platform: Platform,
     shape: &Shape,
     read: Read,
 ) -> Result<Tally, Stop> {
-    let mut lease = pool.acquire().await?;
+    let mut lease = access.acquire().await?;
     let mut tally = Tally::default();
     let mode = shape.mode;
     match read {
@@ -521,7 +545,6 @@ async fn perform<C: Connector, T: Timer>(
             fetch(
                 &mut lease,
                 &mut tally,
-                platform,
                 &keyset_sql(platform),
                 params,
                 mode,
@@ -534,16 +557,7 @@ async fn perform<C: Connector, T: Timer>(
             let mut after = 0;
             loop {
                 let params = vec![Value::from(after), int(shape.chunk)];
-                let rows = fetch(
-                    &mut lease,
-                    &mut tally,
-                    platform,
-                    &sql,
-                    params,
-                    mode,
-                    shape.chunk,
-                )
-                .await?;
+                let rows = fetch(&mut lease, &mut tally, &sql, params, mode, shape.chunk).await?;
                 if rows < shape.chunk {
                     break;
                 }
@@ -557,7 +571,6 @@ async fn perform<C: Connector, T: Timer>(
             fetch(
                 &mut lease,
                 &mut tally,
-                platform,
                 &join_sql(platform),
                 params,
                 mode,
@@ -571,36 +584,34 @@ async fn perform<C: Connector, T: Timer>(
 
 /// Envoie une instruction et consomme son résultat selon `mode` ; rend ses lignes.
 /// `bound` borne la lecture complète du mode `buffered`.
-async fn fetch<C: Connector, T: Timer>(
-    lease: &mut Lease<'_, C, T>,
+async fn fetch<S: Session>(
+    lease: &mut S,
     tally: &mut Tally,
-    platform: Platform,
     sql: &str,
     params: Vec<Value>,
     mode: Mode,
     bound: u64,
 ) -> Result<u64, Stop> {
     tally.statement(sql);
-    let mut result = lease
-        .query(Query::new(platform, sql).with_params(params))
-        .await?;
-    let mut rows = 0;
+    let mut result = lease.query(sql, params).await?;
     match mode {
         Mode::Stream => {
-            while let Some(row) = result.fetchNumeric().await? {
-                tally.row(row.values())?;
+            let mut rows = 0;
+            while result.next(|cells| tally.row(cells)).await?.is_some() {
                 rows += 1;
             }
+            Ok(rows)
         }
         Mode::Buffered => {
             let bound = usize::try_from(bound).unwrap_or(usize::MAX);
-            for row in result.fetchAllNumeric(bound).await? {
-                tally.row(row.values())?;
-                rows += 1;
-            }
+            result
+                .all(bound, |cells| {
+                    tally.row(cells);
+                    Ok(())
+                })
+                .await
         }
     }
-    Ok(rows)
 }
 
 #[cfg(test)]
@@ -682,10 +693,9 @@ mod tests {
     #[test]
     fn a_row_is_counted_in_bytes_and_digested() {
         let mut tally = Tally::default();
-        tally.row(&root_row(1)).expect("ligne");
+        tally.row(&cells(&root_row(1)).expect("ligne"));
         assert_eq!((tally.rows, tally.bytes, tally.last_key), (1, 14, Some(1)));
         assert_eq!(tally.digest, fnv1a(FNV_OFFSET, b"1\troot-1\n"));
-        assert!(tally.row(&[Value::Float(1.5)]).is_err());
         tally.statement("SELECT 1");
         tally.statement("SELECT 1");
         tally.statement("SELECT 2");
@@ -718,7 +728,7 @@ mod tests {
             Value::from(child_label(1_351)),
         ];
         let mut tally = Tally::default();
-        tally.row(&first).expect("ligne");
+        tally.row(&cells(&first).expect("ligne"));
         assert_eq!(tally.bytes, 8 + 8 + 8 + 10);
         let json = expected.to_json(Read::Join, Mode::Buffered);
         assert_eq!(json["query"], "join");
@@ -733,7 +743,7 @@ mod tests {
             let expected = shape.expected(read, Platform::Sqlite);
             assert_eq!(verdict(&shape, read, Platform::Sqlite, &expected), None);
             let mut extra_row = expected.clone();
-            extra_row.row(&root_row(1)).expect("ligne");
+            extra_row.row(&cells(&root_row(1)).expect("ligne"));
             let mut extra_trip = expected.clone();
             extra_trip.round_trips += 1;
             let mut other_sql = expected.clone();
@@ -777,33 +787,53 @@ mod tests {
         rt.block_on(setup(&pool, Platform::Sqlite, &shape))
             .expect("données");
         let sql = keyset_sql(Platform::Sqlite);
-        let run = |mode: Mode, bound: u64| {
-            rt.block_on(async {
-                let mut lease = pool.acquire().await.expect("emprunt");
-                let mut tally = Tally::default();
-                let params = vec![Value::from(0i64), int(5)];
-                let outcome = fetch(
-                    &mut lease,
-                    &mut tally,
-                    Platform::Sqlite,
-                    &sql,
-                    params,
-                    mode,
-                    bound,
-                )
-                .await;
-                (outcome, tally.rows)
-            })
-        };
-        // Cinq lignes : le flux ignore la borne, le résultat complet la respecte.
-        assert!(matches!(run(Mode::Stream, 2), (Ok(5), 5)));
-        assert!(matches!(run(Mode::Buffered, 5), (Ok(5), 5)));
-        match run(Mode::Buffered, 2) {
-            (Err(Stop::Db(error)), 0) => {
-                assert_eq!(error.kind(), doctrust_dbal::DbErrorKind::BoundExceeded)
-            }
-            other => panic!("borne dépassée attendue, lu {other:?}"),
+        async fn five<A: Access>(
+            access: &A,
+            sql: &str,
+            mode: Mode,
+            bound: u64,
+        ) -> (Result<u64, Stop>, u64) {
+            let mut lease = access.acquire().await.expect("emprunt");
+            let mut tally = Tally::default();
+            let params = vec![Value::from(0i64), int(5)];
+            let outcome = fetch(&mut lease, &mut tally, sql, params, mode, bound).await;
+            (outcome, tally.rows)
         }
+        let check = |runs: [(Result<u64, Stop>, u64); 3], driver: &str| {
+            // Cinq lignes : le flux ignore la borne, le résultat complet la respecte.
+            let [stream, whole, bounded] = runs;
+            assert!(matches!(stream, (Ok(5), 5)), "{driver} : {stream:?}");
+            assert!(matches!(whole, (Ok(5), 5)), "{driver} : {whole:?}");
+            match bounded {
+                (Err(Stop::Db(error)), 0) => {
+                    assert_eq!(error.kind(), doctrust_dbal::DbErrorKind::BoundExceeded)
+                }
+                other => panic!("{driver} : borne dépassée attendue, lu {other:?}"),
+            }
+        };
+        let dbal = Dbal::new(&pool, Platform::Sqlite, <SqliteFile as Fresh>::opened);
+        let direct = file.direct(&rt, 1).expect("témoin");
+        check(
+            rt.block_on(async {
+                [
+                    five(&dbal, &sql, Mode::Stream, 2).await,
+                    five(&dbal, &sql, Mode::Buffered, 5).await,
+                    five(&dbal, &sql, Mode::Buffered, 2).await,
+                ]
+            }),
+            "doctrust",
+        );
+        check(
+            rt.block_on(async {
+                [
+                    five(&direct, &sql, Mode::Stream, 2).await,
+                    five(&direct, &sql, Mode::Buffered, 5).await,
+                    five(&direct, &sql, Mode::Buffered, 2).await,
+                ]
+            }),
+            "sqlx",
+        );
+        rt.block_on(direct.close());
         drop(pool);
         file.remove(&rt).expect("suppression");
     }

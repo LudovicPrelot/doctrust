@@ -20,10 +20,11 @@
 //! `measure` (`scope: run`, somme des durées des paquets : l'émission des événements,
 //! que ralentit un lecteur lent, n'y entre pas) puis `db_state`.
 
+use crate::access::{Access, Dbal, Driver, Session, Transaction};
 use crate::entries::{label, payload, Plan, State};
 use crate::events::{Emitter, Phase};
 use crate::fresh::Fresh;
-use crate::harness::{micros, setup_failure, Load, ACQUIRE_TIMEOUT};
+use crate::harness::{micros, setup_failure, with_direct, Load, ACQUIRE_TIMEOUT};
 use crate::observe;
 use crate::Failure;
 use doctrust_dbal::pool::{Connector, Pool, Timer};
@@ -102,20 +103,81 @@ impl Load for Writes {
         rt: &Runtime,
         platform: Platform,
         fresh: &F,
+        driver: Driver,
         emitter: &mut Emitter<W>,
     ) -> Result<(), Failure> {
         let plan = &self.plan;
         let table = self.table();
-        let driver = match fresh.driver() {
-            Ok(driver) => driver,
+        let connector = match fresh.driver() {
+            Ok(connector) => connector,
             Err(error) => return setup_failure(emitter, platform, &error, "base fraîche"),
         };
-        let pool = Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT);
+        let pool = Pool::new(connector, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT);
         if let Err(error) = rt.block_on(create_table(&pool, platform, table)) {
             return setup_failure(emitter, platform, &error, &format!("table {table}"));
         }
 
         let insert = insert_sql(platform, table);
+        match driver {
+            Driver::Doctrust => {
+                let access = Dbal::new(&pool, platform, F::opened);
+                self.batches(rt, &access, platform, &insert, emitter)?;
+            }
+            Driver::Sqlx => {
+                drop(pool);
+                with_direct(rt, fresh, 1, platform, emitter, |direct, emitter| {
+                    self.batches(rt, direct, platform, &insert, emitter)
+                })?;
+            }
+        }
+
+        let after = Phase::Run(plan.batches());
+        // Connexion neuve, hors du pool de la charge : l'état lu est celui qui a été validé.
+        let reader = match fresh.driver() {
+            Ok(connector) => {
+                Pool::new(connector, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT)
+            }
+            Err(error) => {
+                emitter.emit(after, "error", observe::error_data(platform, &error))?;
+                return Err(Failure::Stopped(format!("relecture : {error}")));
+            }
+        };
+        let observed = match rt.block_on(read_state(&reader, platform, table)) {
+            Ok(Ok(state)) => state,
+            Ok(Err(reason)) => return Err(Failure::Stopped(format!("relecture : {reason}"))),
+            Err(error) => {
+                emitter.emit(after, "error", observe::error_data(platform, &error))?;
+                return Err(Failure::Stopped(format!("relecture : {error}")));
+            }
+        };
+        emitter.emit(
+            after,
+            "db_state",
+            json!({"state": {table: observed.to_json()}}),
+        )?;
+        let expected = plan.expected_by(|id| self.label(id));
+        if observed != expected {
+            return Err(Failure::Stopped(format!(
+                "état final faux : attendu {}, observé {}",
+                expected.to_json(),
+                observed.to_json()
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Writes {
+    /// Section mesurée : un paquet par étape, puis la durée de la charge.
+    fn batches<A: Access, W: Write>(
+        &self,
+        rt: &Runtime,
+        access: &A,
+        platform: Platform,
+        insert: &str,
+        emitter: &mut Emitter<W>,
+    ) -> Result<(), Failure> {
+        let plan = &self.plan;
         let mut total = Duration::ZERO;
         let mut stop = None;
         for index in 0..plan.batches() {
@@ -123,9 +185,8 @@ impl Load for Writes {
             let incomplete = plan.incomplete() == Some(index);
             let begun = Instant::now();
             let outcome = rt.block_on(write_batch(
-                &pool,
-                platform,
-                &insert,
+                access,
+                insert,
                 |id| self.label(id),
                 plan.batch(index),
                 incomplete,
@@ -176,35 +237,6 @@ impl Load for Writes {
             "measure",
             json!({"scope": "run", "elapsed_us": micros(total)}),
         )?;
-        // Connexion neuve, hors du pool de la charge : l'état lu est celui qui a été validé.
-        let reader = match fresh.driver() {
-            Ok(driver) => Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT),
-            Err(error) => {
-                emitter.emit(after, "error", observe::error_data(platform, &error))?;
-                return Err(Failure::Stopped(format!("relecture : {error}")));
-            }
-        };
-        let observed = match rt.block_on(read_state(&reader, platform, table)) {
-            Ok(Ok(state)) => state,
-            Ok(Err(reason)) => return Err(Failure::Stopped(format!("relecture : {reason}"))),
-            Err(error) => {
-                emitter.emit(after, "error", observe::error_data(platform, &error))?;
-                return Err(Failure::Stopped(format!("relecture : {error}")));
-            }
-        };
-        emitter.emit(
-            after,
-            "db_state",
-            json!({"state": {table: observed.to_json()}}),
-        )?;
-        let expected = plan.expected_by(|id| self.label(id));
-        if observed != expected {
-            return Err(Failure::Stopped(format!(
-                "état final faux : attendu {}, observé {}",
-                expected.to_json(),
-                observed.to_json()
-            )));
-        }
         Ok(())
     }
 }
@@ -229,10 +261,10 @@ fn insert_sql(platform: Platform, table: &str) -> String {
     format!("INSERT INTO {table} (id, label) VALUES ({id}, {label})")
 }
 
-/// Requête d'insertion de l'entrée `id`, de libellé `label`.
-fn entry(platform: Platform, insert: &str, id: u64, label: String) -> Query {
+/// Paramètres de l'insertion de l'entrée `id`, de libellé `label`.
+fn entry(id: u64, label: String) -> Vec<Value> {
     let key = i64::try_from(id).expect("identifiant borné par Plan::new");
-    Query::new(platform, insert).with_params(vec![Value::from(key), Value::from(label)])
+    vec![Value::from(key), Value::from(label)]
 }
 
 async fn create_table<C: Connector, T: Timer>(
@@ -249,9 +281,8 @@ async fn create_table<C: Connector, T: Timer>(
 /// Écrit le paquet `ids` dans sa transaction et rend le nombre de lignes validées. Un
 /// paquet `incomplete` reçoit, après sa première moitié, sa première entrée une seconde
 /// fois. En échec, l'unité est annulée (`rollback_after`) et l'erreur rendue.
-async fn write_batch<C: Connector, T: Timer>(
-    pool: &Pool<C, T>,
-    platform: Platform,
+async fn write_batch<A: Access>(
+    access: &A,
     insert: &str,
     label: impl Fn(u64) -> String,
     ids: RangeInclusive<u64>,
@@ -259,8 +290,8 @@ async fn write_batch<C: Connector, T: Timer>(
 ) -> Result<u64, DbError> {
     let first = *ids.start();
     let fault_after = incomplete.then(|| first + (ids.end() - first) / 2);
-    let mut lease = pool.acquire().await?;
-    let mut transaction = lease.begin(platform).await?;
+    let mut lease = access.acquire().await?;
+    let mut transaction = lease.begin().await?;
     let mut affected = 0;
     for id in ids {
         let mut statements = vec![id];
@@ -268,10 +299,7 @@ async fn write_batch<C: Connector, T: Timer>(
             statements.push(first);
         }
         for key in statements {
-            match transaction
-                .exec(entry(platform, insert, key, label(key)))
-                .await
-            {
+            match transaction.exec(insert, entry(key, label(key))).await {
                 Ok(rows) => affected += rows,
                 Err(error) => return Err(transaction.rollback_after(error).await),
             }

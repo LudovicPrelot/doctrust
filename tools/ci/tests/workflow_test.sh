@@ -148,16 +148,17 @@ else
   in_step "le rapport SQLite est publié même en échec" conformance "Preuves du run" '^[[:space:]]*if:[[:space:]]*always\(\)[[:space:]]*$'
   in_step "le rapport PostgreSQL est publié même en échec" postgres "Preuves du run" '^[[:space:]]*if:[[:space:]]*always\(\)[[:space:]]*$'
   # X1.3 : run.py load rejoue writes, reads, le témoin buffered, le worker durable, le
-  # consommateur lent et la croissance des entrées sur le vrai programme, dans le job
-  # SQLite, même si le rejeu X1.2 diverge, mais pas sans programme compilé.
+  # consommateur lent et la croissance des entrées, et run.py witness rejoue le worker sur
+  # doctrust et sur le témoin SQLx, sur le vrai programme, dans le job SQLite, même si le
+  # rejeu X1.2 diverge, mais pas sans programme compilé.
   in_step "le job SQLite compile le programme de charge" conformance "Programme de charge" 'cargo build --locked -p doctrust-load[[:space:]]*$'
   in_step "la compilation du programme de charge porte un id" conformance "Programme de charge" '^[[:space:]]*id:[[:space:]]*load-build[[:space:]]*$'
   in_step "le programme de charge est compilé même si le rejeu X1.2 diverge" conformance "Programme de charge" '^[[:space:]]*if:[[:space:]]*\$\{\{ !cancelled\(\) \}\}[[:space:]]*$'
-  count_in_job "les six charges passent par l'enregistreur de preuves (X1.3)" conformance 'sh tools/evidence/run\.sh --task X1\.3 ' 6
+  count_in_job "les sept charges passent par l'enregistreur de preuves (X1.3)" conformance 'sh tools/evidence/run\.sh --task X1\.3 ' 7
   count_in_job "aucun job serveur ne rejoue de charge X1.3" postgres 'tools/evidence/run\.sh --task X1\.3 ' 0
   load_if="^[[:space:]]*if:[[:space:]]*\\\$\\{\\{ !cancelled\\(\\) && steps\\.load-build\\.outcome == 'success' \\}\\}[[:space:]]*\$"
   for step in "charge writes sqlite" "charge reads sqlite" "témoin diagnostique reads sqlite" "worker durable sqlite" \
-    "consommateur lent sqlite" "croissance des entrées sqlite"; do
+    "consommateur lent sqlite" "croissance des entrées sqlite" "témoin sqlx worker sqlite"; do
     in_step "« $step » a lieu même si X1.2 diverge, pas sans programme" conformance "$step" "$load_if"
     in_step "« $step » passe par l'enregistreur" conformance "$step" 'sh tools/evidence/run\.sh --task X1\.3 '
   done
@@ -174,6 +175,9 @@ else
   in_step "le consommateur lent garde son rapport" conformance "consommateur lent sqlite" '--out artifacts/X1\.3/sqlite-slow-consumer[[:space:]]*$'
   in_step "la croissance écrit des entrées de 2 Kio" conformance "croissance des entrées sqlite" '^[[:space:]]*-- python3 -I tools/bench/run\.py load --engine sqlite --scenario growth --rows 300 --batch-size 100 --payload 2048[[:space:]]*$'
   in_step "la croissance garde son rapport" conformance "croissance des entrées sqlite" '^[[:space:]]*--out artifacts/X1\.3/sqlite-growth[[:space:]]*$'
+  in_step "le témoin rejoue le worker sur doctrust et sur SQLx" conformance "témoin sqlx worker sqlite" '^[[:space:]]*-- python3 -I tools/bench/run\.py witness --engine sqlite --scenario worker[[:space:]]*$'
+  in_step "le témoin injecte les fautes du worker" conformance "témoin sqlx worker sqlite" '^[[:space:]]*--requests 400 --concurrency 4 '
+  in_step "le témoin garde ses deux runs" conformance "témoin sqlx worker sqlite" '--out artifacts/X1\.3/sqlite-witness-worker[[:space:]]*$'
   others=$(grep -Eo 'rust:[0-9][^[:space:]"]*' "$WF" | grep -Fxv "rust:$CHANNEL-bookworm" || true)
   if [ -z "$others" ]; then ok "toute mention d'image Rust suit le canal"
   else ko "toute mention d'image Rust suit le canal" "$(printf '%s' "$others" | tr '\n' ' ')"; fi

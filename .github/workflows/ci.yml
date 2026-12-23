@@ -231,6 +231,15 @@ jobs:
           sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
           -- python3 -I tools/bench/run.py load --engine sqlite --scenario growth --rows 300 --batch-size 100 --payload 2048
           --out artifacts/X1.3/sqlite-growth
+      # Témoin pilote direct (X1.3.d) : le worker, fautes comprises, rejoué sur doctrust puis
+      # sur SQLx seul ; la paire n'est comparable que si leurs sorties sont identiques.
+      - name: témoin sqlx worker sqlite
+        if: ${{ !cancelled() && steps.load-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py witness --engine sqlite --scenario worker
+          --requests 400 --concurrency 4 --rate 500 --keys 64 --corpus 1000 --out artifacts/X1.3/sqlite-witness-worker
       - name: Preuves du run
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
