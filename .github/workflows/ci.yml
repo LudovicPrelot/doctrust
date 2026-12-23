@@ -207,6 +207,30 @@ jobs:
           sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
           -- python3 -I tools/bench/run.py load --engine sqlite --scenario reads
           --roots 1000 --fanout 50 --chunk 250 --mode buffered --out artifacts/X1.3/sqlite-reads-buffered
+      # Worker durable (X1.3.c) : fautes injectées, reprise par un nouvel emprunt, pool rendu.
+      # Le consommateur lent et la croissance des entrées en sont des rejeux courts ; leurs
+      # charges longues et le serveur PostgreSQL tournent dans les tests du crate.
+      - name: worker durable sqlite
+        if: ${{ !cancelled() && steps.load-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py load --engine sqlite --scenario worker
+          --requests 2000 --concurrency 4 --rate 500 --keys 64 --corpus 1000 --out artifacts/X1.3/sqlite-worker
+      - name: consommateur lent sqlite
+        if: ${{ !cancelled() && steps.load-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py load --engine sqlite --scenario slow-consumer
+          --requests 40 --concurrency 4 --rate 1000 --keys 16 --corpus 200 --consumer-delay-us 200 --out artifacts/X1.3/sqlite-slow-consumer
+      - name: croissance des entrées sqlite
+        if: ${{ !cancelled() && steps.load-build.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.3 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py load --engine sqlite --scenario growth --rows 300 --batch-size 100 --payload 2048
+          --out artifacts/X1.3/sqlite-growth
       - name: Preuves du run
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

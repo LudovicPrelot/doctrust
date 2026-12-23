@@ -280,7 +280,9 @@ impl Tally {
 pub struct Reads(pub Shape);
 
 impl Load for Reads {
-    const CASE: &'static str = "load.reads";
+    fn case(&self) -> &'static str {
+        "load.reads"
+    }
 
     fn load<F: Fresh, W: Write>(
         &self,
@@ -361,9 +363,9 @@ fn resume_after(after: i64, last_key: Option<i64>) -> Result<i64, String> {
     }
 }
 
-/// Arrêt d'une lecture : erreur du DBAL, ou ligne de forme inattendue.
+/// Arrêt d'une lecture : erreur du DBAL, ou ligne de forme inattendue (raison sans valeur liée).
 #[derive(Debug)]
-enum Stop {
+pub enum Stop {
     Db(DbError),
     Shape(String),
 }
@@ -380,8 +382,8 @@ impl From<String> for Stop {
     }
 }
 
-fn int(value: u64) -> Value {
-    Value::from(i64::try_from(value).expect("identifiant borné par Shape::new"))
+pub fn int(value: u64) -> Value {
+    Value::from(i64::try_from(value).expect("entier borné par Shape::new et Worker::new"))
 }
 
 fn root_label(id: u64) -> String {
@@ -397,7 +399,7 @@ fn root_row(id: u64) -> Vec<Value> {
 }
 
 /// Marqueur du paramètre `position` (à partir de 1).
-fn marker(platform: Platform, position: usize) -> String {
+pub fn marker(platform: Platform, position: usize) -> String {
     match platform {
         Platform::Sqlite => "?".to_owned(),
         Platform::Postgres => format!("${position}"),
@@ -473,7 +475,7 @@ async fn setup<C: Connector, T: Timer>(
 
 /// Écrit les lignes 1 à `count` de `target`, produites par `values`, en transactions de
 /// 1 000 lignes et instructions de 100 lignes.
-async fn insert<C: Connector, T: Timer>(
+pub async fn insert<C: Connector, T: Timer>(
     lease: &mut Lease<'_, C, T>,
     platform: Platform,
     target: &str,

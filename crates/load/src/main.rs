@@ -4,12 +4,15 @@
 //! ```text
 //! doctrust-load --engine <sqlite|postgres> --scenario writes --rows <n> --batch-size <n> [--incomplete-batch <indice>]
 //! doctrust-load --engine <sqlite|postgres> --scenario reads --roots <n> --fanout <n> --chunk <n> [--mode <stream|buffered>]
+//! doctrust-load --engine <sqlite|postgres> --scenario worker --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n>
+//! doctrust-load --engine <sqlite|postgres> --scenario slow-consumer --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n> --consumer-delay-us <n>
+//! doctrust-load --engine <sqlite|postgres> --scenario growth --rows <n> --batch-size <n> --payload <octets>
 //! ```
 //!
 //! Il crée une base fraîche, y exécute la charge par l'API publique de `doctrust-dbal`,
 //! vérifie ce qu'elle a observé et écrit sur stdout un événement JSONL par observation
-//! (format v1 de `tools/bench/README.md`, plus les événements `measure` et `read`).
-//! Diagnostics sur stderr. Codes de sortie : voir [`Failure`].
+//! (format v1 de `tools/bench/README.md`, plus les événements `measure`, `read`, `lot` et
+//! `pool`). Diagnostics sur stderr. Codes de sortie : voir [`Failure`].
 
 mod entries;
 mod events;
@@ -17,6 +20,7 @@ mod fresh;
 mod harness;
 mod observe;
 mod reads;
+mod worker;
 mod writes;
 
 use entries::Plan;
@@ -25,10 +29,17 @@ use reads::{Mode, Shape};
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
+use std::time::Duration;
+use worker::{Profile, Worker};
+use writes::Writes;
 
 const USAGE: &str = "usage : doctrust-load --engine <sqlite|postgres> \
                      (--scenario writes --rows <n> --batch-size <n> [--incomplete-batch <indice>] \
-                     | --scenario reads --roots <n> --fanout <n> --chunk <n> [--mode <stream|buffered>])";
+                     | --scenario reads --roots <n> --fanout <n> --chunk <n> [--mode <stream|buffered>] \
+                     | --scenario worker --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n> \
+                     | --scenario slow-consumer --requests <n> --concurrency <n> --rate <n> --keys <n> \
+                     --corpus <n> --consumer-delay-us <n> \
+                     | --scenario growth --rows <n> --batch-size <n> --payload <octets>)";
 
 /// Raison d'un arrêt, et code de sortie du programme.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,10 +81,13 @@ impl From<io::Error> for Failure {
 /// Charge à exécuter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scenario {
-    /// Écritures par lots (§ X1.3 point 1).
-    Writes(Plan),
+    /// Écritures par lots (§ X1.3 point 1) ; insertion à volume croissant (`growth`,
+    /// § X1.3 point 3).
+    Writes(Writes),
     /// Lectures paginées, export incrémental et jointure (§ X1.3 point 2).
     Reads(Shape),
+    /// Worker durable, avec ses fautes ou son consommateur lent (§ X1.3 point 3).
+    Worker(Worker),
 }
 
 /// Arguments de la ligne de commande.
@@ -83,17 +97,44 @@ struct Args {
     scenario: Scenario,
 }
 
-/// Drapeaux propres à un scénario.
-const WRITES_FLAGS: [&str; 3] = ["--rows", "--batch-size", "--incomplete-batch"];
-const READS_FLAGS: [&str; 4] = ["--roots", "--fanout", "--chunk", "--mode"];
+/// Options de la charge du worker.
+const WORKER_FLAGS: [&str; 5] = [
+    "--requests",
+    "--concurrency",
+    "--rate",
+    "--keys",
+    "--corpus",
+];
+
+/// Scénarios et leurs options ; toute autre option de charge est refusée.
+const SCENARIOS: [(&str, &[&str]); 5] = [
+    ("writes", &["--rows", "--batch-size", "--incomplete-batch"]),
+    ("reads", &["--roots", "--fanout", "--chunk", "--mode"]),
+    ("worker", &WORKER_FLAGS),
+    (
+        "slow-consumer",
+        &[
+            "--requests",
+            "--concurrency",
+            "--rate",
+            "--keys",
+            "--corpus",
+            "--consumer-delay-us",
+        ],
+    ),
+    ("growth", &["--rows", "--batch-size", "--payload"]),
+];
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure> {
     let usage = |reason: String| Failure::Usage(format!("{reason}\n{USAGE}"));
-    let names: Vec<&str> = ["--engine", "--scenario"]
-        .into_iter()
-        .chain(WRITES_FLAGS)
-        .chain(READS_FLAGS)
-        .collect();
+    let mut names: Vec<&str> = vec!["--engine", "--scenario"];
+    for (_, flags) in SCENARIOS {
+        for &flag in flags {
+            if !names.contains(&flag) {
+                names.push(flag);
+            }
+        }
+    }
     let mut values: Vec<Option<OsString>> = vec![None; names.len()];
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
@@ -113,12 +154,11 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
             return Err(usage(format!("{} répété", flag.to_string_lossy())));
         }
     }
-    let mut take = |name: &str| {
-        let index = names
+    let position = |name: &str| {
+        names
             .iter()
             .position(|known| *known == name)
-            .expect("drapeau connu");
-        values[index].take()
+            .expect("drapeau connu")
     };
     let missing = |name: &str| usage(format!("{name} manquant"));
     let number = |name: &str, value: OsString| -> Result<u64, Failure> {
@@ -132,49 +172,85 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
                 ))
             })
     };
-    let engine = take("--engine").ok_or_else(|| missing("--engine"))?;
+    let engine = values[position("--engine")]
+        .take()
+        .ok_or_else(|| missing("--engine"))?;
     let engine = engine
         .to_str()
         .and_then(Engine::parse)
         .ok_or_else(|| usage(format!("moteur inconnu : {}", engine.to_string_lossy())))?;
-    let scenario = take("--scenario").ok_or_else(|| missing("--scenario"))?;
-    let (name, foreign) = match scenario.to_str() {
-        Some("writes") => ("writes", READS_FLAGS.as_slice()),
-        Some("reads") => ("reads", WRITES_FLAGS.as_slice()),
-        _ => {
-            return Err(usage(format!(
-                "scénario inconnu : {}",
-                scenario.to_string_lossy()
-            )))
-        }
+    let scenario = values[position("--scenario")]
+        .take()
+        .ok_or_else(|| missing("--scenario"))?;
+    let Some(&(name, own)) = SCENARIOS
+        .iter()
+        .find(|(name, _)| Some(*name) == scenario.to_str())
+    else {
+        return Err(usage(format!(
+            "scénario inconnu : {}",
+            scenario.to_string_lossy()
+        )));
     };
-    for &flag in foreign {
-        if take(flag).is_some() {
+    // Après --engine et --scenario, seules restent les options de charge.
+    for (flag, value) in names.iter().zip(&values) {
+        if value.is_some() && !own.contains(flag) {
             return Err(usage(format!("{flag} hors du scénario {name}")));
         }
     }
-    let mut required = |name: &str| -> Result<u64, Failure> {
-        number(name, take(name).ok_or_else(|| missing(name))?)
+    let mut take = |flag: &str| values[position(flag)].take();
+    let mut required = |flag: &str| -> Result<u64, Failure> {
+        number(flag, take(flag).ok_or_else(|| missing(flag))?)
     };
-    let scenario = if name == "writes" {
-        let rows = required("--rows")?;
-        let batch_size = required("--batch-size")?;
-        let incomplete = take("--incomplete-batch")
-            .map(|value| number("--incomplete-batch", value))
-            .transpose()?;
-        Scenario::Writes(Plan::new(rows, batch_size, incomplete).map_err(usage)?)
-    } else {
-        let roots = required("--roots")?;
-        let fanout = required("--fanout")?;
-        let chunk = required("--chunk")?;
-        let mode = match take("--mode") {
-            None => Mode::Stream,
-            Some(value) => value
-                .to_str()
-                .and_then(Mode::parse)
-                .ok_or_else(|| usage(format!("mode inconnu : {}", value.to_string_lossy())))?,
-        };
-        Scenario::Reads(Shape::new(roots, fanout, chunk, mode).map_err(usage)?)
+    let scenario = match name {
+        "writes" => {
+            let rows = required("--rows")?;
+            let batch_size = required("--batch-size")?;
+            let incomplete = values[position("--incomplete-batch")]
+                .take()
+                .map(|value| number("--incomplete-batch", value))
+                .transpose()?;
+            Scenario::Writes(Writes::records(
+                Plan::new(rows, batch_size, incomplete).map_err(usage)?,
+            ))
+        }
+        "growth" => {
+            let rows = required("--rows")?;
+            let batch_size = required("--batch-size")?;
+            let size = required("--payload")?;
+            let plan = Plan::new(rows, batch_size, None).map_err(usage)?;
+            Scenario::Writes(Writes::growth(plan, size).map_err(usage)?)
+        }
+        "reads" => {
+            let roots = required("--roots")?;
+            let fanout = required("--fanout")?;
+            let chunk = required("--chunk")?;
+            let mode = match values[position("--mode")].take() {
+                None => Mode::Stream,
+                Some(value) => value
+                    .to_str()
+                    .and_then(Mode::parse)
+                    .ok_or_else(|| usage(format!("mode inconnu : {}", value.to_string_lossy())))?,
+            };
+            Scenario::Reads(Shape::new(roots, fanout, chunk, mode).map_err(usage)?)
+        }
+        _ => {
+            let [requests, concurrency, rate, keys, corpus] = WORKER_FLAGS;
+            let (requests, concurrency, rate, keys, corpus) = (
+                required(requests)?,
+                required(concurrency)?,
+                required(rate)?,
+                required(keys)?,
+                required(corpus)?,
+            );
+            let profile = if name == "worker" {
+                Profile::Faults
+            } else {
+                Profile::SlowConsumer(Duration::from_micros(required("--consumer-delay-us")?))
+            };
+            Scenario::Worker(
+                Worker::new(requests, concurrency, rate, keys, corpus, profile).map_err(usage)?,
+            )
+        }
     };
     Ok(Args { engine, scenario })
 }
@@ -183,8 +259,9 @@ fn main() {
     let outcome = parse_args(std::env::args_os().skip(1)).and_then(|args| {
         let out = std::io::stdout().lock();
         match args.scenario {
-            Scenario::Writes(plan) => harness::run(args.engine, &writes::Writes(plan), out),
+            Scenario::Writes(writes) => harness::run(args.engine, &writes, out),
             Scenario::Reads(shape) => harness::run(args.engine, &reads::Reads(shape), out),
+            Scenario::Worker(worker) => harness::run(args.engine, &worker, out),
         }
     });
     if let Err(failure) = outcome {
@@ -200,6 +277,23 @@ mod tests {
     fn args(list: &[&str]) -> Result<Args, Failure> {
         parse_args(list.iter().map(OsString::from))
     }
+
+    const WORKER: [&str; 14] = [
+        "--engine",
+        "sqlite",
+        "--scenario",
+        "worker",
+        "--requests",
+        "2000",
+        "--concurrency",
+        "4",
+        "--rate",
+        "500",
+        "--keys",
+        "64",
+        "--corpus",
+        "1000",
+    ];
 
     #[test]
     fn the_arguments_are_read() {
@@ -218,7 +312,9 @@ mod tests {
             ]),
             Ok(Args {
                 engine: Engine::Postgres,
-                scenario: Scenario::Writes(Plan::new(20_000, 500, Some(3)).expect("plan")),
+                scenario: Scenario::Writes(Writes::records(
+                    Plan::new(20_000, 500, Some(3)).expect("plan")
+                )),
             })
         );
         assert_eq!(
@@ -233,9 +329,9 @@ mod tests {
                 "sqlite",
             ])
             .map(|parsed| parsed.scenario),
-            Ok(Scenario::Writes(
+            Ok(Scenario::Writes(Writes::records(
                 Plan::new(100_000, 500, None).expect("plan")
-            ))
+            )))
         );
         assert_eq!(
             args(&[
@@ -275,6 +371,47 @@ mod tests {
                 Shape::new(10, 2, 7, Mode::Buffered).expect("forme")
             ))
         );
+        assert_eq!(
+            args(&WORKER).map(|parsed| parsed.scenario),
+            Ok(Scenario::Worker(
+                Worker::new(2_000, 4, 500, 64, 1_000, Profile::Faults).expect("worker")
+            ))
+        );
+        let mut slow: Vec<&str> = WORKER.to_vec();
+        slow[3] = "slow-consumer";
+        slow.extend(["--consumer-delay-us", "250"]);
+        assert_eq!(
+            args(&slow).map(|parsed| parsed.scenario),
+            Ok(Scenario::Worker(
+                Worker::new(
+                    2_000,
+                    4,
+                    500,
+                    64,
+                    1_000,
+                    Profile::SlowConsumer(Duration::from_micros(250))
+                )
+                .expect("worker")
+            ))
+        );
+        assert_eq!(
+            args(&[
+                "--engine",
+                "sqlite",
+                "--scenario",
+                "growth",
+                "--rows",
+                "1000",
+                "--batch-size",
+                "100",
+                "--payload",
+                "4096",
+            ])
+            .map(|parsed| parsed.scenario),
+            Ok(Scenario::Writes(
+                Writes::growth(Plan::new(1_000, 100, None).expect("plan"), 4_096).expect("growth")
+            ))
+        );
     }
 
     #[test]
@@ -301,8 +438,28 @@ mod tests {
             "--chunk",
             "5",
         ];
+        let growth = [
+            "--engine",
+            "sqlite",
+            "--scenario",
+            "growth",
+            "--rows",
+            "10",
+            "--batch-size",
+            "5",
+            "--payload",
+            "64",
+        ];
         let with = |base: &[&'static str], extra: &[&'static str]| -> Vec<&'static str> {
             base.iter().chain(extra.iter()).copied().collect()
+        };
+        let mut slow = with(&WORKER, &["--consumer-delay-us", "10"]);
+        slow[3] = "slow-consumer";
+        let replaced = |base: &[&'static str], flag: &str, value: &'static str| {
+            let mut list = base.to_vec();
+            let at = list.iter().position(|item| *item == flag).expect("drapeau");
+            list[at + 1] = value;
+            list
         };
         for list in [
             vec![],
@@ -314,12 +471,15 @@ mod tests {
             with(&full, &["--engine", "sqlite"]),
             with(&full, &["--roots", "10"]),
             with(&full, &["--mode", "stream"]),
+            with(&full, &["--payload", "64"]),
+            with(&full, &["--requests", "10"]),
             reads[..8].to_vec(),
             with(&reads, &["--rows", "10"]),
             with(&reads, &["--batch-size", "5"]),
             with(&reads, &["--incomplete-batch", "0"]),
             with(&reads, &["--mode", "memory"]),
             with(&reads, &["--mode", "stream", "--mode", "buffered"]),
+            with(&reads, &["--keys", "4"]),
             with(
                 &reads[..4],
                 &["--roots", "0", "--fanout", "2", "--chunk", "5"],
@@ -343,6 +503,23 @@ mod tests {
                     "5",
                 ],
             ),
+            WORKER[..12].to_vec(),
+            with(&WORKER, &["--consumer-delay-us", "10"]),
+            with(&WORKER, &["--rows", "10"]),
+            replaced(&WORKER, "--concurrency", "5"),
+            replaced(&WORKER, "--concurrency", "0"),
+            replaced(&WORKER, "--rate", "0"),
+            replaced(&WORKER, "--keys", "1"),
+            replaced(&WORKER, "--corpus", "63"),
+            replaced(&WORKER, "--requests", "0"),
+            slow[..14].to_vec(),
+            replaced(&slow, "--consumer-delay-us", "0"),
+            with(&slow, &["--payload", "1"]),
+            growth[..8].to_vec(),
+            with(&growth, &["--incomplete-batch", "0"]),
+            with(&growth, &["--keys", "2"]),
+            replaced(&growth, "--payload", "0"),
+            replaced(&growth, "--payload", "1048577"),
             vec![
                 "--engine",
                 "sqlite",
@@ -390,5 +567,24 @@ mod tests {
                 Ok(parsed) => panic!("refus attendu pour {list:?}, lu {parsed:?}"),
             }
         }
+    }
+
+    #[test]
+    fn an_option_of_another_scenario_is_named_in_the_refusal() {
+        let refusal = args(&[
+            "--engine",
+            "sqlite",
+            "--scenario",
+            "worker",
+            "--payload",
+            "8",
+        ])
+        .expect_err("option de growth");
+        assert!(
+            refusal
+                .to_string()
+                .starts_with("--payload hors du scénario worker"),
+            "{refusal}"
+        );
     }
 }

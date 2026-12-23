@@ -5,14 +5,24 @@
         --rows <n> --batch-size <n> [--incomplete-batch <indice>]
     python tools/bench/tests/fake_load.py <variante> --engine <e> --scenario reads
         --roots <n> --fanout <n> --chunk <n> --mode <stream|buffered>
+    python tools/bench/tests/fake_load.py <variante> --engine <e> --scenario worker
+        --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n>
+    python tools/bench/tests/fake_load.py <variante> --engine <e> --scenario slow-consumer
+        <options de worker> --consumer-delay-us <n>
+    python tools/bench/tests/fake_load.py <variante> --engine <e> --scenario growth
+        --rows <n> --batch-size <n> --payload <n>
 
 Respecte le protocole de doctrust-load (crates/load/README.md) et rejoue la trace du
 scénario, calculée ici sans le code du lanceur, ou une variante fautive :
 
 - ok : trace conforme ;
-- bad-digest : empreinte fausse (writes : état final ; reads : export) ;
+- bad-digest : empreinte fausse (writes, growth, worker : état final ; reads : export) ;
 - committed-incomplete (writes) : le paquet incomplet est annoncé validé, sans erreur ;
-- no-state : writes, l'état final manque ; reads, la jointure manque ;
+- no-state : writes, growth et worker, l'état final manque ; reads, la jointure manque ;
+- bad-lot (worker) : le lot 25, abandonné, est annoncé lu en entier ;
+- leased (worker) : le pool garde une session empruntée après la charge ;
+- replaced (worker) : le pilote a ouvert une session de plus que le pool n'en garde ;
+- malformed-lot, malformed-pool (worker) : un lot à l'issue inconnue, un pool sans peak ;
 - extra-error : une erreur à la première étape, qui reste réussie ;
 - late-step : un événement après l'étape finale ;
 - bad-measure : une mesure de durée négative ;
@@ -42,7 +52,9 @@ import time
 OUT = sys.stdout.buffer
 ERR = sys.stderr.buffer
 CODES = {"postgres": ("sql_state", "23505"), "sqlite": ("engine_code", "1555")}
-CASE = {"writes": "load.writes", "reads": "load.reads"}
+CASE = {"writes": "load.writes", "reads": "load.reads", "worker": "load.worker",
+        "slow-consumer": "load.slow-consumer", "growth": "load.growth"}
+OFFSET = 0xCBF29CE484222325
 case = ""
 
 
@@ -63,9 +75,10 @@ def fnv1a(value: int, data: bytes) -> int:
 
 
 def writes(variant: str, engine: str, options: dict) -> int:
-    """Étapes du scénario writes ; rend l'indice de l'étape finale."""
+    """Étapes du scénario writes, ou growth avec --payload ; rend l'indice de l'étape finale."""
     rows, batch = int(options["--rows"]), int(options["--batch-size"])
     incomplete = int(options["--incomplete-batch"]) if "--incomplete-batch" in options else None
+    payload = int(options["--payload"]) if "--payload" in options else None
     batches = -(-rows // batch)
     kept = []
     for index in range(batches):
@@ -85,16 +98,78 @@ def writes(variant: str, engine: str, options: dict) -> int:
         elapsed = -1 if variant == "bad-measure" else 100 + index
         emit("run", "measure", {"scope": "batch", "elapsed_us": elapsed}, index)
     emit("run", "measure", {"scope": "run", "elapsed_us": 1000}, batches)
-    digest = 0xCBF29CE484222325
+    digest = OFFSET
     for key in kept:
-        digest = fnv1a(digest, f"{key}\trecord-{key}\n".encode("utf-8"))
+        # growth : record-<id>; répété jusqu'à payload caractères.
+        label = f"record-{key}" if payload is None else "".join(
+            f"record-{key};"[i % len(f"record-{key};")] for i in range(payload))
+        digest = fnv1a(digest, f"{key}\t{label}\n".encode("utf-8"))
     if variant == "bad-digest":
         digest ^= 1
     if variant != "no-state":
         state = {"rows": len(kept), "min_id": kept[0] if kept else None, "max_id": kept[-1] if kept else None,
                  "digest": f"fnv1a64:{digest:016x}"}
-        emit("run", "db_state", {"state": {"record": state}}, batches)
+        emit("run", "db_state", {"state": {"record" if payload is None else "growth": state}}, batches)
     return batches
+
+
+def worker(variant: str, engine: str, options: dict, faults: bool) -> int:
+    """Étapes des scénarios worker (faults) et slow-consumer ; rend l'indice de l'étape finale."""
+    requests, concurrency = int(options["--requests"]), int(options["--concurrency"])
+    keys, corpus = int(options["--keys"]), int(options["--corpus"])
+    hits = [0] * keys
+    for n in range(1, requests + 1):
+        index = n - 1
+        first = index % keys + 1
+        second = (index * 7 + 3) % keys + 1
+        if second == first:
+            second = first % keys + 1
+        violation, abandon = faults and n % 20 == 0, faults and n % 25 == 0
+        start = (index * 37) % (corpus - 63)
+        rows = 5 if abandon else 64
+        digest = OFFSET
+        for key in range(start + 1, start + rows + 1):
+            digest = fnv1a(digest, f"{key}\titem-{key}\n".encode("utf-8"))
+        if index == 0 and variant == "extra-events":
+            emit("run", "db_state", {"state": {}}, index)
+        if index == 0 and variant == "extra-error":
+            emit("run", "error", {"category": "timeout", "phase": "execute"}, index)
+        if violation:
+            field, code = CODES[engine]
+            emit("run", "error", {"category": "constraint_violation", "phase": "execute",
+                                  "transient": False, field: code, "constraint": "unique"}, index)
+        else:
+            hits[first - 1] += 1
+            hits[second - 1] += 1
+        lot = {"write": "rolled_back" if violation else "committed",
+               "read": "abandoned" if abandon else "complete", "rows": rows,
+               "digest": f"fnv1a64:{digest:016x}", "recovered": int(violation) + int(abandon)}
+        if n == 25 and variant == "bad-lot":
+            lot["read"] = "complete"
+        if index == 0 and variant == "malformed-lot":
+            lot["write"] = "maybe"
+        emit("run", "lot", lot, index)
+        elapsed = -1 if variant == "bad-measure" else 100 + index
+        emit("run", "measure", {"scope": "lot", "elapsed_us": elapsed}, index)
+        emit("run", "measure", {"scope": "lag", "elapsed_us": index % 3}, index)
+    emit("run", "measure", {"scope": "run", "elapsed_us": 1000}, requests)
+    pool = {"size": concurrency, "open": concurrency, "idle": concurrency, "peak": concurrency, "opened": concurrency}
+    if variant == "leased":
+        pool["idle"] -= 1
+    if variant == "replaced":
+        pool["opened"] += 1
+    if variant == "malformed-pool":
+        del pool["peak"]
+    emit("run", "pool", pool, requests)
+    digest = OFFSET
+    for key, count in enumerate(hits, start=1):
+        digest = fnv1a(digest, f"{key}\t{count}\n".encode("utf-8"))
+    if variant == "bad-digest":
+        digest ^= 1
+    if variant != "no-state":
+        state = {"rows": keys, "hits": sum(hits), "digest": f"fnv1a64:{digest:016x}"}
+        emit("run", "db_state", {"state": {"slot": state}}, requests)
+    return requests
 
 
 def reads(variant: str, engine: str, options: dict) -> int:
@@ -172,7 +247,12 @@ def main() -> int:
         emit("setup", "db_state", {"state": {}})
     if variant == "setup-measure":
         emit("setup", "measure", {"scope": "query", "elapsed_us": 7})
-    final = writes(variant, engine, options) if scenario == "writes" else reads(variant, engine, options)
+    if scenario in ("writes", "growth"):
+        final = writes(variant, engine, options)
+    elif scenario == "reads":
+        final = reads(variant, engine, options)
+    else:
+        final = worker(variant, engine, options, scenario == "worker")
     if variant == "extra-events":
         emit("run", "result", {"commit_outcome": "committed"}, final)
     if variant == "late-step":

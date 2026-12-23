@@ -3,6 +3,8 @@
 //! - X1.3.a : écritures par lots déterministes et état final vérifié.
 //! - X1.3.b : page, export incrémental et jointure, avec leurs compteurs, en flux et en
 //!   témoin diagnostique `buffered`.
+//! - X1.3.c : worker durable (fautes injectées, nouvel emprunt après chaque échec, pool
+//!   rendu), consommateur lent et insertion à volume croissant.
 
 mod support;
 
@@ -59,6 +61,8 @@ fn two_runs_give_the_same_trace_apart_from_measures() {
 fn the_postgres_url_is_not_needed_under_sqlite() {
     writes_ok(ENGINE, 10, 5, None, &[(POSTGRES_URL, None)]);
     reads_ok(ENGINE, 10, 1, 5, None, &[(POSTGRES_URL, None)]);
+    growth_ok(ENGINE, 10, 5, 16, &[(POSTGRES_URL, None)]);
+    small_worker().run_ok(ENGINE, &[(POSTGRES_URL, None)]);
 }
 
 #[test]
@@ -129,6 +133,32 @@ fn a_bad_command_line_is_a_usage_failure() {
             .copied()
             .collect()
     };
+    // Charge du worker valide, sauf l'option remplacée ou ajoutée.
+    let worker = |extra: &[&'static str]| -> Vec<&'static str> {
+        let mut args = vec![
+            "--engine",
+            "sqlite",
+            "--scenario",
+            "worker",
+            "--requests",
+            "10",
+            "--concurrency",
+            "2",
+            "--rate",
+            "1000",
+            "--keys",
+            "4",
+            "--corpus",
+            "64",
+        ];
+        for pair in extra.chunks(2) {
+            match args.iter().position(|arg| *arg == pair[0]) {
+                Some(at) => args[at + 1] = pair[1],
+                None => args.extend_from_slice(pair),
+            }
+        }
+        args
+    };
     for args in [
         vec![],
         with(&["--rows", "10"]),
@@ -195,6 +225,25 @@ fn a_bad_command_line_is_a_usage_failure() {
             "--incomplete-batch",
             "0",
         ]),
+        worker(&["--requests", "10", "--concurrency", "5"]),
+        worker(&["--requests", "10", "--concurrency", "0"]),
+        worker(&["--keys", "1"]),
+        worker(&["--corpus", "63"]),
+        worker(&["--rate", "0"]),
+        worker(&["--consumer-delay-us", "10"]),
+        worker(&["--payload", "8"]),
+        vec![
+            "--engine",
+            "sqlite",
+            "--scenario",
+            "growth",
+            "--rows",
+            "10",
+            "--batch-size",
+            "5",
+            "--payload",
+            "0",
+        ],
     ] {
         let run = run(&args, tmp.path(), &[]);
         assert_eq!(run.code, Some(2), "{args:?}\n{}", run.stderr);
@@ -218,4 +267,141 @@ fn postgres_without_its_url_is_an_environment_failure() {
         assert!(run.stdout.is_empty(), "{}", run.stdout);
         assert!(run.stderr.contains(POSTGRES_URL), "{}", run.stderr);
     }
+}
+
+/// Petit worker : 100 lots, quatre à la fois, soit 5 violations et 4 abandons de lecture.
+fn small_worker() -> WorkerLoad {
+    WorkerLoad {
+        requests: 100,
+        concurrency: 4,
+        rate: 100_000,
+        keys: 8,
+        corpus: 200,
+        delay_us: None,
+    }
+}
+
+/// Valeur entière `name` de l'unique événement `kind` de l'étape `step`.
+fn number(events: &[serde_json::Value], step: u64, kind: &str, name: &str) -> u64 {
+    let found = at(events, step, kind);
+    assert_eq!(found.len(), 1, "étape {step} : {found:?}");
+    found[0][name].as_u64().expect("entier")
+}
+
+#[test]
+fn the_worker_recovers_after_each_fault_and_gets_every_session_back() {
+    let load = small_worker();
+    let run = load.run_ok(ENGINE, &[]);
+    let pool = load.check(&run.events, DUPLICATE);
+    assert!(pool["peak"].as_u64() >= Some(2), "lots simultanés : {pool}");
+    let recovered: u64 = (0..100)
+        .map(|step| number(&run.events, step, "lot", "recovered"))
+        .sum();
+    assert_eq!(recovered, 5 + 4, "un nouvel emprunt après chaque faute");
+    // 100 000 lots par seconde, quatre à la fois : les lots attendent une place et partent
+    // en retard sur leur instant prévu.
+    let late = (0..100)
+        .filter(|&step| measured(&run.events, step, "lag") > 0)
+        .count();
+    assert!(late > 0, "aucun lot en retard");
+    assert_eq!(
+        at(&run.events, 100, "db_state")[0]["state"]["slot"]["hits"],
+        json!(2 * 95)
+    );
+}
+
+#[test]
+fn the_worker_keeps_its_fixed_rate() {
+    // 11 lots à 10 par seconde : le dernier part une seconde après le premier. Sans débit,
+    // ces lots courts (deux à la fois) finiraient en quelques dizaines de millisecondes.
+    let load = WorkerLoad {
+        requests: 11,
+        concurrency: 2,
+        rate: 10,
+        keys: 4,
+        corpus: 64,
+        delay_us: None,
+    };
+    let run = load.run_ok(ENGINE, &[]);
+    load.check(&run.events, DUPLICATE);
+    let elapsed = number(&run.events, 11, "measure", "elapsed_us");
+    assert!(elapsed >= 1_000_000, "{elapsed} µs");
+}
+
+/// Durée en µs de la mesure `scope` de l'étape `step`.
+fn measured(events: &[serde_json::Value], step: u64, scope: &str) -> u64 {
+    let found: Vec<_> = at(events, step, "measure")
+        .into_iter()
+        .filter(|m| m["scope"] == scope)
+        .collect();
+    assert_eq!(found.len(), 1, "étape {step}, {scope} : {found:?}");
+    found[0]["elapsed_us"].as_u64().expect("entier")
+}
+
+#[test]
+fn a_single_session_comes_back_healthy_after_each_fault() {
+    // Un pool d'une session : chaque faute est réparée sur elle, jamais remplacée.
+    let load = WorkerLoad {
+        requests: 50,
+        concurrency: 1,
+        ..small_worker()
+    };
+    let run = load.run_ok(ENGINE, &[]);
+    let pool = load.check(&run.events, DUPLICATE);
+    assert_eq!(
+        pool,
+        json!({"size": 1, "open": 1, "idle": 1, "peak": 1, "opened": 1})
+    );
+    let recovered: u64 = (0..50)
+        .map(|step| number(&run.events, step, "lot", "recovered"))
+        .sum();
+    assert_eq!(recovered, 2 + 2, "violations 20 et 40, abandons 25 et 50");
+}
+
+#[test]
+fn the_slow_consumer_reads_every_row_while_writes_go_on() {
+    let load = WorkerLoad {
+        requests: 40,
+        concurrency: 4,
+        rate: 100_000,
+        keys: 6,
+        corpus: 200,
+        delay_us: Some(500),
+    };
+    let run = load.run_ok(ENGINE, &[]);
+    load.check(&run.events, DUPLICATE);
+    // 64 lignes lues à 500 µs chacune : chaque lot dure au moins 32 ms. Les échéances sont
+    // absolues : une attente relative, arrondie à la milliseconde par l'horloge de Tokio,
+    // doublerait la durée médiane (64 ms). Les lots se chevauchent : leurs durées cumulées
+    // dépassent celle de la charge.
+    let mut lots: Vec<u64> = (0..40)
+        .map(|step| measured(&run.events, step, "lot"))
+        .collect();
+    for (n, elapsed) in (1..).zip(&lots) {
+        assert!(*elapsed >= 32_000, "lot {n} : {elapsed} µs");
+    }
+    let total: u64 = lots.iter().sum();
+    lots.sort_unstable();
+    assert!(lots[20] < 48_000, "durée médiane {} µs", lots[20]);
+    let run_us = measured(&run.events, 40, "run");
+    assert!(total > 2 * run_us, "lots {total} µs, charge {run_us} µs");
+}
+
+#[test]
+fn two_worker_runs_give_the_same_trace_apart_from_measures_and_pool() {
+    let load = small_worker();
+    let first = load.run_ok(ENGINE, &[]);
+    let second = load.run_ok(ENGINE, &[]);
+    assert_eq!(
+        without_measures_and_pool(&first.events),
+        without_measures_and_pool(&second.events)
+    );
+}
+
+#[test]
+fn growth_writes_its_payload_and_verifies_it() {
+    let run = growth_ok(ENGINE, 300, 100, 2_048, &[]);
+    check_growth(&run.events, 300, 100, 2_048);
+    let run = growth_ok(ENGINE, 7, 3, 1, &[]);
+    check_growth(&run.events, 7, 3, 1);
 }

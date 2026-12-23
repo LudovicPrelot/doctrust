@@ -58,6 +58,26 @@ class LoadTest(unittest.TestCase):
             argv += ["--mode", mode]
         return self.invoke(argv + list(extra), pg_url)
 
+    def launch_worker(self, variant: str, *extra: str, scenario: str = "worker", engine: str = "sqlite",
+                      requests: int = 100, concurrency: int = 4, rate: int = 1000, keys: int = 16, corpus: int = 200,
+                      delay: int | None = None, pg_url: str | None = PG_URL) -> tuple[int, str]:
+        """Lance run.py load --scenario worker (ou slow-consumer, avec delay) en processus, comme launch."""
+        argv = ["load", "--engine", engine, "--scenario", scenario, "--requests", str(requests),
+                "--concurrency", str(concurrency), "--rate", str(rate), "--keys", str(keys), "--corpus", str(corpus),
+                "--out", str(self.out), "--program", sys.executable, f"--program-arg={FAKE}",
+                f"--program-arg={variant}"]
+        if delay is not None:
+            argv += ["--consumer-delay-us", str(delay)]
+        return self.invoke(argv + list(extra), pg_url)
+
+    def launch_growth(self, variant: str, *extra: str, rows: int = 30, batch: int = 7,
+                      payload: int = 40) -> tuple[int, str]:
+        """Lance run.py load --scenario growth sous sqlite en processus, comme launch."""
+        argv = ["load", "--engine", "sqlite", "--scenario", "growth", "--rows", str(rows), "--batch-size", str(batch),
+                "--payload", str(payload), "--out", str(self.out), "--program", sys.executable,
+                f"--program-arg={FAKE}", f"--program-arg={variant}"]
+        return self.invoke(argv + list(extra), PG_URL)
+
     def invoke(self, argv: list[str], pg_url: str | None) -> tuple[int, str]:
         err, out = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
@@ -359,6 +379,204 @@ class LoadTest(unittest.TestCase):
                              "--out", str(self.out)])
         self.assertEqual(code, 2)
         self.assertIn("--chunk", err.getvalue())
+
+    # --- scénarios worker, slow-consumer et growth ----------------------------
+
+    def test_conforming_worker_exits_zero_with_its_faults_pool_and_state(self) -> None:
+        for engine in ("sqlite", "postgres"):
+            with self.subTest(engine):
+                code, err = self.launch_worker("ok", engine=engine)
+                self.assertEqual(code, 0, err)
+                report = self.report()
+                self.assertEqual((report["status"], report["scenario"]), ("conforming", "worker"))
+                self.assertEqual(report["parameters"], {"requests": 100, "concurrency": 4, "rate": 1000, "keys": 16,
+                                                        "corpus": 200})
+                # Cinq violations (lots 20 à 100) et quatre abandons (lots 25 à 100) : neuf nouveaux emprunts.
+                self.assertEqual(report["expected_faults"], {"violations": 5, "abandons": 4, "recovered": 9})
+                comparison = report["comparison"]
+                # Cent lots (erreur et issue), puis l'état de slot et le pool.
+                self.assertEqual((comparison["checked"], comparison["diverging"]), (202, 0))
+                self.assertEqual(report["expected_state"]["slot"]["hits"], 190)
+                self.assertEqual(comparison["observed_state"], report["expected_state"])
+                self.assertEqual(report["measures"], {
+                    "run_us": 1000, "lots": 100, "lot_us": {"min": 100, "median": 149, "max": 199},
+                    "lag_us": {"min": 0, "median": 1, "max": 2}, "pool": {"size": 4, "open": 4, "idle": 4, "peak": 4, "opened": 4}})
+                argv = json.loads(self.program_stderr("load.worker")[0])
+                self.assertEqual(argv, ["--engine", engine, "--scenario", "worker", "--requests", "100",
+                                        "--concurrency", "4", "--rate", "1000", "--keys", "16", "--corpus", "200"])
+                self.assertTrue(self.stdout.startswith(f"conforming load.worker {engine}"), self.stdout)
+                self.tearDown()
+                self.setUp()
+
+    def test_slow_consumer_and_growth_conform(self) -> None:
+        code, err = self.launch_worker("ok", scenario="slow-consumer", delay=50)
+        self.assertEqual(code, 0, err)
+        report = self.report()
+        self.assertEqual(report["status"], "conforming")
+        self.assertEqual(report["parameters"]["consumer_delay_us"], 50)
+        self.assertEqual(report["expected_faults"], {"violations": 0, "abandons": 0, "recovered": 0})
+        self.assertEqual(report["expected_state"]["slot"]["hits"], 200)
+        self.assertEqual(json.loads(self.program_stderr("load.slow-consumer")[0])[-2:], ["--consumer-delay-us", "50"])
+        self.tearDown()
+        self.setUp()
+        code, err = self.launch_growth("ok")
+        self.assertEqual(code, 0, err)
+        report = self.report()
+        self.assertEqual((report["status"], report["scenario"]), ("conforming", "growth"))
+        self.assertEqual(report["parameters"], {"rows": 30, "batch_size": 7, "payload": 40})
+        self.assertEqual(list(report["expected_state"]), ["growth"])
+        self.assertEqual(report["comparison"]["observed_state"], report["expected_state"])
+        self.assertEqual(report["measures"]["batches"], 5)
+
+    def test_worker_divergences_are_located_by_lot(self) -> None:
+        for variant, path, status in (("bad-lot", "/lots/24/lot", "mismatch"),
+                                      ("leased", "/pool", "mismatch"),
+                                      ("replaced", "/pool", "mismatch"),
+                                      ("bad-digest", "/state", "mismatch"),
+                                      ("no-state", "/state", "missing"),
+                                      ("extra-error", "/lots/0/error", "unexpected"),
+                                      ("late-step", "/steps/101", "unexpected")):
+            with self.subTest(variant):
+                code, err = self.launch_worker(variant)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(self.report()["status"], "divergent")
+                self.assertEqual((self.first_diff()["path"], self.first_diff()["status"]), (path, status))
+                if variant == "leased":
+                    self.assertIn("idle = open", self.first_diff()["expected"])
+                    self.assertIn('"idle": 3', self.first_diff()["observed"])
+                if variant == "replaced":
+                    self.assertIn("= opened", self.first_diff()["expected"])
+                    self.assertIn('"opened": 5', self.first_diff()["observed"])
+                self.tearDown()
+                self.setUp()
+
+    def test_growth_with_a_wrong_payload_is_divergent(self) -> None:
+        code, err = self.launch_growth("bad-digest")
+        self.assertEqual(code, 1, err)
+        self.assertEqual((self.first_diff()["path"], self.first_diff()["status"]), ("/state", "mismatch"))
+
+    def test_worker_events_outside_their_step_are_divergent_in_trace_order(self) -> None:
+        code, err = self.launch_worker("extra-events")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        differences = [(d["path"], d["status"]) for d in report["comparison"]["differences"]]
+        self.assertEqual(differences, [("/setup/db_state", "unexpected"), ("/lots/0/db_state", "unexpected"),
+                                       ("/run/result", "unexpected"), ("/cleanup/error", "unexpected")])
+        self.assertEqual(report["comparison"]["checked"], 202)
+
+    def test_malformed_lots_and_pools_are_invalid_traces(self) -> None:
+        for variant, reason in (("malformed-lot", "lot : write"), ("malformed-pool", "pool : data porte")):
+            with self.subTest(variant):
+                code, err = self.launch_worker(variant)
+                self.assertEqual(code, 1, err)
+                report = self.report()
+                self.assertEqual((report["status"], report["run"]["trace"]), ("abnormal", "invalid"))
+                self.assertIn(reason, report["run"]["problem"]["reason"])
+                self.tearDown()
+                self.setUp()
+        lot = run.worker_expectation(1, 2, 64, True, "sqlite")[0][0]["lot"]
+        run.check_lot("lot", lot)
+        for change in ({"write": "done"}, {"read": "partial"}, {"rows": -1}, {"recovered": 1.5},
+                       {"digest": "fnv1a64:12"}):
+            with self.subTest(change):
+                with self.assertRaises(run.TraceError):
+                    run.check_lot("lot", {**lot, **change})
+        pool = {"size": 4, "open": 2, "idle": 2, "peak": 3, "opened": 2}
+        run.check_pool("pool", pool)
+        for change in ({"size": -1}, {"idle": True}, {"peak": "3"}, {"opened": -1}):
+            with self.subTest(change):
+                with self.assertRaises(run.TraceError):
+                    run.check_pool("pool", {**pool, **change})
+        with self.assertRaises(run.TraceError):
+            run.check_pool("pool", {**pool, "busy": 0})
+
+    def test_the_pool_rule_wants_every_session_back_within_its_size(self) -> None:
+        rule = run.pool_rule(4)
+        good = {"size": 4, "open": 2, "idle": 2, "peak": 3, "opened": 2}
+        self.assertTrue(rule.holds(good))
+        for change in ({"idle": 1}, {"open": 5, "idle": 5, "opened": 5}, {"peak": 0}, {"peak": 5}, {"size": 3},
+                       {"open": 0, "idle": 0, "opened": 0}, {"opened": 3}, {"opened": 1}):
+            with self.subTest(change):
+                self.assertFalse(rule.holds({**good, **change}))
+        for pool in ({key: good[key] for key in good if key != "opened"}, [4, 2, 2, 3, 2]):
+            with self.subTest(pool):
+                self.assertFalse(rule.holds(pool))
+
+    def test_worker_expectation_counts_faults_hits_and_slices(self) -> None:
+        steps, state = run.worker_expectation(100, 16, 200, True, "postgres")
+        self.assertEqual([index for index, step in enumerate(steps) if step["error"]], [19, 39, 59, 79, 99])
+        self.assertEqual(steps[19]["error"], {**run.DUPLICATE_ERROR, "sql_state": "23505"})
+        self.assertEqual({key: steps[24]["lot"][key] for key in ("write", "read", "rows", "recovered")},
+                         {"write": "committed", "read": "abandoned", "rows": 5, "recovered": 1})
+        self.assertEqual((steps[99]["lot"]["write"], steps[99]["lot"]["read"], steps[99]["lot"]["recovered"]),
+                         ("rolled_back", "abandoned", 2))
+        # Lot 1 : clés 1 et 4, tranche des identifiants 1 à 64.
+        self.assertEqual(run.worker_lot(1, 16, 200, True), ((1, 4), False, 0, False))
+        digest = run.FNV_OFFSET
+        for key in range(1, 65):
+            digest = run.fnv1a(digest, f"{key}\titem-{key}\n".encode())
+        self.assertEqual(steps[0]["lot"], {"write": "committed", "read": "complete", "rows": 64,
+                                           "digest": f"fnv1a64:{digest:016x}", "recovered": 0})
+        # Lot 2 : tranche décalée de 37 ; deux clés confondues se séparent.
+        self.assertEqual(run.worker_lot(2, 16, 200, True)[2], 37)
+        self.assertEqual(run.worker_lot(1, 3, 64, True), ((1, 2), False, 0, False))
+        self.assertEqual(state["slot"]["rows"], 16)
+        self.assertEqual(state["slot"]["hits"], 190)
+        steps, state = run.worker_expectation(100, 16, 200, False, "sqlite")
+        self.assertEqual([step["error"] for step in steps], [None] * 100)
+        self.assertEqual({step["lot"]["read"] for step in steps}, {"complete"})
+        self.assertEqual(state["slot"]["hits"], 200)
+
+    def test_growth_expectation_repeats_its_label_to_the_payload(self) -> None:
+        self.assertEqual(run.growth_label(7, 20), "record-7;record-7;re")
+        self.assertEqual(run.growth_label(12, 3), "rec")
+        steps, state = run.writes_expectation(3, 2, None, "sqlite", payload=12)
+        self.assertEqual([step["result"]["affected"] for step in steps], [2, 1])
+        digest = run.FNV_OFFSET
+        for key in range(1, 4):
+            digest = run.fnv1a(digest, f"{key}\t{run.growth_label(key, 12)}\n".encode())
+        self.assertEqual(state, {"growth": {"rows": 3, "min_id": 1, "max_id": 3, "digest": f"fnv1a64:{digest:016x}"}})
+
+    def test_bad_worker_and_growth_parameters_are_usage_errors(self) -> None:
+        for change, message in (({"concurrency": 5}, "--concurrency : entre 1 et 4, lu 5"),
+                                ({"concurrency": 0}, "--concurrency : entre 1 et 4"),
+                                ({"keys": 1}, "--keys : entre 2"),
+                                ({"corpus": 63}, "--corpus : entre 64"),
+                                ({"rate": 0}, "--rate : entre 1"),
+                                ({"requests": 1_000_001}, "--requests : entre 1 et 1000000")):
+            with self.subTest(change):
+                code, err = self.launch_worker("ok", **change)
+                self.assertEqual(code, 2, err)
+                self.assertIn(message, err)
+                self.assertFalse(self.out.exists())
+        for scenario, extra, message in (("worker", ("--consumer-delay-us", "5"), "--consumer-delay-us n'appartient "
+                                          "pas au scénario worker"),
+                                         ("worker", ("--payload", "5"), "--payload n'appartient pas au scénario worker"),
+                                         ("worker", ("--rows", "5"), "--rows n'appartient pas au scénario worker"),
+                                         ("slow-consumer", (), "le scénario slow-consumer exige --requests, "
+                                          "--concurrency, --rate, --keys, --corpus et --consumer-delay-us")):
+            with self.subTest((scenario, extra)):
+                code, err = self.launch_worker("ok", *extra, scenario=scenario)
+                self.assertEqual(code, 2, err)
+                self.assertIn(message, err)
+        code, err = self.launch_worker("ok", scenario="slow-consumer", delay=1_000_001)
+        self.assertEqual(code, 2, err)
+        self.assertIn("--consumer-delay-us : entre 1 et 1000000", err)
+        for payload in (0, run.PAYLOAD_MAX + 1):
+            with self.subTest(payload):
+                code, err = self.launch_growth("ok", payload=payload)
+                self.assertEqual(code, 2, err)
+                self.assertIn("--payload va de 1", err)
+        code, err = self.launch_growth("ok", "--incomplete-batch", "0")
+        self.assertEqual(code, 2, err)
+        self.assertIn("--incomplete-batch n'appartient pas au scénario growth", err)
+        code, err = self.launch("ok", "--requests", "10")
+        self.assertEqual(code, 2, err)
+        self.assertIn("--requests n'appartient pas au scénario writes", err)
+        code, err = self.invoke(["load", "--engine", "sqlite", "--scenario", "worker", "--requests", "10",
+                                 "--concurrency", "2", "--rate", "10", "--keys", "4", "--out", str(self.out)], PG_URL)
+        self.assertEqual(code, 2, err)
+        self.assertIn("--corpus", err)
 
     # --- attente -------------------------------------------------------------
 

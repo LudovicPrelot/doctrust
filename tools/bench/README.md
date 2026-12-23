@@ -239,10 +239,13 @@ Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqu�
 
 ## Charges
 
-`load` lance une fois le programme de charge (`crates/load/`, `target/debug/doctrust-load` par défaut) et vérifie sa trace (docs/reference-php-et-memoire.md § X1.3). Deux scénarios existent :
+`load` lance une fois le programme de charge (`crates/load/`, `target/debug/doctrust-load` par défaut) et vérifie sa trace (docs/reference-php-et-memoire.md § X1.3). Cinq scénarios existent :
 
 - `writes` : écritures par lots, une transaction par paquet, et un paquet incomplet facultatif, annulé en entier ;
-- `reads` : une page de 100 racines, l'export incrémental de toutes les racines par clé, et la jointure de la page à ses enfants, avec le SQL émis, les allers-retours, les lignes et les octets de chaque lecture. `--mode buffered` en fait un témoin diagnostique à résultats complets en mémoire.
+- `reads` : une page de 100 racines, l'export incrémental de toutes les racines par clé, et la jointure de la page à ses enfants, avec le SQL émis, les allers-retours, les lignes et les octets de chaque lecture. `--mode buffered` en fait un témoin diagnostique à résultats complets en mémoire ;
+- `worker` : un worker durable traite des lots (une écriture, une lecture) à débit fixé, jusqu'à quatre en même temps dans un seul processus. Une violation de contrainte tous les 20 lots et un abandon de lecture tous les 25 ; après chaque échec, un nouvel emprunt doit travailler, et le pool doit retrouver toutes ses sessions ;
+- `slow-consumer` : le même worker, sans faute, dont le lecteur prend ses 64 lignes au rythme de `--consumer-delay-us` par ligne, à échéances absolues, pendant que les écritures des autres lots continuent ;
+- `growth` : `writes` sans faute, à charge utile de `--payload` octets par entrée, pour l'insertion à volume croissant.
 
 ```sh
 cargo build --locked -p doctrust-load
@@ -250,14 +253,29 @@ python -I tools/bench/run.py load --engine sqlite --scenario writes --rows 10000
   --incomplete-batch 7 --out artifacts/X1.3/sqlite-writes
 python -I tools/bench/run.py load --engine sqlite --scenario reads --roots 1000 --fanout 50 --chunk 250 \
   --out artifacts/X1.3/sqlite-reads
+python -I tools/bench/run.py load --engine sqlite --scenario worker --requests 2000 --concurrency 4 --rate 500 \
+  --keys 64 --corpus 1000 --out artifacts/X1.3/sqlite-worker
+python -I tools/bench/run.py load --engine sqlite --scenario slow-consumer --requests 200 --concurrency 4 \
+  --rate 100 --keys 64 --corpus 1000 --consumer-delay-us 500 --out artifacts/X1.3/sqlite-slow-consumer
+python -I tools/bench/run.py load --engine sqlite --scenario growth --rows 2000 --batch-size 100 --payload 4096 \
+  --out artifacts/X1.3/sqlite-growth
 ```
 
 Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
 
-- **Protocole d'appel.** `<programme> [--program-arg…] --engine <moteur> --scenario writes --rows <n> --batch-size <n> [--incomplete-batch <indice>]`, ou `… --scenario reads --roots <n> --fanout <n> --chunk <n> --mode <stream|buffered>` (le lanceur passe toujours le mode, `stream` par défaut). Les options d'un scénario sont refusées dans l'autre. Le lancement, le délai (`--timeout`, 600 s par défaut), l'arrêt forcé, la lecture au fil de l'eau et le masquage des secrets sont ceux de `contract`.
+- **Protocole d'appel.** `<programme> [--program-arg…] --engine <moteur> --scenario <scénario>`, suivi des options du scénario dans cet ordre :
+  - `writes` : `--rows <n> --batch-size <n> [--incomplete-batch <indice>]` ;
+  - `reads` : `--roots <n> --fanout <n> --chunk <n> --mode <stream|buffered>` (le lanceur passe toujours le mode, `stream` par défaut) ;
+  - `worker` : `--requests <n> --concurrency <1-4> --rate <lots/s> --keys <n> --corpus <n>` ;
+  - `slow-consumer` : celles de `worker`, puis `--consumer-delay-us <µs>` ;
+  - `growth` : `--rows <n> --batch-size <n> --payload <octets>`.
+
+  Les options d'un scénario sont refusées dans les autres. Le lancement, le délai (`--timeout`, 600 s par défaut), l'arrêt forcé, la lecture au fil de l'eau et le masquage des secrets sont ceux de `contract`.
 - **Base laissée.** Le programme reçoit un dossier temporaire à lui (`TMPDIR`, `TMP` et `TEMP`), créé par le lanceur et supprimé après la charge : la base SQLite d'un programme tué part avec lui. Un schéma PostgreSQL ne se supprime pas ainsi. Si la trace n'est pas complète, le lanceur reporte donc dans `leftover` le dernier schéma `x13_*` annoncé sur stderr, avec la commande `DROP SCHEMA IF EXISTS … CASCADE` à lancer, et l'écrit aussi sur sa propre sortie d'erreur.
-- **Événements.** Format v1, plus deux types admis dans une trace de charge seulement, qu'une trace de cas refuse :
-  - `measure` : `{"scope": "batch" | "query" | "run", "elapsed_us": <entier ≥ 0>}`, ni autre champ ni autre valeur ;
+- **Événements.** Format v1, plus quatre types admis dans une trace de charge seulement, qu'une trace de cas refuse :
+  - `measure` : `{"scope": "batch" | "query" | "lot" | "lag" | "run", "elapsed_us": <entier ≥ 0>}`, ni autre champ ni autre valeur ;
+  - `lot` : `{"write": "committed" | "rolled_back" | "unknown", "read": "complete" | "abandoned" | "failed", "rows", "recovered": <entiers ≥ 0>, "digest": "fnv1a64:<16 hex>"}`, ni autre champ ;
+  - `pool` : `{"size", "open", "idle", "peak", "opened": <entiers ≥ 0>}`, ni autre champ ;
   - `read` : `{"query": "page" | "export" | "join", "mode": "stream" | "buffered", "sql": [<textes non vides>], "round_trips", "rows", "bytes": <entiers ≥ 0>, "digest": "fnv1a64:<16 hex>"}`, ni autre champ. Le SQL ne porte que des marqueurs : une apostrophe ou un chiffre hors marqueur `$n` rend la trace invalide, et le message ne recopie pas le SQL.
 
   Le README du programme décrit les événements de chaque étape et la source des compteurs.
@@ -266,27 +284,34 @@ Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
     - pour chaque paquet, `result` : `{"affected": <taille>, "commit_outcome": "committed"}`, ou `{"commit_outcome": "rolled_back"}` pour le paquet incomplet ;
     - `error` : aucune, sauf sur le paquet incomplet, où elle vaut `constraint_violation`, phase `execute`, `constraint: unique`, `transient: false`, avec `sql_state: 23505` sous PostgreSQL ou `engine_code: 1555` sous SQLite ;
     - l'état final, à l'étape qui suit le dernier paquet : nombre de lignes, identifiants extrêmes et empreinte FNV-1a 64 bits des lignes `"<id>\trecord-<id>\n"` des paquets validés, dans l'ordre des identifiants.
+  - `growth` : comme `writes`, sans paquet incomplet, sur la table `growth`. Le libellé de l'entrée `id` est `record-<id>;` répété puis tronqué à `--payload` octets.
   - `reads` : pour chaque lecture, aucune `error` et l'événement `read` exact : SQL du moteur (`?` sous SQLite, `$1`, `$2` sous PostgreSQL), un aller-retour pour la page et la jointure, `roots // chunk + 1` pour l'export, lignes, octets (8 par entier, longueur UTF-8 d'un texte) et empreinte des lignes `"<v1>\t<v2>…\n"`. Les deux moteurs ont donc la même attente au marqueur près.
-  - Le calcul précède le lancement et n'entre pas dans `--timeout`. Sa durée croît avec la charge : celle de l'export et de la jointure avec `--roots` et `--roots × --fanout`, celle de `writes` avec `--rows`. Aux bornes (2^63 − 1 identifiants), il ne finirait pas ; les charges de X1.3 restent sous le million de lignes.
-- **Comparaison.** Chaque contrôle porte un chemin : `/batches/<i>/error`, `/batches/<i>/result` et `/state` pour `writes` ; `/queries/<lecture>/error` et `/queries/<lecture>/read` pour `reads`. Son statut d'écart vaut `missing`, `mismatch` (valeur différente ou observée deux fois) ou `unexpected`. Chaque étape n'admet que ses types d'événements :
-  - `writes` : `error`, `result` et `measure` pour un paquet, `measure` et `db_state` pour l'état final ;
+  - `worker` et `slow-consumer` (règles de `crates/load/README.md`) :
+    - pour chaque lot `n`, `lot` exact : écriture `rolled_back` tous les 20 lots (`worker`), `committed` sinon ; lecture `abandoned` après 5 lignes tous les 25 lots (`worker`), `complete` sur 64 lignes sinon ; empreinte des lignes `"<id>\titem-<id>\n"` lues ; `recovered`, un par échec ;
+    - `error` : aucune, sauf l'erreur de clé primaire de `writes` sur un lot de violation ;
+    - l'état final de `slot` : nombre de clés, somme des compteurs et empreinte des lignes `"<id>\t<hits>\n"` ; chaque lot validé compte ses deux clés ;
+    - le pool, jugé par une règle et non par égalité, car `open` et `peak` varient d'un lancement à l'autre : `size` égale à `--concurrency`, `idle` égal à `open` (toutes les sessions rendues), `opened` égal à `open` (aucune session remplacée), `open` et `peak` de 1 à `--concurrency`.
+  - Le calcul précède le lancement et n'entre pas dans `--timeout`. Sa durée croît avec la charge : celle de l'export et de la jointure avec `--roots` et `--roots × --fanout`, celle de `writes` avec `--rows`, celle de `growth` avec `--rows × --payload`, celle du worker avec `--requests` et `--keys`. Aux bornes (2^63 − 1 identifiants), il ne finirait pas ; les charges de X1.3 restent sous le million de lignes.
+- **Comparaison.** Chaque contrôle porte un chemin : `/batches/<i>/error`, `/batches/<i>/result` et `/state` pour `writes` et `growth` ; `/queries/<lecture>/error` et `/queries/<lecture>/read` pour `reads` ; `/lots/<i>/error`, `/lots/<i>/lot` (le lot `i+1`), `/state` et `/pool` pour `worker` et `slow-consumer`. Son statut d'écart vaut `missing`, `mismatch` (valeur différente, règle non tenue, ou valeur observée deux fois) ou `unexpected`. Chaque étape n'admet que ses types d'événements :
+  - `writes` et `growth` : `error`, `result` et `measure` pour un paquet, `measure` et `db_state` pour l'état final ;
   - `reads` : `error`, `read` et `measure` pour une lecture, `measure` seul à l'étape finale ;
+  - `worker` et `slow-consumer` : `error`, `lot` et `measure` pour un lot, `measure`, `pool` et `db_state` à l'étape finale ;
   - `lifecycle` seul en `setup` et en `cleanup`.
 
-  Tout autre est inattendu, relevé une fois par étape et par type sous `/setup/<type>`, `/batches/<i>/<type>`, `/state/<type>`, `/queries/<lecture>/<type>`, `/run/<type>` ou `/cleanup/<type>`, comme toute étape au-delà de l'étape finale (`/steps/<n>`). Les écarts suivent l'ordre de la trace : le premier est celui du `setup` s'il y en a un, ceux du `cleanup` viennent en dernier. Les mesures ne sont pas jugées.
+  Tout autre est inattendu, relevé une fois par étape et par type sous `/setup/<type>`, `/batches/<i>/<type>`, `/state/<type>`, `/queries/<lecture>/<type>`, `/lots/<i>/<type>`, `/run/<type>` ou `/cleanup/<type>`, comme toute étape au-delà de l'étape finale (`/steps/<n>`). Les écarts suivent l'ordre de la trace : le premier est celui du `setup` s'il y en a un, ceux du `cleanup` viennent en dernier. Les mesures ne sont pas jugées.
 - **Sorties dans `--out`** (absent ou vide) : `traces/load.<scénario>.jsonl`, `stderr/load.<scénario>.log` et `report.json` (`schema_version: 1`), qui contient :
-  - `command: load`, `engine`, `scenario`, `parameters` (`rows`, `batch_size`, `incomplete_batch` pour `writes` ; `roots`, `fanout`, `chunk`, `mode` pour `reads`), `program`, `environment` (comme `contract`) ;
+  - `command: load`, `engine`, `scenario`, `parameters` (les options du scénario, sous leur nom à tiret bas : `incomplete_batch` vaut `null` s'il est absent, `mode` vaut `stream` par défaut), `program`, `environment` (comme `contract`) ;
   - `diagnostic` : `true` pour `reads` en mode `buffered`, témoin diagnostique à résultats complets en mémoire, `false` sinon ;
-  - `expected_state` (`writes`) ou `expected_reads` (`reads`) ;
+  - `expected_state` (tous les scénarios sauf `reads`) ou `expected_reads` (`reads`) ; pour `worker` et `slow-consumer`, `expected_faults` : `violations`, `abandons` et `recovered` attendus ;
   - `status` : `conforming`, `divergent` si la trace est complète, `abnormal` sinon ;
   - `run` : `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` ;
-  - `comparison` : `verdict`, `checked`, `diverging`, `first_diff`, `differences` (20 au plus) et `observed_state` (`writes`, sinon `null`) ;
-  - `measures` : `run_us`, puis `batches` et `batch_us` (`min`, `median` basse, `max`) pour `writes`, ou `queries_us` (durée par lecture) pour `reads` ;
+  - `comparison` : `verdict`, `checked`, `diverging`, `first_diff`, `differences` (20 au plus) et `observed_state` (l'état final unique de la trace, `null` pour `reads`) ;
+  - `measures` : `run_us`, puis `batches` et `batch_us` (`min`, `median` basse, `max`) pour `writes` et `growth`, `queries_us` (durée par lecture) pour `reads`, ou `lots`, `lot_us` et `lag_us` (même résumé des durées et des retards des lots) et `pool` (dernier état observé) pour `worker` et `slow-consumer` ;
   - `leftover` : `null`, ou la base que la charge a pu laisser : `schema` et `drop` (voir « Base laissée »), `directory` si le dossier temporaire résiste à la suppression.
 - **Bilan.** Une ligne sur stdout : statut, charge, moteur, nombre d'événements, puis, s'il y a lieu, « témoin diagnostique », l'état de la trace et sa raison, et le premier écart.
 - **Codes.**
   - 0 : trace complète et conforme ;
   - 1 : trace anormale ou divergente ;
-  - 2 : usage invalide : option d'un autre scénario ou option requise absente ; `--rows` hors de 1 à 2⁶³−1 (identifiants `BIGINT`), `--batch-size` hors de 1 à 2⁶⁴−1, `--incomplete-batch` hors des paquets ; `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ;
+  - 2 : usage invalide : option d'un autre scénario ou option requise absente ; `--rows` hors de 1 à 2⁶³−1 (identifiants `BIGINT`), `--batch-size` hors de 1 à 2⁶⁴−1, `--incomplete-batch` hors des paquets, `--payload` hors de 1 à 2²⁰ ; `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `--requests` ou `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶ ; `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ;
   - 3 : programme introuvable ou non lançable, ou `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL ;
   - 70 : erreur interne.
