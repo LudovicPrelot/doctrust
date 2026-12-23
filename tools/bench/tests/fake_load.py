@@ -32,7 +32,13 @@ scénario, calculée ici sans le code du lanceur, ou une variante fautive :
 - leak : la valeur de ORM_TEST_POSTGRES_URL recopiée sur stderr ;
 - extra-events : des événements hors des types admis à leur étape (db_state en setup et à
   la première étape, result à l'étape finale, error en cleanup) ;
-- hang : la base créée, le programme se bloque après lifecycle start.
+- hang : la base créée, le programme se bloque après lifecycle start ;
+- swapped (worker) : au premier lot en faute, le lot est émis avant son erreur (trace
+  conforme, ordre différent) ;
+- sqlx-<variante> : <variante> sous --driver sqlx, ok sous doctrust (run.py witness).
+
+Sous --driver sqlx, ses durées valent 80 % de celles de doctrust : le témoin est le plus
+rapide, et ses mesures diffèrent toujours de celles de doctrust.
 
 Comme doctrust-load, il crée sa base : sous sqlite, un fichier du dossier temporaire, et
 sous postgres, l'annonce d'un schéma x13_<pid>_1 sur stderr. Il écrit aussi sur stderr,
@@ -56,6 +62,7 @@ CASE = {"writes": "load.writes", "reads": "load.reads", "worker": "load.worker",
         "slow-consumer": "load.slow-consumer", "growth": "load.growth"}
 OFFSET = 0xCBF29CE484222325
 case = ""
+witness = False  # --driver sqlx : durées à 80 %
 
 
 def emit(phase: str, event: str, data: dict, step: int | None = None) -> None:
@@ -63,6 +70,8 @@ def emit(phase: str, event: str, data: dict, step: int | None = None) -> None:
     if step is not None:
         envelope["step"] = step
     envelope["event"] = event
+    if witness and event == "measure" and data["elapsed_us"] > 0:
+        data = {**data, "elapsed_us": data["elapsed_us"] * 4 // 5}
     envelope["data"] = data
     OUT.write(json.dumps(envelope).encode("utf-8") + b"\n")
     OUT.flush()
@@ -134,10 +143,11 @@ def worker(variant: str, engine: str, options: dict, faults: bool) -> int:
             emit("run", "db_state", {"state": {}}, index)
         if index == 0 and variant == "extra-error":
             emit("run", "error", {"category": "timeout", "phase": "execute"}, index)
+        error = None
         if violation:
             field, code = CODES[engine]
-            emit("run", "error", {"category": "constraint_violation", "phase": "execute",
-                                  "transient": False, field: code, "constraint": "unique"}, index)
+            error = {"category": "constraint_violation", "phase": "execute", "transient": False, field: code,
+                     "constraint": "unique"}
         else:
             hits[first - 1] += 1
             hits[second - 1] += 1
@@ -146,9 +156,14 @@ def worker(variant: str, engine: str, options: dict, faults: bool) -> int:
                "digest": f"fnv1a64:{digest:016x}", "recovered": int(violation) + int(abandon)}
         if n == 25 and variant == "bad-lot":
             lot["read"] = "complete"
+        swapped = variant == "swapped" and n == 20
+        if error is not None and not swapped:
+            emit("run", "error", error, index)
         if index == 0 and variant == "malformed-lot":
             lot["write"] = "maybe"
         emit("run", "lot", lot, index)
+        if error is not None and swapped:
+            emit("run", "error", error, index)
         elapsed = -1 if variant == "bad-measure" else 100 + index
         emit("run", "measure", {"scope": "lot", "elapsed_us": elapsed}, index)
         emit("run", "measure", {"scope": "lag", "elapsed_us": index % 3}, index)
@@ -221,7 +236,7 @@ def reads(variant: str, engine: str, options: dict) -> int:
 
 
 def main() -> int:
-    global case
+    global case, witness
     variant, argv = sys.argv[1], sys.argv[2:]
     ERR.write(json.dumps(argv).encode("utf-8") + b"\n")
     ERR.write(json.dumps({name: os.environ.get(name) for name in ("TMPDIR", "TMP", "TEMP")}).encode("utf-8") + b"\n")
@@ -231,6 +246,9 @@ def main() -> int:
         ERR.flush()
     options = dict(zip(argv[::2], argv[1::2]))
     engine, scenario = options["--engine"], options["--scenario"]
+    witness = options.get("--driver", "doctrust") == "sqlx"
+    if variant.startswith("sqlx-"):
+        variant = variant[len("sqlx-"):] if witness else "ok"
     case = CASE[scenario]
 
     base = pathlib.Path(tempfile.gettempdir()) / f"doctrust-load-{os.getpid()}-1.sqlite"

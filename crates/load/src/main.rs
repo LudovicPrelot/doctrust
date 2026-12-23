@@ -9,11 +9,17 @@
 //! doctrust-load --engine <sqlite|postgres> --scenario growth --rows <n> --batch-size <n> --payload <octets>
 //! ```
 //!
+//! `--driver sqlx` (défaut `doctrust`) exécute la section mesurée directement par SQLx :
+//! c'est le témoin de coût ([`direct`]), mêmes instructions, mêmes paramètres et mêmes
+//! transactions ; initialisation et vérification restent celles de doctrust.
+//!
 //! Il crée une base fraîche, y exécute la charge par l'API publique de `doctrust-dbal`,
 //! vérifie ce qu'elle a observé et écrit sur stdout un événement JSONL par observation
 //! (format v1 de `tools/bench/README.md`, plus les événements `measure`, `read`, `lot` et
 //! `pool`). Diagnostics sur stderr. Codes de sortie : voir [`Failure`].
 
+mod access;
+mod direct;
 mod entries;
 mod events;
 mod fresh;
@@ -23,6 +29,7 @@ mod reads;
 mod worker;
 mod writes;
 
+use access::Driver;
 use entries::Plan;
 use fresh::Engine;
 use reads::{Mode, Shape};
@@ -33,7 +40,7 @@ use std::time::Duration;
 use worker::{Profile, Worker};
 use writes::Writes;
 
-const USAGE: &str = "usage : doctrust-load --engine <sqlite|postgres> \
+const USAGE: &str = "usage : doctrust-load --engine <sqlite|postgres> [--driver <doctrust|sqlx>] \
                      (--scenario writes --rows <n> --batch-size <n> [--incomplete-batch <indice>] \
                      | --scenario reads --roots <n> --fanout <n> --chunk <n> [--mode <stream|buffered>] \
                      | --scenario worker --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n> \
@@ -94,6 +101,7 @@ enum Scenario {
 #[derive(Debug, PartialEq, Eq)]
 struct Args {
     engine: Engine,
+    driver: Driver,
     scenario: Scenario,
 }
 
@@ -127,7 +135,7 @@ const SCENARIOS: [(&str, &[&str]); 5] = [
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure> {
     let usage = |reason: String| Failure::Usage(format!("{reason}\n{USAGE}"));
-    let mut names: Vec<&str> = vec!["--engine", "--scenario"];
+    let mut names: Vec<&str> = vec!["--engine", "--driver", "--scenario"];
     for (_, flags) in SCENARIOS {
         for &flag in flags {
             if !names.contains(&flag) {
@@ -179,6 +187,13 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
         .to_str()
         .and_then(Engine::parse)
         .ok_or_else(|| usage(format!("moteur inconnu : {}", engine.to_string_lossy())))?;
+    let driver = match values[position("--driver")].take() {
+        None => Driver::Doctrust,
+        Some(value) => value
+            .to_str()
+            .and_then(Driver::parse)
+            .ok_or_else(|| usage(format!("pilote inconnu : {}", value.to_string_lossy())))?,
+    };
     let scenario = values[position("--scenario")]
         .take()
         .ok_or_else(|| missing("--scenario"))?;
@@ -191,7 +206,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
             scenario.to_string_lossy()
         )));
     };
-    // Après --engine et --scenario, seules restent les options de charge.
+    // Après --engine, --driver et --scenario, seules restent les options de charge.
     for (flag, value) in names.iter().zip(&values) {
         if value.is_some() && !own.contains(flag) {
             return Err(usage(format!("{flag} hors du scénario {name}")));
@@ -252,16 +267,22 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
             )
         }
     };
-    Ok(Args { engine, scenario })
+    Ok(Args {
+        engine,
+        driver,
+        scenario,
+    })
 }
 
 fn main() {
     let outcome = parse_args(std::env::args_os().skip(1)).and_then(|args| {
         let out = std::io::stdout().lock();
         match args.scenario {
-            Scenario::Writes(writes) => harness::run(args.engine, &writes, out),
-            Scenario::Reads(shape) => harness::run(args.engine, &reads::Reads(shape), out),
-            Scenario::Worker(worker) => harness::run(args.engine, &worker, out),
+            Scenario::Writes(writes) => harness::run(args.engine, args.driver, &writes, out),
+            Scenario::Reads(shape) => {
+                harness::run(args.engine, args.driver, &reads::Reads(shape), out)
+            }
+            Scenario::Worker(worker) => harness::run(args.engine, args.driver, &worker, out),
         }
     });
     if let Err(failure) = outcome {
@@ -312,6 +333,7 @@ mod tests {
             ]),
             Ok(Args {
                 engine: Engine::Postgres,
+                driver: Driver::Doctrust,
                 scenario: Scenario::Writes(Writes::records(
                     Plan::new(20_000, 500, Some(3)).expect("plan")
                 )),
@@ -348,6 +370,7 @@ mod tests {
             ]),
             Ok(Args {
                 engine: Engine::Sqlite,
+                driver: Driver::Doctrust,
                 scenario: Scenario::Reads(Shape::new(1_000, 50, 250, Mode::Stream).expect("forme")),
             })
         );
@@ -566,6 +589,25 @@ mod tests {
                 }
                 Ok(parsed) => panic!("refus attendu pour {list:?}, lu {parsed:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn the_driver_is_doctrust_unless_the_witness_is_asked() {
+        let driver = |extra: &[&str]| {
+            let mut list = WORKER.to_vec();
+            list.extend_from_slice(extra);
+            args(&list).map(|parsed| parsed.driver)
+        };
+        assert_eq!(driver(&[]), Ok(Driver::Doctrust));
+        assert_eq!(driver(&["--driver", "doctrust"]), Ok(Driver::Doctrust));
+        assert_eq!(driver(&["--driver", "sqlx"]), Ok(Driver::Sqlx));
+        for extra in [
+            &["--driver", "pdo"][..],
+            &["--driver"],
+            &["--driver", "sqlx", "--driver", "sqlx"],
+        ] {
+            assert!(matches!(driver(extra), Err(Failure::Usage(_))), "{extra:?}");
         }
     }
 

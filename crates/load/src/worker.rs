@@ -36,15 +36,16 @@
 //! (`size`, `open`, `idle`, `peak` : lots simultanés au plus, `opened` : sessions
 //! ouvertes par le pilote) puis `db_state`.
 
+use crate::access::{Access, Cell, Dbal, Driver, PoolState, Rows, Session, Transaction};
 use crate::entries::{fnv1a, FNV_OFFSET};
 use crate::events::{Emitter, Phase};
 use crate::fresh::Fresh;
-use crate::harness::{micros, setup_failure, Load, ACQUIRE_TIMEOUT};
+use crate::harness::{micros, setup_failure, with_direct, Load, ACQUIRE_TIMEOUT};
 use crate::observe;
 use crate::reads::{insert, int, marker, Stop};
 use crate::writes::unit_outcome;
 use crate::Failure;
-use doctrust_dbal::pool::{Connector, Pool, Recover, Timer};
+use doctrust_dbal::pool::{Connector, Pool, Timer};
 use doctrust_dbal::Query::Query;
 use doctrust_dbal::{DbError, DbErrorKind, Platform, Value};
 use serde_json::{json, Value as Json};
@@ -137,16 +138,16 @@ impl Lot {
     }
 
     /// Ajoute une ligne lue `(id, label)` à l'empreinte.
-    fn push(&mut self, values: &[Value]) -> Result<(), String> {
-        match values {
-            [Value::Integer(id), Value::Text(label)] => {
+    fn push(&mut self, cells: &[Cell<'_>]) -> Result<(), String> {
+        match cells {
+            [Cell::Int(id), Cell::Text(label)] => {
                 self.rows += 1;
                 self.digest = fnv1a(self.digest, format!("{id}\t{label}\n").as_bytes());
                 Ok(())
             }
             _ => Err(format!(
                 "ligne de corpus inattendue : {} valeur(s)",
-                values.len()
+                cells.len()
             )),
         }
     }
@@ -296,7 +297,9 @@ impl Worker {
         };
         let rows = if plan.abandon { ABANDON_AFTER } else { SLICE };
         for id in plan.after + 1..=plan.after + rows {
-            lot.push(&[int(id), Value::from(corpus_label(id))])
+            let label = corpus_label(id);
+            let id = i64::try_from(id).expect("identifiant borné par Worker::new");
+            lot.push(&[Cell::Int(id), Cell::Text(&label)])
                 .expect("ligne de corpus");
         }
         lot
@@ -395,20 +398,82 @@ impl Load for Worker {
         rt: &Runtime,
         platform: Platform,
         fresh: &F,
+        driver: Driver,
         emitter: &mut Emitter<W>,
     ) -> Result<(), Failure> {
-        let driver = match fresh.driver() {
-            Ok(driver) => driver,
+        let connector = match fresh.driver() {
+            Ok(connector) => connector,
             Err(error) => return setup_failure(emitter, platform, &error, "base fraîche"),
         };
-        let pool = Pool::new(driver, fresh.timer(), self.concurrency, ACQUIRE_TIMEOUT);
+        let pool = Pool::new(connector, fresh.timer(), self.concurrency, ACQUIRE_TIMEOUT);
         if let Err(error) = rt.block_on(setup(&pool, platform, self)) {
             return setup_failure(emitter, platform, &error, "tables slot et corpus");
         }
+        match driver {
+            Driver::Doctrust => {
+                let access = Dbal::new(&pool, platform, F::opened);
+                self.lots(rt, &access, platform, emitter)?;
+            }
+            Driver::Sqlx => {
+                drop(pool);
+                let size = u32::try_from(self.concurrency.get()).expect("au plus quatre sessions");
+                with_direct(rt, fresh, size, platform, emitter, |direct, emitter| {
+                    self.lots(rt, direct, platform, emitter)
+                })?;
+            }
+        }
 
+        let after = Phase::Run(self.requests);
+        // Connexion neuve, hors du pool de la charge : l'état lu est celui qui a été validé.
+        let reader = match fresh.driver() {
+            Ok(connector) => {
+                Pool::new(connector, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT)
+            }
+            Err(error) => {
+                emitter.emit(after, "error", observe::error_data(platform, &error))?;
+                return Err(Failure::Stopped(format!("relecture : {error}")));
+            }
+        };
+        let observed = match rt.block_on(read_slots(&reader, platform)) {
+            Ok(slots) => slots,
+            Err(Stop::Shape(reason)) => {
+                return Err(Failure::Stopped(format!("relecture : {reason}")))
+            }
+            Err(Stop::Db(error)) => {
+                emitter.emit(after, "error", observe::error_data(platform, &error))?;
+                return Err(Failure::Stopped(format!("relecture : {error}")));
+            }
+        };
+        emitter.emit(
+            after,
+            "db_state",
+            json!({"state": {"slot": observed.to_json()}}),
+        )?;
+        let expected = self.expected_slots();
+        if observed != expected {
+            return Err(Failure::Stopped(format!(
+                "état final faux : attendu {}, observé {}",
+                expected.to_json(),
+                observed.to_json()
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Worker {
+    /// Section mesurée : les lots, émis dans leur ordre, la durée de la charge et l'état
+    /// du pool.
+    fn lots<A: Access, W: Write>(
+        &self,
+        rt: &Runtime,
+        access: &A,
+        platform: Platform,
+        emitter: &mut Emitter<W>,
+    ) -> Result<(), Failure> {
         let sql = Sql::new(platform);
         let begun = Instant::now();
-        let (outcomes, peak) = rt.block_on(drive(self, &pool, platform, &sql));
+        let (outcomes, peak) = rt.block_on(drive(self, access, &sql));
         let elapsed = begun.elapsed();
         for (index, outcome) in (0..).zip(&outcomes) {
             let step = Phase::Run(index);
@@ -437,8 +502,8 @@ impl Load for Worker {
             "measure",
             json!({"scope": "run", "elapsed_us": micros(elapsed)}),
         )?;
-        let (size, open, idle) = (self.concurrency.get(), pool.open(), pool.idle());
-        let opened = F::opened(pool.connector());
+        let size = self.concurrency.get();
+        let PoolState { open, idle, opened } = rt.block_on(access.state());
         emitter.emit(
             after,
             "pool",
@@ -446,37 +511,6 @@ impl Load for Worker {
         )?;
         if let Some(reason) = pool_verdict(size, open, idle, peak, opened) {
             return Err(Failure::Stopped(reason));
-        }
-        // Connexion neuve, hors du pool de la charge : l'état lu est celui qui a été validé.
-        let reader = match fresh.driver() {
-            Ok(driver) => Pool::new(driver, fresh.timer(), NonZeroUsize::MIN, ACQUIRE_TIMEOUT),
-            Err(error) => {
-                emitter.emit(after, "error", observe::error_data(platform, &error))?;
-                return Err(Failure::Stopped(format!("relecture : {error}")));
-            }
-        };
-        let observed = match rt.block_on(read_slots(&reader, platform)) {
-            Ok(slots) => slots,
-            Err(Stop::Shape(reason)) => {
-                return Err(Failure::Stopped(format!("relecture : {reason}")))
-            }
-            Err(Stop::Db(error)) => {
-                emitter.emit(after, "error", observe::error_data(platform, &error))?;
-                return Err(Failure::Stopped(format!("relecture : {error}")));
-            }
-        };
-        emitter.emit(
-            after,
-            "db_state",
-            json!({"state": {"slot": observed.to_json()}}),
-        )?;
-        let expected = self.expected_slots();
-        if observed != expected {
-            return Err(Failure::Stopped(format!(
-                "état final faux : attendu {}, observé {}",
-                expected.to_json(),
-                observed.to_json()
-            )));
         }
         Ok(())
     }
@@ -519,12 +553,7 @@ async fn setup<C: Connector, T: Timer>(
 /// Lance les lots à leur instant (`Worker::offset`), au plus `concurrency` en même
 /// temps, et rend leurs fins dans l'ordre des lots avec le nombre de lots simultanés au
 /// plus. Un lot en retard part dès qu'une place se libère.
-async fn drive<C: Connector, T: Timer>(
-    worker: &Worker,
-    pool: &Pool<C, T>,
-    platform: Platform,
-    sql: &Sql,
-) -> (Vec<Outcome>, usize) {
+async fn drive<A: Access>(worker: &Worker, access: &A, sql: &Sql) -> (Vec<Outcome>, usize) {
     let total = usize::try_from(worker.requests).expect("au plus 10^6 lots");
     let width = worker.concurrency.get();
     let mut outcomes: Vec<Option<Outcome>> = (0..total).map(|_| None).collect();
@@ -537,7 +566,7 @@ async fn drive<C: Connector, T: Timer>(
         while next < total && in_flight.len() < width && tick.as_mut().poll(context).is_ready() {
             let n = next as u64 + 1;
             let lag = tokio::time::Instant::now().saturating_duration_since(tick.deadline());
-            in_flight.push((next, Box::pin(run_lot(worker, pool, platform, sql, n, lag))));
+            in_flight.push((next, Box::pin(run_lot(worker, access, sql, n, lag))));
             next += 1;
             peak = peak.max(in_flight.len());
             tick.as_mut().reset(start + worker.offset(next as u64));
@@ -569,10 +598,9 @@ async fn drive<C: Connector, T: Timer>(
 }
 
 /// Lot `n` : écriture, lecture, et un nouvel emprunt après chaque échec.
-async fn run_lot<C: Connector, T: Timer>(
+async fn run_lot<A: Access>(
     worker: &Worker,
-    pool: &Pool<C, T>,
-    platform: Platform,
+    access: &A,
     sql: &Sql,
     n: u64,
     lag: Duration,
@@ -594,21 +622,21 @@ async fn run_lot<C: Connector, T: Timer>(
             problem.get_or_insert(reason);
         }
     };
-    if let Err(error) = write(pool, platform, sql, &plan).await {
+    if let Err(error) = write(access, sql, &plan).await {
         lot.write = unit_outcome(&error);
         errors.push(error);
     }
     if lot.write != "committed" {
-        match probe(pool, platform, worker.corpus).await {
+        match probe(access, worker.corpus).await {
             Ok(()) => lot.recovered += 1,
             Err(stop) => stopped(stop, &mut errors),
         }
     }
-    if let Err(stop) = read(pool, platform, sql, &plan, worker.delay(), &mut lot).await {
+    if let Err(stop) = read(access, sql, &plan, worker.delay(), &mut lot).await {
         stopped(stop, &mut errors);
     }
     if lot.read != "complete" {
-        match probe(pool, platform, worker.corpus).await {
+        match probe(access, worker.corpus).await {
             Ok(()) => lot.recovered += 1,
             Err(stop) => stopped(stop, &mut errors),
         }
@@ -624,26 +652,19 @@ async fn run_lot<C: Connector, T: Timer>(
 
 /// Incrémente les deux clés du lot dans une transaction ; tous les vingt lots, insère
 /// ensuite une clé existante, que la clé primaire refuse. En échec, l'unité est annulée.
-async fn write<C: Connector, T: Timer>(
-    pool: &Pool<C, T>,
-    platform: Platform,
-    sql: &Sql,
-    plan: &LotPlan,
-) -> Result<(), DbError> {
-    let mut lease = pool.acquire().await?;
-    let mut transaction = lease.begin(platform).await?;
-    let mut statements: Vec<Query> = plan
+async fn write<A: Access>(access: &A, sql: &Sql, plan: &LotPlan) -> Result<(), DbError> {
+    let mut lease = access.acquire().await?;
+    let mut transaction = lease.begin().await?;
+    let mut statements: Vec<(&str, Vec<Value>)> = plan
         .keys
         .iter()
-        .map(|&key| Query::new(platform, sql.update.as_str()).with_params(vec![int(key)]))
+        .map(|&key| (sql.update.as_str(), vec![int(key)]))
         .collect();
     if plan.violation {
-        statements.push(
-            Query::new(platform, sql.insert.as_str()).with_params(vec![int(plan.keys[0]), int(0)]),
-        );
+        statements.push((sql.insert.as_str(), vec![int(plan.keys[0]), int(0)]));
     }
-    for statement in statements {
-        if let Err(error) = transaction.exec(statement).await {
+    for (statement, params) in statements {
+        if let Err(error) = transaction.exec(statement, params).await {
             return Err(transaction.rollback_after(error).await);
         }
     }
@@ -652,32 +673,30 @@ async fn write<C: Connector, T: Timer>(
 
 /// Lit la tranche du lot dans `lot` ; l'abandonne après 5 lignes si le lot l'exige, et
 /// vérifie alors que le pilote signale la session à remettre en état.
-async fn read<C: Connector, T: Timer>(
-    pool: &Pool<C, T>,
-    platform: Platform,
+async fn read<A: Access>(
+    access: &A,
     sql: &Sql,
     plan: &LotPlan,
     delay: Option<Duration>,
     lot: &mut Lot,
 ) -> Result<(), Stop> {
-    let mut lease = pool.acquire().await?;
+    let mut lease = access.acquire().await?;
     {
-        let query =
-            Query::new(platform, sql.slice.as_str()).with_params(vec![int(plan.after), int(SLICE)]);
+        let params = vec![int(plan.after), int(SLICE)];
         let started = tokio::time::Instant::now();
-        let mut result = lease.query(query).await?;
+        let mut result = lease.query(&sql.slice, params).await?;
         while !(plan.abandon && lot.rows == ABANDON_AFTER) {
-            let Some(row) = result.fetchNumeric().await? else {
+            let Some(pushed) = result.next(|cells| lot.push(cells)).await? else {
                 break;
             };
-            lot.push(row.values())?;
+            pushed?;
             if let Some(delay) = delay {
                 tokio::time::sleep_until(started + paced(delay, lot.rows)).await;
             }
         }
     }
     if plan.abandon {
-        if !lease.session().needs_reset() {
+        if lease.needs_reset() == Some(false) {
             return Err(Stop::Shape(
                 "flux abandonné sans session à remettre en état".to_owned(),
             ));
@@ -691,24 +710,26 @@ async fn read<C: Connector, T: Timer>(
 
 /// Nouvel emprunt après un échec : la session rendue est remise en état et compte le
 /// corpus.
-async fn probe<C: Connector, T: Timer>(
-    pool: &Pool<C, T>,
-    platform: Platform,
-    corpus: u64,
-) -> Result<(), Stop> {
-    let mut lease = pool.acquire().await?;
-    if lease.session().needs_reset() {
+async fn probe<A: Access>(access: &A, corpus: u64) -> Result<(), Stop> {
+    let mut lease = access.acquire().await?;
+    if lease.needs_reset() == Some(true) {
         return Err(Stop::Shape(
             "nouvel emprunt : session prêtée sans remise en état".to_owned(),
         ));
     }
-    let mut result = lease.query(Query::new(platform, COUNT)).await?;
+    let mut result = lease.query(COUNT, Vec::new()).await?;
     let mut counts = Vec::new();
-    while let Some(row) = result.fetchNumeric().await? {
-        counts.push(row.get(0).ok().cloned());
+    while let Some(count) = result
+        .next(|cells| match cells {
+            [Cell::Int(count)] => Some(*count),
+            _ => None,
+        })
+        .await?
+    {
+        counts.push(count);
     }
     match counts.as_slice() {
-        [Some(Value::Integer(count))] if u64::try_from(*count) == Ok(corpus) => Ok(()),
+        [Some(count)] if u64::try_from(*count) == Ok(corpus) => Ok(()),
         _ => Err(Stop::Shape(format!(
             "nouvel emprunt : compte du corpus faux ({} ligne(s) rendue(s))",
             counts.len()

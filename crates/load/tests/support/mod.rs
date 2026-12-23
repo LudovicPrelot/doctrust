@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_doctrust-load");
 pub const WRITES_CASE: &str = "load.writes";
@@ -18,6 +19,14 @@ pub const POSTGRES_URL: &str = "ORM_TEST_POSTGRES_URL";
 
 const ENVELOPE: [&str; 6] = ["v", "case", "phase", "step", "event", "data"];
 const PHASES: [&str; 3] = ["setup", "run", "cleanup"];
+
+/// Verrou des tests qui jugent une durée : tenu aussi par les tests qui lancent plusieurs
+/// charges d'affilée, pour que la durée mesurée ne dépende pas du processeur qu'ils prennent.
+/// Un test en échec ne le bloque pas pour les suivants.
+pub fn exclusive() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Dossier jetable, supprimé à la fin du test : sert de dossier temporaire au
 /// programme, pour vérifier qu'il n'y laisse aucune base.
@@ -746,4 +755,29 @@ pub fn check_growth(events: &[Json], rows: u64, batch: u64, payload: u64) {
         at(events, batches, "db_state"),
         vec![json!({"state": expected_growth(rows, payload)})]
     );
+}
+
+/// `args` sur le témoin SQLx (`--driver sqlx`).
+pub fn witness(args: &[String]) -> Vec<String> {
+    let mut args = args.to_vec();
+    args.extend(["--driver".to_owned(), "sqlx".to_owned()]);
+    args
+}
+
+/// Lance la charge `args` sur doctrust puis sur le témoin SQLx : deux runs réussis dont
+/// les traces sont identiques hors mesures et état du pool. Rend le run du témoin.
+pub fn same_as_witness(
+    engine: &str,
+    args: &[String],
+    case: &str,
+    env: &[(&str, Option<&str>)],
+) -> Run {
+    let doctrust = load_ok(engine, args, case, env);
+    let sqlx = load_ok(engine, &witness(args), case, env);
+    assert_eq!(
+        without_measures_and_pool(&doctrust.events),
+        without_measures_and_pool(&sqlx.events),
+        "{case} : doctrust et le témoin SQLx divergent"
+    );
+    sqlx
 }

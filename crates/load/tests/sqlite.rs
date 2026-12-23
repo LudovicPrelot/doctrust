@@ -360,6 +360,7 @@ fn a_single_session_comes_back_healthy_after_each_fault() {
 
 #[test]
 fn the_slow_consumer_reads_every_row_while_writes_go_on() {
+    let _alone = exclusive();
     let load = WorkerLoad {
         requests: 40,
         concurrency: 4,
@@ -404,4 +405,39 @@ fn growth_writes_its_payload_and_verifies_it() {
     check_growth(&run.events, 300, 100, 2_048);
     let run = growth_ok(ENGINE, 7, 3, 1, &[]);
     check_growth(&run.events, 7, 3, 1);
+}
+
+#[test]
+fn the_sqlx_witness_replays_every_load_with_the_same_trace() {
+    let _alone = exclusive();
+    let run = same_as_witness(
+        ENGINE,
+        &writes_args(ENGINE, 2_000, 100, Some(7)),
+        WRITES_CASE,
+        &[],
+    );
+    check_writes(&run.events, 2_000, 100, Some(7), DUPLICATE);
+    let run = same_as_witness(
+        ENGINE,
+        &growth_args(ENGINE, 300, 100, 2_048),
+        GROWTH_CASE,
+        &[],
+    );
+    check_growth(&run.events, 300, 100, 2_048);
+    for mode in ["stream", "buffered"] {
+        let args = reads_args(ENGINE, 1_000, 3, 250, Some(mode));
+        let run = same_as_witness(ENGINE, &args, READS_CASE, &[]);
+        check_reads(&run.events, ENGINE, 1_000, 3, 250, mode);
+    }
+    // Fautes, reprises et pool rendu sans session remplacée, sur le pool de SQLx.
+    let worker = small_worker();
+    let run = same_as_witness(ENGINE, &worker.args(ENGINE), WORKER_CASE, &[]);
+    worker.check(&run.events, DUPLICATE);
+    let slow = WorkerLoad {
+        requests: 20,
+        delay_us: Some(200),
+        ..small_worker()
+    };
+    let run = same_as_witness(ENGINE, &slow.args(ENGINE), SLOW_CASE, &[]);
+    slow.check(&run.events, DUPLICATE);
 }
