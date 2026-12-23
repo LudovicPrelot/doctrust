@@ -1,10 +1,20 @@
 #!/usr/bin/env python3
-"""Lanceur de conformité Doctrust (docs/reference-php-et-memoire.md § X1.2).
+"""Lanceur de conformité et de charges Doctrust (docs/reference-php-et-memoire.md § X1.2 et X1.3).
 
     python -I tools/bench/run.py contract --engine <sqlite|postgres> --layer dbal
         --fixtures <dossier> --out <dossier> [--program <exécutable>] [--program-arg=<arg>]...
         [--case <id>]... [--known-gaps <fichier>] [--timeout <secondes>] [--max-line-bytes <octets>]
+    python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario writes --rows <n>
+        --batch-size <n> [--incomplete-batch <indice>] --out <dossier> [--program <exécutable>]
+        [--program-arg=<arg>]... [--timeout <secondes>] [--max-line-bytes <octets>]
     python -I tools/bench/run.py endurance|compare ...   (X1.4 : pas encore disponibles)
+
+`load` (X1.3) lance une fois le programme de charge (target/debug/doctrust-load par
+défaut), lit sa trace comme `contract`, puis la compare à l'attente qu'il calcule
+lui-même : résultat et erreur de chaque paquet, état final (lignes, identifiants
+extrêmes, empreinte FNV-1a 64 bits). Il rend 0 seulement pour une trace complète et
+conforme ; ses mesures de durée sont reportées sans être jugées (tools/bench/README.md
+§ Charges).
 
 `contract` lance le programme sous test une fois par cas de <fixtures>/<layer>/ prévu
 pour le moteur, sans shell, dans son propre groupe de processus :
@@ -62,8 +72,10 @@ import queue
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import IO, Any, Iterable, Iterator, Mapping
@@ -214,9 +226,11 @@ def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict:
 class TraceChecker:
     """Valide les événements d'un cas dans l'ordre d'arrivée."""
 
-    def __init__(self, case_id: str, secrets: list[str]) -> None:
+    def __init__(self, case_id: str, secrets: list[str], checks: Mapping[str, Any] | None = None) -> None:
         self.case_id = case_id
         self.secrets = secrets
+        # Types d'événements admis : ceux des cas par défaut, LOAD_CHECKS pour une charge.
+        self.checks = DATA_CHECKS if checks is None else checks
         self.count = 0
         self.phase = 0
         self.step = 0
@@ -263,7 +277,7 @@ class TraceChecker:
         elif "step" in event:
             raise TraceError("step réservé à la phase run")
         kind = event.get("event")
-        checker = DATA_CHECKS.get(kind) if isinstance(kind, str) else None
+        checker = self.checks.get(kind) if isinstance(kind, str) else None
         if checker is None:
             raise TraceError(f"événement inconnu : {kind!r}")
         data = event.get("data")
@@ -347,6 +361,13 @@ ERROR_FIELDS = ("category", "phase", "constraint", "transient")
 # Variantes moteur : objets indexés par moteur dans l'attente, chaînes simples dans la trace.
 ERROR_VARIANTS = {"sql_state": "postgres", "engine_code": "sqlite"}  # variante → seul moteur qui l'annonce
 MISSING: Any = object()  # valeur non observée, distincte de toute valeur JSON (null compris)
+
+
+def bound(text: str, secrets: list[str]) -> str:
+    """Extrait d'au plus EXCERPT_CHARS caractères, masqué avant d'être coupé : un secret n'est jamais
+    coupé en deux."""
+    text = redact(text, secrets)
+    return text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS - 1] + "…"
 
 
 def row_key(row: Any) -> str:
@@ -508,9 +529,7 @@ class Comparison:
         self.first_entry: dict | None = None
 
     def bound(self, text: str) -> str:
-        # Masquer avant de couper, pour ne jamais couper un secret en deux.
-        text = redact(text, self.secrets)
-        return text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS - 1] + "…"
+        return bound(text, self.secrets)
 
     def excerpt(self, value: Any) -> str | None:
         return None if value is MISSING else self.bound(json.dumps(value, ensure_ascii=False))
@@ -743,7 +762,7 @@ def pump_stderr(stream: IO[bytes], log: IO[bytes], counter: list[int]) -> None:
         pass
 
 
-def spawn(argv: list[str]) -> subprocess.Popen:
+def spawn(argv: list[str], env: Mapping[str, str] | None = None) -> subprocess.Popen:
     # Groupe ou session propre : l'arrêt forcé atteint aussi les descendants.
     isolation: dict[str, Any] = (
         {"start_new_session": True} if POSIX
@@ -751,7 +770,7 @@ def spawn(argv: list[str]) -> subprocess.Popen:
     )
     try:
         return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, **isolation)
+                                stderr=subprocess.PIPE, env=env, **isolation)
     except OSError as exc:
         raise LaunchError(f"programme sous test non lançable : {argv[0]} ({exc.strerror})") from None
 
@@ -775,8 +794,15 @@ def run_case(case_id: str, case_path: pathlib.Path, rel: str, args: argparse.Nam
              program: str, out: pathlib.Path, secrets: list[str]) -> dict:
     argv = [program, *args.program_arg, "--engine", args.engine,
             "--fixtures", str(args.fixtures), "--case", str(case_path)]
-    limit = args.max_line_bytes
-    checker = TraceChecker(case_id, secrets)
+    result = run_program(argv, TraceChecker(case_id, secrets), out, args.timeout, args.max_line_bytes, secrets)
+    return {"id": case_id, "file": rel, **result}
+
+
+def run_program(argv: list[str], checker: TraceChecker, out: pathlib.Path, timeout: float, limit: int,
+                secrets: list[str], env: Mapping[str, str] | None = None) -> dict:
+    """Lance argv et valide son JSONL au fil de l'eau : traces/<cas>.jsonl, stderr/<cas>.log. env remplace
+    l'environnement hérité."""
+    case_id = checker.case_id
     status: str | None = None
     problem: dict | None = None
     timed_out = False
@@ -785,7 +811,7 @@ def run_case(case_id: str, case_path: pathlib.Path, rel: str, args: argparse.Nam
     stderr_bytes = [0]
     stderr_path = out / "stderr" / f"{case_id}.log"
     began = time.monotonic()
-    proc = spawn(argv)
+    proc = spawn(argv, env)
     readers: list[threading.Thread] = []
     try:
         with open(out / "traces" / f"{case_id}.jsonl", "wb") as trace, open(stderr_path, "wb") as err_log:
@@ -796,7 +822,7 @@ def run_case(case_id: str, case_path: pathlib.Path, rel: str, args: argparse.Nam
             ]
             for reader in readers:
                 reader.start()
-            deadline = began + args.timeout
+            deadline = began + timeout
             eof = False
             while True:
                 remaining = deadline - time.monotonic()
@@ -860,7 +886,7 @@ def run_case(case_id: str, case_path: pathlib.Path, rel: str, args: argparse.Nam
             details.append(f"ligne {cut} coupée")
         suffix = "".join(f" ; {detail}" for detail in details)
         if timed_out:
-            status, problem = "timeout", {"line": cut, "reason": f"délai de {args.timeout:g} s dépassé : "
+            status, problem = "timeout", {"line": cut, "reason": f"délai de {timeout:g} s dépassé : "
                                                                   f"processus tué{suffix}"}
         elif signal_no is not None:
             status, problem = "killed", {"line": cut, "reason": f"processus tué par le signal {signal_no}{suffix}"}
@@ -871,8 +897,6 @@ def run_case(case_id: str, case_path: pathlib.Path, rel: str, args: argparse.Nam
         else:
             status = "complete"
     return {
-        "id": case_id,
-        "file": rel,
         "trace": status,
         "events": checker.count,
         "exit_code": returncode if signal_no is None else None,
@@ -1225,8 +1249,248 @@ def contract(args: argparse.Namespace) -> int:
     return EXIT_OK if accepted else EXIT_ABNORMAL
 
 
+# --- charges (docs/reference-php-et-memoire.md § X1.3, crates/load/README.md) ---
+
+LOAD_PROGRAM = "target/debug/doctrust-load"  # cargo build --locked -p doctrust-load
+LOAD_TIMEOUT_S = 600.0
+LOAD_REPORT_VERSION = 1
+LOAD_CASES = {"writes": "load.writes"}
+MEASURE_SCOPES = ("batch", "run")
+# Faute injectée dans le paquet incomplet : la première entrée réinsérée viole la clé primaire.
+DUPLICATE_ERROR = {"category": "constraint_violation", "phase": "execute", "constraint": "unique", "transient": False}
+DUPLICATE_CODE = {"postgres": ("sql_state", "23505"), "sqlite": ("engine_code", "1555")}
+FNV_OFFSET = 0xCBF29CE484222325
+FNV_PRIME = 0x100000001B3
+LOAD_DIFFERENCES = 20  # écarts gardés dans le rapport, le premier compris
+# Événements admis par étape de charge ; tout autre est un écart (crates/load/README.md § Événements).
+LOAD_BATCH_EVENTS = frozenset({"error", "result", "measure"})
+LOAD_FINAL_EVENTS = frozenset({"measure", "db_state"})
+LOAD_FRAME_EVENTS = frozenset({"lifecycle"})
+ROWS_MAX = 2**63 - 1  # identifiants BIGINT
+BATCH_SIZE_MAX = 2**64 - 1  # u64 du programme
+# Base annoncée sur stderr par doctrust-load (crates/load/src/fresh.rs).
+SCHEMA_ANNOUNCE = re.compile(r"^doctrust-load: schéma PostgreSQL (x13_[0-9]+_[0-9]+)\r?$", re.MULTILINE)
+
+
+def check_measure(kind: str, data: dict) -> None:
+    exact_keys(kind, data, {"scope", "elapsed_us"})
+    if data["scope"] not in MEASURE_SCOPES:
+        raise TraceError(f"measure : scope inconnu {data['scope']!r}")
+    if not is_int(data["elapsed_us"]) or data["elapsed_us"] < 0:
+        raise TraceError("measure : elapsed_us est un entier positif ou nul")
+
+
+# Une charge émet aussi ses durées ; une trace de cas les refuse toujours.
+LOAD_CHECKS = {**DATA_CHECKS, "measure": check_measure}
+
+
+def fnv1a(value: int, data: bytes) -> int:
+    """Empreinte FNV-1a 64 bits de data, à partir de value."""
+    for byte in data:
+        value = ((value ^ byte) * FNV_PRIME) & 0xFFFFFFFFFFFFFFFF
+    return value
+
+
+def writes_expectation(rows: int, batch_size: int, incomplete: int | None, engine: str) -> tuple[list[dict], dict]:
+    """Attente du scénario writes, calculée sans le programme : résultat et erreur de chaque paquet, état final.
+
+    Contrat de commit : une transaction par paquet ; le paquet incomplet est annulé en entier.
+    """
+    steps = []
+    for index in range(-(-rows // batch_size)):
+        size = min((index + 1) * batch_size, rows) - index * batch_size
+        if index == incomplete:
+            field, code = DUPLICATE_CODE[engine]
+            steps.append({"result": {"commit_outcome": "rolled_back"}, "error": {**DUPLICATE_ERROR, field: code}})
+        else:
+            steps.append({"result": {"affected": size, "commit_outcome": "committed"}, "error": None})
+    skipped = (range(incomplete * batch_size + 1, min((incomplete + 1) * batch_size, rows) + 1)
+               if incomplete is not None else range(0))
+    digest, count, first, last = FNV_OFFSET, 0, None, None
+    for key in range(1, rows + 1):
+        if key in skipped:
+            continue
+        digest = fnv1a(digest, f"{key}\trecord-{key}\n".encode("utf-8"))
+        count, first, last = count + 1, first or key, key
+    state = {"record": {"rows": count, "min_id": first, "max_id": last, "digest": f"fnv1a64:{digest:016x}"}}
+    return steps, state
+
+
+def compare_load(steps: list[dict], state: dict, events: Iterable[dict], secrets: list[str]) -> dict:
+    """Compare une trace de charge à son attente. Chaque contrôle porte un chemin : /batches/<i>/error,
+    /batches/<i>/result, /state. Tout autre événement est inattendu : hors des types admis à son étape
+    (LOAD_BATCH_EVENTS, LOAD_FINAL_EVENTS, lifecycle seul en setup et cleanup), il est relevé une fois par
+    étape et par type sous /setup/<type>, /batches/<i>/<type>, /state/<type> ou /cleanup/<type> ; une
+    étape au-delà de l'état final l'est sous /steps/<n>. Les écarts suivent l'ordre de la trace : le setup
+    en tête, le cleanup en fin. Les mesures ne sont pas jugées."""
+    observed: dict[int, dict[str, list]] = collections.defaultdict(lambda: collections.defaultdict(list))
+    frames: dict[str, dict[str, list]] = {"setup": {}, "cleanup": {}}
+    for event in events:
+        if event["phase"] == "run":
+            observed[event["step"]][event["event"]].append(event["data"])
+        elif event["event"] not in LOAD_FRAME_EVENTS:
+            frames[event["phase"]].setdefault(event["event"], []).append(event["data"])
+
+    def excerpt(value: Any) -> str | None:
+        return None if value is None else bound(json.dumps(value, ensure_ascii=False), secrets)
+
+    checked, differences = 0, []
+
+    def check(path: str, step: int, expected: Any, values: list) -> None:
+        nonlocal checked
+        checked += 1
+        if expected is None and not values:
+            return
+        if expected is None:
+            status, seen = "unexpected", values[0]
+        elif not values:
+            status, seen = "missing", None
+        elif len(values) > 1 or not canonical_equal(values[0], expected):
+            status, seen = "mismatch", values if len(values) > 1 else values[0]
+        else:
+            return
+        differences.append({"path": path, "step": step, "status": status,
+                            "expected": excerpt(expected), "observed": excerpt(seen)})
+
+    def strays(prefix: str, step: int | None, kinds: Mapping[str, list], admitted: frozenset[str]) -> None:
+        for kind in sorted(kinds):
+            if kind not in admitted and kinds[kind]:
+                differences.append({"path": f"{prefix}/{kind}", "step": step, "status": "unexpected",
+                                    "expected": None, "observed": excerpt(kinds[kind][0])})
+
+    strays("/setup", None, frames["setup"], frozenset())
+    for index, step in enumerate(steps):
+        check(f"/batches/{index}/error", index, step["error"], observed[index]["error"])
+        check(f"/batches/{index}/result", index, step["result"], observed[index]["result"])
+        strays(f"/batches/{index}", index, observed[index], LOAD_BATCH_EVENTS)
+    after = len(steps)
+    states = observed[after]["db_state"]
+    check("/state", after, {"state": state}, states)
+    strays("/state", after, observed[after], LOAD_FINAL_EVENTS)
+    late = sorted(step for step in observed if step > after)
+    if late:
+        differences.append({"path": f"/steps/{late[0]}", "step": late[0], "status": "unexpected", "expected": None,
+                            "observed": f"{len(late)} étape(s) après l'état final"})
+    strays("/cleanup", None, frames["cleanup"], frozenset())
+    observed_state = states[0]["state"] if len(states) == 1 and isinstance(states[0].get("state"), dict) else None
+    return {"verdict": "divergent" if differences else "conforming", "checked": checked,
+            "diverging": len(differences), "first_diff": differences[0] if differences else None,
+            "differences": differences[:LOAD_DIFFERENCES], "observed_state": observed_state}
+
+
+def load_measures(events: Iterable[dict]) -> dict:
+    """Durées relevées par le programme, reportées sans jugement (X1.4 les exploite)."""
+    batch, run_us = [], None
+    for event in events:
+        if event["event"] == "measure":
+            if event["data"]["scope"] == "batch":
+                batch.append(event["data"]["elapsed_us"])
+            else:
+                run_us = event["data"]["elapsed_us"]
+    summary = {"min": min(batch), "median": statistics.median_low(batch), "max": max(batch)} if batch else None
+    return {"run_us": run_us, "batches": len(batch), "batch_us": summary}
+
+
+def load(args: argparse.Namespace) -> int:
+    secrets = environment_secrets(os.environ)
+    if any(contains_secret(arg, secrets) for arg in [args.program, *args.program_arg]):
+        return fail("un DSN, mot de passe ou jeton ne passe jamais par l'argv : le fournir par "
+                    "l'environnement (ORM_TEST_POSTGRES_URL)", EXIT_USAGE)
+    if not math.isfinite(args.timeout) or args.timeout <= 0 or args.max_line_bytes <= 0:
+        return fail("--timeout (fini) et --max-line-bytes sont strictement positifs", EXIT_USAGE)
+    if not 1 <= args.rows <= ROWS_MAX or not 1 <= args.batch_size <= BATCH_SIZE_MAX:
+        return fail(f"--rows va de 1 à {ROWS_MAX} (identifiants BIGINT), --batch-size de 1 à {BATCH_SIZE_MAX}",
+                    EXIT_USAGE)
+    batches = -(-args.rows // args.batch_size)
+    if args.incomplete_batch is not None and not 0 <= args.incomplete_batch < batches:
+        return fail(f"--incomplete-batch : indice de paquet de 0 à {batches - 1}", EXIT_USAGE)
+    out = pathlib.Path(args.out)
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        return fail(f"--out doit être absent ou vide : {out}", EXIT_USAGE)
+    if args.engine == "postgres" and not os.environ.get(DSN_ENV[0], "").strip():
+        return fail(f"--engine postgres exige {DSN_ENV[0]} dans l'environnement "
+                    "(sh tools/db/postgres-test.sh env, passé par --env-file)", EXIT_ENVIRONMENT)
+    program = shutil.which(args.program)
+    if program is None:
+        return fail(f"programme de charge introuvable ou non exécutable : {args.program}", EXIT_ENVIRONMENT)
+    if not POSIX and pathlib.Path(program).suffix.lower() in (".bat", ".cmd"):
+        return fail("un script .bat ou .cmd passe par cmd.exe, qui réinterprète les arguments : "
+                    "lancer l'exécutable directement", EXIT_USAGE)
+
+    case_id = LOAD_CASES[args.scenario]
+    argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario,
+            "--rows", str(args.rows), "--batch-size", str(args.batch_size)]
+    if args.incomplete_batch is not None:
+        argv += ["--incomplete-batch", str(args.incomplete_batch)]
+    steps, state = writes_expectation(args.rows, args.batch_size, args.incomplete_batch, args.engine)
+    report: dict = {
+        "schema_version": LOAD_REPORT_VERSION,
+        "command": "load",
+        "event_format": FORMAT_VERSION,
+        "engine": args.engine,
+        "scenario": args.scenario,
+        "parameters": {"rows": args.rows, "batch_size": args.batch_size, "incomplete_batch": args.incomplete_batch},
+        "program": [args.program, *args.program_arg],
+        "timeout_s": args.timeout,
+        "max_line_bytes": args.max_line_bytes,
+        "environment": describe_environment(program),
+        "expected_state": state,
+    }
+    (out / "traces").mkdir(parents=True, exist_ok=True)
+    (out / "stderr").mkdir(exist_ok=True)
+    report_path = out / "report.json"
+    # Dossier temporaire à lui : une base SQLite laissée par un programme tué part avec lui.
+    scratch = pathlib.Path(tempfile.mkdtemp(prefix="doctrust-load-"))
+    env = {**os.environ, **{name: str(scratch) for name in ("TMPDIR", "TMP", "TEMP")}}
+    try:
+        result = run_program(argv, TraceChecker(case_id, secrets, LOAD_CHECKS), out, args.timeout,
+                             args.max_line_bytes, secrets, env)
+    except LaunchError as exc:
+        shutil.rmtree(scratch, ignore_errors=True)
+        report.update(status="abnormal", aborted=str(exc), run=None, comparison=None, measures=None,
+                      leftover=None)
+        report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return fail(str(exc), EXIT_ENVIRONMENT)
+    shutil.rmtree(scratch, ignore_errors=True)
+    trace = out / "traces" / f"{case_id}.jsonl"
+    comparison = compare_load(steps, state, read_trace(trace), secrets)
+    status = "abnormal" if result["trace"] != "complete" else comparison["verdict"]
+    leftover = load_leftover(result, out / "stderr" / f"{case_id}.log", scratch)
+    report.update(status=status, aborted=None, run=result, comparison=comparison,
+                  measures=load_measures(read_trace(trace)), leftover=leftover)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    first = comparison["first_diff"]
+    notes = [f"premier écart : {first['path']} ({first['status']})"] if first else []
+    if result["trace"] != "complete":
+        notes.insert(0, f"trace {result['trace']} : {(result['problem'] or {}).get('reason')}")
+    print(f"{status:<10} {case_id} {args.engine} ({result['events']} événements)"
+          + "".join(f" ; {note}" for note in notes) + f" ; rapport : {report_path}")
+    if leftover is not None and "schema" in leftover:
+        print(f"run.py: schéma PostgreSQL {leftover['schema']} peut-être laissé, à supprimer par : {leftover['drop']}",
+              file=sys.stderr)
+    if leftover is not None and "directory" in leftover:
+        print(f"run.py: dossier temporaire non supprimé : {leftover['directory']}", file=sys.stderr)
+    return EXIT_OK if status == "conforming" else EXIT_ABNORMAL
+
+
+def load_leftover(result: dict, stderr_path: pathlib.Path, scratch: pathlib.Path) -> dict | None:
+    """Base qu'une charge a pu laisser : le dossier temporaire s'il résiste à la suppression, et, si la
+    trace n'est pas complète, le schéma PostgreSQL annoncé sur stderr avec la commande qui le supprime.
+    Une trace complète finit en code 0, donc après la suppression de sa base."""
+    leftover: dict = {}
+    if scratch.exists():
+        leftover["directory"] = str(scratch)
+    if result["trace"] != "complete" and stderr_path.exists():
+        schemas = SCHEMA_ANNOUNCE.findall(stderr_path.read_text(encoding="utf-8", errors="replace"))
+        if schemas:
+            leftover["schema"] = schemas[-1]
+            leftover["drop"] = f'DROP SCHEMA IF EXISTS "{schemas[-1]}" CASCADE'
+    return leftover or None
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="run.py", description="Lanceur de conformité Doctrust (X1.2).")
+    parser = argparse.ArgumentParser(prog="run.py", description="Lanceur de conformité et de charges Doctrust "
+                                                                "(X1.2, X1.3).")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("contract", help="exécute les cas d'une couche sur un moteur")
     run.add_argument("--engine", required=True, choices=ENGINES)
@@ -1244,6 +1508,22 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
                      help="taille maximale d'une ligne d'événement")
     run.set_defaults(handler=contract)
+    charge = commands.add_parser("load", help="exécute une charge et vérifie son état final (X1.3)")
+    charge.add_argument("--engine", required=True, choices=ENGINES)
+    charge.add_argument("--scenario", required=True, choices=sorted(LOAD_CASES))
+    charge.add_argument("--rows", required=True, type=int, help="nombre d'entrées (identifiants 1 à n)")
+    charge.add_argument("--batch-size", required=True, type=int, help="entrées par paquet, une transaction chacun")
+    charge.add_argument("--incomplete-batch", type=int,
+                        help="indice (dès 0) du paquet qui reçoit la faute injectée et doit être annulé")
+    charge.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
+    charge.add_argument("--program", default=LOAD_PROGRAM,
+                        help=f"exécutable du programme de charge (défaut : {LOAD_PROGRAM})")
+    charge.add_argument("--program-arg", action="append", default=[],
+                        help="argument fixe placé avant le protocole (répétable ; --program-arg=-x)")
+    charge.add_argument("--timeout", type=float, default=LOAD_TIMEOUT_S, help="délai de la charge, en secondes")
+    charge.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
+                        help="taille maximale d'une ligne d'événement")
+    charge.set_defaults(handler=load)
     for name, message in UNAVAILABLE.items():
         commands.add_parser(name, help=message, add_help=False)
     return parser

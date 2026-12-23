@@ -135,9 +135,28 @@ test_postgres_without_url_fails_clearly() {
   else ok "check.sh postgres ne lance que postgres"; fi
 }
 
+# Cargo factice, sans conteneur : seule la commande lancée est vérifiée. URL synthétique.
+test_postgres_runs_the_driver_and_load_tests() {
+  fresh_copy postgres-cargo
+  mkdir -p "$TMP/fake-bin"
+  cat >"$TMP/fake-bin/cargo" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >>"$TMP/cargo.log"
+EOF
+  chmod +x "$TMP/fake-bin/cargo"
+  OUT=$(PATH="$TMP/fake-bin:$PATH" ORM_TEST_POSTGRES_URL=postgres://synthetique@db/test \
+    sh "$WORK/tools/ci/check.sh" postgres 2>&1)
+  RC=$?
+  [ "$RC" -eq 0 ] && ok "check.sh postgres rend 0 avec une URL" || ko "check.sh postgres rend 0 avec une URL" "rc=$RC"
+  expected='test --locked -p doctrust-driver-postgres -p doctrust-load --features doctrust-driver-postgres/test-postgres,doctrust-load/test-postgres'
+  if [ "$(cat "$TMP/cargo.log" 2>/dev/null)" = "$expected" ]; then ok "postgres lance les tests du pilote et de la charge"
+  else ko "postgres lance les tests du pilote et de la charge" "$(cat "$TMP/cargo.log" 2>/dev/null)"; fi
+}
+
 test_current_code_passes_every_control
 test_a_single_control_can_be_run
 test_postgres_without_url_fails_clearly
+test_postgres_runs_the_driver_and_load_tests
 test_unknown_control_is_refused_before_any_run
 test_misformatted_code_fails_fmt
 test_clippy_warning_fails_clippy

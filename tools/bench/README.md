@@ -1,6 +1,6 @@
 # Lanceur de conformité
 
-`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Il n'utilise que la bibliothèque standard de Python.
+`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). Il n'utilise que la bibliothèque standard de Python.
 
 ```sh
 cargo build --locked -p doctrust-conformance   # programme par défaut : target/debug/doctrust-conformance
@@ -236,3 +236,39 @@ Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqu�
 | --- | --- | --- | --- |
 | `dbal.results.empty-vs-null-row` | tous | `/operations/1/expect/rows/columns` | le DBAL n'expose pas les colonnes d'un résultat vide (écart connu de `doctrust-conformance`) |
 | `dbal.commit.deferred-foreign-key-refused` | tous | `/operations/4/expect/rows/columns` | même cause : la lecture après le COMMIT refusé est vide. Sous SQLite, elle voyait encore la ligne refusée jusqu'à DOCT-116, qui clôt la transaction restée ouverte |
+
+## Charges
+
+`load` lance une fois le programme de charge (`crates/load/`, `target/debug/doctrust-load` par défaut) et vérifie sa trace (docs/reference-php-et-memoire.md § X1.3). Seul le scénario `writes` existe pour l'instant : écritures par lots, une transaction par paquet, et un paquet incomplet facultatif, annulé en entier.
+
+```sh
+cargo build --locked -p doctrust-load
+python -I tools/bench/run.py load --engine sqlite --scenario writes --rows 100000 --batch-size 500 \
+  --incomplete-batch 7 --out artifacts/X1.3/sqlite-writes
+```
+
+Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
+
+- **Protocole d'appel.** `<programme> [--program-arg…] --engine <moteur> --scenario <scénario> --rows <n> --batch-size <n> [--incomplete-batch <indice>]`. Le lancement, le délai (`--timeout`, 600 s par défaut), l'arrêt forcé, la lecture au fil de l'eau et le masquage des secrets sont ceux de `contract`.
+- **Base laissée.** Le programme reçoit un dossier temporaire à lui (`TMPDIR`, `TMP` et `TEMP`), créé par le lanceur et supprimé après la charge : la base SQLite d'un programme tué part avec lui. Un schéma PostgreSQL ne se supprime pas ainsi. Si la trace n'est pas complète, le lanceur reporte donc dans `leftover` le dernier schéma `x13_*` annoncé sur stderr, avec la commande `DROP SCHEMA IF EXISTS … CASCADE` à lancer, et l'écrit aussi sur sa propre sortie d'erreur.
+- **Événements.** Format v1, plus `measure` : `{"scope": "batch" | "run", "elapsed_us": <entier ≥ 0>}`, ni autre champ ni autre valeur. `measure` n'est admis que dans une trace de charge ; une trace de cas le refuse. Le README du programme décrit les événements de chaque étape.
+- **Attente.** Le lanceur la calcule lui-même, sans le programme :
+  - pour chaque paquet, `result` : `{"affected": <taille>, "commit_outcome": "committed"}`, ou `{"commit_outcome": "rolled_back"}` pour le paquet incomplet ;
+  - `error` : aucune, sauf sur le paquet incomplet, où elle vaut `constraint_violation`, phase `execute`, `constraint: unique`, `transient: false`, avec `sql_state: 23505` sous PostgreSQL ou `engine_code: 1555` sous SQLite ;
+  - l'état final, à l'étape qui suit le dernier paquet : nombre de lignes, identifiants extrêmes et empreinte FNV-1a 64 bits des lignes `"<id>\trecord-<id>\n"` des paquets validés, dans l'ordre des identifiants.
+- **Comparaison.** Chaque contrôle porte un chemin : `/batches/<i>/error`, `/batches/<i>/result`, `/state`. Son statut d'écart vaut `missing`, `mismatch` (valeur différente ou observée deux fois) ou `unexpected`. Chaque étape n'admet que ses types d'événements : `error`, `result` et `measure` pour un paquet, `measure` et `db_state` pour l'état final, `lifecycle` seul en `setup` et en `cleanup`. Tout autre est inattendu, relevé une fois par étape et par type sous `/setup/<type>`, `/batches/<i>/<type>`, `/state/<type>` ou `/cleanup/<type>`, comme toute étape au-delà de l'état final (`/steps/<n>`). Les écarts suivent l'ordre de la trace : le premier est celui du `setup` s'il y en a un, ceux du `cleanup` viennent en dernier. Les mesures ne sont pas jugées.
+- **Sorties dans `--out`** (absent ou vide) : `traces/load.<scénario>.jsonl`, `stderr/load.<scénario>.log` et `report.json` (`schema_version: 1`), qui contient :
+  - `command: load`, `engine`, `scenario`, `parameters` (`rows`, `batch_size`, `incomplete_batch`), `program`, `environment` (comme `contract`) ;
+  - `expected_state` ;
+  - `status` : `conforming`, `divergent` si la trace est complète, `abnormal` sinon ;
+  - `run` : `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` ;
+  - `comparison` : `verdict`, `checked`, `diverging`, `first_diff`, `differences` (20 au plus) et `observed_state` ;
+  - `measures` : `run_us`, `batches` et `batch_us` (`min`, `median` basse, `max`) ;
+  - `leftover` : `null`, ou la base que la charge a pu laisser : `schema` et `drop` (voir « Base laissée »), `directory` si le dossier temporaire résiste à la suppression.
+- **Bilan.** Une ligne sur stdout : statut, charge, moteur, nombre d'événements, puis, s'il y a lieu, l'état de la trace et sa raison, et le premier écart.
+- **Codes.**
+  - 0 : trace complète et conforme ;
+  - 1 : trace anormale ou divergente ;
+  - 2 : usage invalide : `--rows` hors de 1 à 2⁶³−1 (identifiants `BIGINT`), `--batch-size` hors de 1 à 2⁶⁴−1, `--incomplete-batch` hors des paquets, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ;
+  - 3 : programme introuvable ou non lançable, ou `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL ;
+  - 70 : erreur interne.
