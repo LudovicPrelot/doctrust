@@ -138,6 +138,52 @@ Livré par DOCT-24 (sous-tâches DOCT-111 à DOCT-115 et DOCT-117). L'usage, le 
 3. **Worker durable.** Émettre 2 000 demandes au débit fixé et jusqu’à quatre opérations simultanées dans un seul processus. Réutiliser un ensemble borné de clés ou un corpus de lecture stable. Injecter une violation de contrainte tous les vingt lots, un abandon de lecture tous les vingt-cinq lots et un consumer lent sur un scénario séparé. Effectuer un nouvel emprunt après chaque échec et vérifier le retour du pool et du suivi des entités. Tester une insertion à volume de stockage croissant séparément, afin de mesurer aussi les caches de pages SQLite.
 4. **Témoins.** Utiliser le pilote Rust direct avec les mêmes résultats, paramètres et frontières de transaction comme référence de coût. Comparer aussi au dernier binaire produit validé lorsqu’il existe. La comparaison PHP optimisée est une série distincte. Comparer le service HTTP de bout en bout avec le même client et les mêmes DTO. Distinguer les tests de latence pure du moteur du coût du transport et de la conversion.
 
+Interface livrée.
+
+```sh
+python tools/bench/run.py load --engine sqlite --scenario writes --rows 100000 --batch-size 500 --incomplete-batch 7 --out artifacts/X1.3/sqlite-writes
+python tools/bench/run.py witness --engine postgres --scenario worker --requests 2000 --concurrency 4 --rate 500 --keys 64 --corpus 1000 --out artifacts/X1.3/postgres-witness-worker
+```
+
+Livré par DOCT-25 au niveau DBAL (sous-tâches DOCT-122 à DOCT-126). Le propriétaire a décidé le 2026-12-21 de ne pas attendre l'ORM (contexte de DOCT-126). Le programme de charge et ses scénarios sont décrits dans `crates/load/README.md`. Les options, les contrôles, les rapports et les codes de sortie sont décrits dans `tools/bench/README.md`, aux § Charges et Témoin pilote direct.
+
+- **Programme de charge.** `doctrust-load` (`crates/load/`) exécute un scénario par l'API publique de `doctrust-dbal`. La base est fraîche, préparée et supprimée hors de la durée mesurée. La trace JSONL v1 ajoute des événements `measure`, et ne contient ni valeur liée ni message d'erreur. `tools/bench/run.py load` calcule l'attente sans le programme, compare la trace chemin par chemin et écrit `report.json`. `witness` rejoue la même charge sur doctrust, puis sur le témoin.
+- **Point 1, écritures par lots** (DOCT-122). `writes` produit les entrées `record-<id>` en flux et ouvre une transaction par paquet. La clé primaire refuse le paquet incomplet, qui est annulé en entier, et la charge continue. Une connexion neuve relit le nombre de lignes, les identifiants extrêmes et l'empreinte du contenu.
+- **Point 2, lectures** (DOCT-123). `reads` lit une page de 100 racines en keyset, puis exporte toutes les racines par paquets, chacun repris après la dernière clé lue. Il joint enfin la page à ses enfants, avec un fan-out faible (2) ou fort (50). Chaque lecture relève son SQL sans valeur, ses allers-retours, ses lignes, ses octets et l'empreinte de ses lignes. `--mode buffered` est le témoin diagnostique qui garde les résultats complets en mémoire ; l'événement et le rapport le nomment comme tel.
+- **Point 3, worker durable** (DOCT-124). `worker` traite 2 000 lots au débit demandé, quatre au plus en même temps dans un seul processus, sur 64 clés et un corpus stable. Une violation de contrainte survient tous les 20 lots, un abandon de lecture tous les 25. Après chaque échec, un nouvel emprunt doit travailler. Le pool doit retrouver toutes ses sessions sans en remplacer aucune. `slow-consumer` est le scénario séparé du consommateur lent, sans faute. `growth` insère avec une charge utile croissante : 1, 8 et 64 Kio.
+- **Point 4, témoin pilote direct** (DOCT-125). Les unités mesurées sont écrites une seule fois, sur les traits de `crates/load/src/access.rs`. `--driver sqlx` les exécute sur un pool SQLx seul, réglé comme les pilotes de doctrust : mêmes instructions, mêmes paramètres, mêmes frontières de transaction. `witness` déclare la paire `comparable` seulement si les deux runs sont conformes et leurs traces identiques, données, erreurs, SQL et état final compris. Il ne reporte qu'alors les coûts des deux runs, sans calculer d'écart.
+- **Résultat** (DOCT-126, build debug de 6d930f8, programme d'empreinte `0865a4376aa4…`, la même dans les 40 runs). Les 20 paires témoin sont `comparable` sur SQLite et sur PostgreSQL 18.3, sans aucun écart. Chaque run est conforme et ne laisse aucune base. Les rapports sont dans `artifacts/X1.3/witness-<moteur>-<charge>-20261223T094636Z/report.json`, et les runs sont listés dans `docs/taches.json`.
+
+  | Charge | Paramètres | Événements comparés | Sortie vérifiée, identique sur les deux moteurs |
+  | --- | --- | --- | --- |
+  | `writes` | 20 000 entrées par 500, paquet 7 incomplet | 85 | 19 500 lignes, `fnv1a64:5168f465dfdf69a3` |
+  | `writes` | 100 000 entrées par 500, paquet 7 incomplet | 405 | 99 500 lignes, `fnv1a64:7704b67d32daccc1` |
+  | `reads` en flux | 1 000 racines, fan-out 2, paquets de 250 | 9 | jointure : 200 lignes, 6 701 octets |
+  | `reads` en flux et en mémoire | 1 000 racines, fan-out 50, paquets de 250 | 9 chacune | jointure : 5 000 lignes, 175 000 octets |
+  | `worker` | 2 000 lots, 4 à la fois, 500 par seconde demandés | 6 104 | 100 violations, 80 abandons, 180 reprises ; 3 800 comptes, `fnv1a64:160a52cbe3fda8ef` ; pool de 4 sessions, aucune remplacée |
+  | `slow-consumer` | 200 lots, 4 à la fois, 100 par seconde, 500 µs par ligne | 604 | 400 comptes, `fnv1a64:8f8393ab33ee35c3` ; pool de 4 sessions |
+  | `growth` | 1 000 entrées par 100, à 1, 8 et 64 Kio | 24 chacune | 1 000 lignes, une empreinte par taille |
+
+  Dans les trois charges `reads`, la page rend 100 lignes en 1 aller-retour, et l'export 1 000 lignes en 5 allers-retours, soit 15 893 octets.
+
+  Chaque rapport contient les coûts des deux pilotes. Relevés en build debug sur un seul essai, ils ne sont pas jugés : c'est le rôle de X1.4. Le débit demandé au worker n'a pas été tenu en build debug. Pour 4 s prévues, doctrust a pris 6,5 s sous SQLite et 5,1 s sous PostgreSQL, avec un retard médian au départ des lots de 1,6 s et 0,5 s. Le témoin a pris 5,5 s et 4,0 s, avec un retard médian de 0,9 s et de moins d'une milliseconde. X1.4 reprend ce relevé en build release.
+- **CI.**
+  - Le job `conformance (sqlite)` rejoue des charges courtes sur SQLite et vérifie leurs sorties, sans en faire une mesure : `writes` 20 000, `reads` en flux et en mémoire, `worker` 2 000 × 4, `slow-consumer` 40 × 4, `growth` 300 entrées de 2 Kio et `witness` sur le worker 400 × 4.
+  - Le job `postgres (serveur réel)` passe les tests du programme de charge sur PostgreSQL, témoin compris, par `sh tools/ci/check.sh postgres`.
+  - `tools/ci/tests/workflow_test.sh` contrôle ces étapes.
+
+**Reporté.** Chaque partie nomme la tâche qui la reprend.
+
+- **Collections sœurs et stratégie de chargement propre à chaque implémentation** (point 2). R4.3 implémente le chargement des relations : par jointure ou par lot de clés pour `to-one`, par paquets de clés pour `to-many`. R4.5 le vérifie sur ses fixtures, puis X1.4 le mesure. Le DBAL n'a ni relation déclarée ni stratégie de chargement.
+- **Suivi des entités après un échec** (point 3). R4.5 vérifie l'état de la session après `clear` ou rollback. X1.4 relève les sessions gérées, et X1.5 exige le retour des compteurs d'entités après la clôture du lot. Le retour du pool, lui, est vérifié.
+- **Suppressions et transaction globale** (point 1). R4.4 fixe le contrat de commit du flush : suppressions explicites, issue de commit inconnue qui invalide la session, savepoint dans une transaction extérieure. R4.5 le vérifie sur ses fixtures, à son point 2, avant toute comparaison en X1.4. Les charges actuelles n'insèrent que par paquets.
+- **Dernier binaire produit validé** (point 4) → X1.4 : `compare --baseline` le prend pour référence dès qu'il existe. X1.5 documente la ligne de base du premier binaire.
+- **Service HTTP de bout en bout, avec le même client et les mêmes DTO** (point 4) → D5. D5.1 crée le service `orm-service` et son contrat. D5.2 porte les lectures bornées, l'export NDJSON et l'essai X1 sur un flux long. Cet essai reprend la comparaison de bout en bout et sépare la latence pure du moteur du coût du transport et de la conversion. X1.4 ne requiert pas D5 : la reprise est donc inscrite dans la note de D5.2.
+- **Comparaison PHP optimisée** (point 4) → P1.3, en série distincte : manifeste des comparateurs et parcours PHP à garanties équivalentes.
+- **Mesure proprement dite** → X1.4 : build `--release --locked`, répétitions appariées, préchauffage, RSS et p95, écarts de coût entre doctrust et le témoin, retard du worker. Les caches de pages SQLite sous `growth` n'y sont vus qu'à travers le RSS du processus, SQLite embarqué compris (X1.4, point 2). Les durées relevées ici ne sont pas jugées.
+
+Les reprises sont aussi inscrites dans les notes de R4.5, X1.4 et D5.2 de `docs/taches.json`.
+
 ### X1.4 Mesurer les ressources et l’endurance
 
 1. Compiler en `--release --locked` pour les mesures. Consigner build, moteurs, ordre des essais, réglages, schéma, index, taille de lot, concurrence, débit, paramètres du transport et choix de pooling. Exécuter dix répétitions indépendantes appariées pour les comparaisons de décision. Alterner l’ordre des variantes avec une graine déterminée. Préchauffer chaque worker avec 100 demandes ou 10 % du nombre demandé si le scénario est plus court. Conserver le démarrage à froid comme mesure séparée.
