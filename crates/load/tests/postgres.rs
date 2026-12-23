@@ -1,6 +1,9 @@
-//! X1.3.a sur PostgreSQL (instance de `tools/db/postgres-test.sh`, rôle non privilégié) :
-//! écritures par lots déterministes dans un schéma neuf, supprimé à la fin, et état
-//! final vérifié. Données synthétiques.
+//! X1.3 sur PostgreSQL (instance de `tools/db/postgres-test.sh`, rôle non privilégié),
+//! dans un schéma neuf supprimé à la fin. Données synthétiques.
+//!
+//! - X1.3.a : écritures par lots déterministes et état final vérifié.
+//! - X1.3.b : page, export incrémental et jointure, avec leurs compteurs, identiques à
+//!   ceux de SQLite au marqueur près.
 //!
 //! Le DSN vient de `ORM_TEST_POSTGRES_URL`. Avec la feature `test-postgres`, son absence
 //! fait échouer chaque test ; sans elle, les tests sont compilés et déclarés ignorés.
@@ -74,20 +77,32 @@ fn password_of(url: &str) -> Option<&str> {
         .filter(|password| !password.is_empty())
 }
 
-/// Lance la charge et vérifie que son schéma a disparu ; ni le DSN ni son mot de passe
-/// ne sortent.
+/// Lance la charge d'écriture et vérifie ce que vérifie [`left_nothing`].
 fn writes_on_server(rows: u64, batch: u64, incomplete: Option<u64>) -> Option<Run> {
     let url = server()?;
     let run = writes_ok(ENGINE, rows, batch, incomplete, &[]);
+    left_nothing(&url, &run);
+    Some(run)
+}
+
+/// Lance la charge de lecture et vérifie ce que vérifie [`left_nothing`].
+fn reads_on_server(roots: u64, fanout: u64, chunk: u64, mode: Option<&str>) -> Option<Run> {
+    let url = server()?;
+    let run = reads_ok(ENGINE, roots, fanout, chunk, mode, &[]);
+    left_nothing(&url, &run);
+    Some(run)
+}
+
+/// Le schéma de la charge a disparu ; ni le DSN ni son mot de passe ne sont sortis.
+fn left_nothing(url: &str, run: &Run) {
     let schema = schema_of(&run.stderr);
-    assert!(!schema_exists(&url, &schema), "schéma {schema} laissé");
-    for secret in std::iter::once(url.as_str()).chain(password_of(&url)) {
+    assert!(!schema_exists(url, &schema), "schéma {schema} laissé");
+    for secret in std::iter::once(url).chain(password_of(url)) {
         assert!(
             !run.stdout.contains(secret) && !run.stderr.contains(secret),
             "DSN ou mot de passe écrit par le programme"
         );
     }
-    Some(run)
 }
 
 #[test]
@@ -141,4 +156,38 @@ fn two_runs_give_the_same_trace_apart_from_measures() {
         without_measures(&first.events),
         without_measures(&second.events)
     );
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn the_reads_return_their_rows_and_counters_in_both_modes() {
+    for mode in ["stream", "buffered"] {
+        let Some(run) = reads_on_server(250, 3, 100, Some(mode)) else {
+            return;
+        };
+        check_reads(&run.events, ENGINE, 250, 3, 100, mode);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn the_reads_match_sqlite_apart_from_their_markers() {
+    for (roots, fanout, chunk) in [(250, 3, 100), (200, 1, 100), (42, 50, 500)] {
+        let Some(server) = reads_on_server(roots, fanout, chunk, None) else {
+            return;
+        };
+        check_reads(&server.events, ENGINE, roots, fanout, chunk, "stream");
+        let file = reads_ok("sqlite", roots, fanout, chunk, None, &[]);
+        assert_eq!(
+            reads_with_neutral_markers(&server.events),
+            reads_with_neutral_markers(&file.events),
+            "forme {roots} × {fanout}, paquets de {chunk}"
+        );
+    }
 }

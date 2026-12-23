@@ -7,14 +7,17 @@
     python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario writes --rows <n>
         --batch-size <n> [--incomplete-batch <indice>] --out <dossier> [--program <exécutable>]
         [--program-arg=<arg>]... [--timeout <secondes>] [--max-line-bytes <octets>]
+    python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario reads --roots <n>
+        --fanout <n> --chunk <n> [--mode <stream|buffered>] --out <dossier> [...]
     python -I tools/bench/run.py endurance|compare ...   (X1.4 : pas encore disponibles)
 
 `load` (X1.3) lance une fois le programme de charge (target/debug/doctrust-load par
 défaut), lit sa trace comme `contract`, puis la compare à l'attente qu'il calcule
-lui-même : résultat et erreur de chaque paquet, état final (lignes, identifiants
-extrêmes, empreinte FNV-1a 64 bits). Il rend 0 seulement pour une trace complète et
-conforme ; ses mesures de durée sont reportées sans être jugées (tools/bench/README.md
-§ Charges).
+lui-même : pour writes, résultat et erreur de chaque paquet, état final (lignes,
+identifiants extrêmes, empreinte FNV-1a 64 bits) ; pour reads, SQL, allers-retours,
+lignes, octets et empreinte de chaque lecture. Il rend 0 seulement pour une trace
+complète et conforme ; ses mesures de durée sont reportées sans être jugées
+(tools/bench/README.md § Charges).
 
 `contract` lance le programme sous test une fois par cas de <fixtures>/<layer>/ prévu
 pour le moteur, sans shell, dans son propre groupe de processus :
@@ -1254,8 +1257,16 @@ def contract(args: argparse.Namespace) -> int:
 LOAD_PROGRAM = "target/debug/doctrust-load"  # cargo build --locked -p doctrust-load
 LOAD_TIMEOUT_S = 600.0
 LOAD_REPORT_VERSION = 1
-LOAD_CASES = {"writes": "load.writes"}
-MEASURE_SCOPES = ("batch", "run")
+LOAD_CASES = {"reads": "load.reads", "writes": "load.writes"}
+# Options propres à chaque scénario ; celles de l'autre sont refusées.
+LOAD_OPTIONS = {"writes": ("rows", "batch_size", "incomplete_batch"), "reads": ("roots", "fanout", "chunk", "mode")}
+MEASURE_SCOPES = ("batch", "query", "run")
+READ_QUERIES = ("page", "export", "join")  # dans l'ordre des étapes
+READ_MODES = ("stream", "buffered")  # buffered : témoin diagnostique, résultat complet en mémoire
+READ_PAGE = 100  # racines par page
+READ_KEYS = {"query", "mode", "sql", "round_trips", "rows", "bytes", "digest"}
+DIGEST = re.compile(r"^fnv1a64:[0-9a-f]{16}$")
+MARKER = re.compile(r"\$[0-9]+")
 # Faute injectée dans le paquet incomplet : la première entrée réinsérée viole la clé primaire.
 DUPLICATE_ERROR = {"category": "constraint_violation", "phase": "execute", "constraint": "unique", "transient": False}
 DUPLICATE_CODE = {"postgres": ("sql_state", "23505"), "sqlite": ("engine_code", "1555")}
@@ -1265,6 +1276,8 @@ LOAD_DIFFERENCES = 20  # écarts gardés dans le rapport, le premier compris
 # Événements admis par étape de charge ; tout autre est un écart (crates/load/README.md § Événements).
 LOAD_BATCH_EVENTS = frozenset({"error", "result", "measure"})
 LOAD_FINAL_EVENTS = frozenset({"measure", "db_state"})
+LOAD_QUERY_EVENTS = frozenset({"error", "read", "measure"})
+LOAD_RUN_EVENTS = frozenset({"measure"})
 LOAD_FRAME_EVENTS = frozenset({"lifecycle"})
 ROWS_MAX = 2**63 - 1  # identifiants BIGINT
 BATCH_SIZE_MAX = 2**64 - 1  # u64 du programme
@@ -1280,8 +1293,30 @@ def check_measure(kind: str, data: dict) -> None:
         raise TraceError("measure : elapsed_us est un entier positif ou nul")
 
 
-# Une charge émet aussi ses durées ; une trace de cas les refuse toujours.
-LOAD_CHECKS = {**DATA_CHECKS, "measure": check_measure}
+def check_read(kind: str, data: dict) -> None:
+    """Lecture d'une charge reads. Le SQL relevé ne porte aucune valeur : ni apostrophe ni chiffre hors des
+    marqueurs $n. Les messages ne recopient jamais le SQL."""
+    exact_keys(kind, data, READ_KEYS)
+    if data["query"] not in READ_QUERIES:
+        raise TraceError(f"read : query parmi {', '.join(READ_QUERIES)}")
+    if data["mode"] not in READ_MODES:
+        raise TraceError(f"read : mode parmi {', '.join(READ_MODES)}")
+    sql = data["sql"]
+    if not isinstance(sql, list) or not sql or not all(isinstance(text, str) and text.strip() for text in sql):
+        raise TraceError("read : sql est une liste non vide de textes")
+    for text in sql:
+        bare = MARKER.sub("", text)
+        if "'" in bare or any(char.isdigit() for char in bare):
+            raise TraceError("read : le SQL relevé porte une valeur ; seuls des marqueurs sont admis")
+    for key in ("round_trips", "rows", "bytes"):
+        if not is_int(data[key]) or data[key] < 0:
+            raise TraceError(f"read : {key} est un entier positif ou nul")
+    if not isinstance(data["digest"], str) or not DIGEST.match(data["digest"]):
+        raise TraceError("read : digest est fnv1a64: suivi de 16 chiffres hexadécimaux")
+
+
+# Une charge émet aussi ses durées et ses lectures ; une trace de cas les refuse toujours.
+LOAD_CHECKS = {**DATA_CHECKS, "measure": check_measure, "read": check_read}
 
 
 def fnv1a(value: int, data: bytes) -> int:
@@ -1316,13 +1351,76 @@ def writes_expectation(rows: int, batch_size: int, incomplete: int | None, engin
     return steps, state
 
 
-def compare_load(steps: list[dict], state: dict, events: Iterable[dict], secrets: list[str]) -> dict:
+def reads_expectation(roots: int, fanout: int, chunk: int, mode: str, engine: str) -> list[dict]:
+    """Attente du scénario reads, calculée sans le programme : la lecture de chaque étape (crates/load/README.md).
+
+    Racine r de 1 à roots, libellé root-<r> ; ses enfants (r-1)×fanout+1 à r×fanout, libellé child-<id>. La page
+    prend 100 racines après (roots-100)/2 ; l'export lit toutes les racines par paquets de chunk jusqu'au premier
+    incomplet (roots // chunk + 1 instructions) ; la jointure lit les enfants de la page. Octets : 8 par entier,
+    longueur UTF-8 d'un texte ; empreinte FNV-1a 64 bits des lignes "<v1>\\t<v2>…\\n".
+    """
+    first, second = ("$1", "$2") if engine == "postgres" else ("?", "?")
+    keyset = f"SELECT id, label FROM root WHERE id > {first} ORDER BY id LIMIT {second}"
+    join = ("SELECT r.id, r.label, c.id, c.label FROM root r JOIN child c ON c.root_id = r.id "
+            f"WHERE r.id > {first} AND r.id <= {second} ORDER BY r.id, c.id")
+    after = max(roots - READ_PAGE, 0) // 2
+    page = range(after + 1, min(after + READ_PAGE, roots) + 1)
+
+    def root(key: int) -> tuple[int, str]:
+        return key, f"root-{key}"
+
+    def read(query: str, sql: str, round_trips: int, rows: Iterable[tuple]) -> dict:
+        digest, count, size = FNV_OFFSET, 0, 0
+        for values in rows:
+            digest = fnv1a(digest, ("\t".join(str(value) for value in values) + "\n").encode("utf-8"))
+            count += 1
+            size += sum(8 if isinstance(value, int) else len(value.encode("utf-8")) for value in values)
+        return {"query": query, "mode": mode, "sql": [sql], "round_trips": round_trips, "rows": count,
+                "bytes": size, "digest": f"fnv1a64:{digest:016x}"}
+
+    children = ((*root(key), child, f"child-{child}") for key in page
+                for child in range((key - 1) * fanout + 1, key * fanout + 1))
+    return [read("page", keyset, 1, (root(key) for key in page)),
+            read("export", keyset, roots // chunk + 1, (root(key) for key in range(1, roots + 1))),
+            read("join", join, 1, children)]
+
+
+class LoadExpectation:
+    """Attente d'une charge pour compare_load.
+
+    steps : par étape, son libellé et ses contrôles (type, attendu ou None pour « absent »), sous
+    <prefix>/<libellé>/<type> ; step_events : types admis à une étape. final_checks : contrôles (chemin, type,
+    attendu) de l'étape qui suit la dernière ; final_events : types admis à cette étape, dont les inattendus
+    sont relevés sous <final>/<type>.
+    """
+
+    def __init__(self, prefix: str, steps: list[tuple[str, list[tuple[str, Any]]]], step_events: frozenset[str],
+                 final: str, final_checks: list[tuple[str, str, Any]], final_events: frozenset[str]) -> None:
+        self.prefix, self.steps, self.step_events = prefix, steps, step_events
+        self.final, self.final_checks, self.final_events = final, final_checks, final_events
+
+    @classmethod
+    def writes(cls, steps: list[dict], state: dict) -> LoadExpectation:
+        """Paquets sous /batches/<i>, état final sous /state."""
+        return cls("/batches", [(str(index), [("error", step["error"]), ("result", step["result"])])
+                                for index, step in enumerate(steps)], LOAD_BATCH_EVENTS,
+                   "/state", [("/state", "db_state", {"state": state})], LOAD_FINAL_EVENTS)
+
+    @classmethod
+    def reads(cls, reads: list[dict]) -> LoadExpectation:
+        """Lectures sous /queries/<nom>, aucune erreur admise ; à l'étape finale, la seule durée de la charge."""
+        return cls("/queries", [(read["query"], [("error", None), ("read", read)]) for read in reads],
+                   LOAD_QUERY_EVENTS, "/run", [], LOAD_RUN_EVENTS)
+
+
+def compare_load(expectation: LoadExpectation, events: Iterable[dict], secrets: list[str]) -> dict:
     """Compare une trace de charge à son attente. Chaque contrôle porte un chemin : /batches/<i>/error,
-    /batches/<i>/result, /state. Tout autre événement est inattendu : hors des types admis à son étape
-    (LOAD_BATCH_EVENTS, LOAD_FINAL_EVENTS, lifecycle seul en setup et cleanup), il est relevé une fois par
-    étape et par type sous /setup/<type>, /batches/<i>/<type>, /state/<type> ou /cleanup/<type> ; une
-    étape au-delà de l'état final l'est sous /steps/<n>. Les écarts suivent l'ordre de la trace : le setup
-    en tête, le cleanup en fin. Les mesures ne sont pas jugées."""
+    /batches/<i>/result, /state pour writes ; /queries/<nom>/error, /queries/<nom>/read pour reads. Tout autre
+    événement est inattendu : hors des types admis à son étape (LOAD_BATCH_EVENTS, LOAD_FINAL_EVENTS,
+    LOAD_QUERY_EVENTS, LOAD_RUN_EVENTS, lifecycle seul en setup et cleanup), il est relevé une fois par étape et
+    par type sous /setup/<type>, <étape>/<type> ou /cleanup/<type> ; une étape au-delà de l'étape finale l'est
+    sous /steps/<n>. Les écarts suivent l'ordre de la trace : le setup en tête, le cleanup en fin. Les mesures
+    ne sont pas jugées."""
     observed: dict[int, dict[str, list]] = collections.defaultdict(lambda: collections.defaultdict(list))
     frames: dict[str, dict[str, list]] = {"setup": {}, "cleanup": {}}
     for event in events:
@@ -1359,34 +1457,46 @@ def compare_load(steps: list[dict], state: dict, events: Iterable[dict], secrets
                                     "expected": None, "observed": excerpt(kinds[kind][0])})
 
     strays("/setup", None, frames["setup"], frozenset())
-    for index, step in enumerate(steps):
-        check(f"/batches/{index}/error", index, step["error"], observed[index]["error"])
-        check(f"/batches/{index}/result", index, step["result"], observed[index]["result"])
-        strays(f"/batches/{index}", index, observed[index], LOAD_BATCH_EVENTS)
-    after = len(steps)
-    states = observed[after]["db_state"]
-    check("/state", after, {"state": state}, states)
-    strays("/state", after, observed[after], LOAD_FINAL_EVENTS)
+    for index, (label, checks) in enumerate(expectation.steps):
+        for kind, expected in checks:
+            check(f"{expectation.prefix}/{label}/{kind}", index, expected, observed[index][kind])
+        strays(f"{expectation.prefix}/{label}", index, observed[index], expectation.step_events)
+    after = len(expectation.steps)
+    for path, kind, expected in expectation.final_checks:
+        check(path, after, expected, observed[after][kind])
+    strays(expectation.final, after, observed[after], expectation.final_events)
     late = sorted(step for step in observed if step > after)
     if late:
         differences.append({"path": f"/steps/{late[0]}", "step": late[0], "status": "unexpected", "expected": None,
-                            "observed": f"{len(late)} étape(s) après l'état final"})
+                            "observed": f"{len(late)} étape(s) après l'étape finale"})
     strays("/cleanup", None, frames["cleanup"], frozenset())
+    # L'état observé n'est reporté que si l'attente en contrôle un (writes) ; ailleurs, un db_state est un écart.
+    reports_state = any(kind == "db_state" for _, kind, _ in expectation.final_checks)
+    states = observed[after]["db_state"] if reports_state else []
     observed_state = states[0]["state"] if len(states) == 1 and isinstance(states[0].get("state"), dict) else None
     return {"verdict": "divergent" if differences else "conforming", "checked": checked,
             "diverging": len(differences), "first_diff": differences[0] if differences else None,
             "differences": differences[:LOAD_DIFFERENCES], "observed_state": observed_state}
 
 
-def load_measures(events: Iterable[dict]) -> dict:
-    """Durées relevées par le programme, reportées sans jugement (X1.4 les exploite)."""
-    batch, run_us = [], None
+def load_measures(events: Iterable[dict], scenario: str) -> dict:
+    """Durées relevées par le programme, reportées sans jugement (X1.4 les exploite) : pour writes, la charge
+    et le résumé des paquets ; pour reads, la charge et chaque lecture, par nom. Une mesure hors de la phase run
+    n'est pas reportée : compare_load la relève déjà comme inattendue."""
+    batch, queries, run_us = [], {}, None
     for event in events:
-        if event["event"] == "measure":
-            if event["data"]["scope"] == "batch":
-                batch.append(event["data"]["elapsed_us"])
-            else:
-                run_us = event["data"]["elapsed_us"]
+        if event["event"] != "measure" or event["phase"] != "run":
+            continue
+        scope, elapsed = event["data"]["scope"], event["data"]["elapsed_us"]
+        if scope == "run":
+            run_us = elapsed
+        elif scope == "batch":
+            batch.append(elapsed)
+        elif scope == "query":
+            step = event["step"]
+            queries[READ_QUERIES[step] if step < len(READ_QUERIES) else str(step)] = elapsed
+    if scenario == "reads":
+        return {"run_us": run_us, "queries_us": queries}
     summary = {"min": min(batch), "median": statistics.median_low(batch), "max": max(batch)} if batch else None
     return {"run_us": run_us, "batches": len(batch), "batch_us": summary}
 
@@ -1398,12 +1508,9 @@ def load(args: argparse.Namespace) -> int:
                     "l'environnement (ORM_TEST_POSTGRES_URL)", EXIT_USAGE)
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.max_line_bytes <= 0:
         return fail("--timeout (fini) et --max-line-bytes sont strictement positifs", EXIT_USAGE)
-    if not 1 <= args.rows <= ROWS_MAX or not 1 <= args.batch_size <= BATCH_SIZE_MAX:
-        return fail(f"--rows va de 1 à {ROWS_MAX} (identifiants BIGINT), --batch-size de 1 à {BATCH_SIZE_MAX}",
-                    EXIT_USAGE)
-    batches = -(-args.rows // args.batch_size)
-    if args.incomplete_batch is not None and not 0 <= args.incomplete_batch < batches:
-        return fail(f"--incomplete-batch : indice de paquet de 0 à {batches - 1}", EXIT_USAGE)
+    problem = load_parameters_problem(args)
+    if problem is not None:
+        return fail(problem, EXIT_USAGE)
     out = pathlib.Path(args.out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         return fail(f"--out doit être absent ou vide : {out}", EXIT_USAGE)
@@ -1418,23 +1525,35 @@ def load(args: argparse.Namespace) -> int:
                     "lancer l'exécutable directement", EXIT_USAGE)
 
     case_id = LOAD_CASES[args.scenario]
-    argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario,
-            "--rows", str(args.rows), "--batch-size", str(args.batch_size)]
-    if args.incomplete_batch is not None:
-        argv += ["--incomplete-batch", str(args.incomplete_batch)]
-    steps, state = writes_expectation(args.rows, args.batch_size, args.incomplete_batch, args.engine)
+    argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario]
+    if args.scenario == "writes":
+        argv += ["--rows", str(args.rows), "--batch-size", str(args.batch_size)]
+        if args.incomplete_batch is not None:
+            argv += ["--incomplete-batch", str(args.incomplete_batch)]
+        parameters = {"rows": args.rows, "batch_size": args.batch_size, "incomplete_batch": args.incomplete_batch}
+        steps, state = writes_expectation(args.rows, args.batch_size, args.incomplete_batch, args.engine)
+        expectation, expected = LoadExpectation.writes(steps, state), {"expected_state": state}
+    else:
+        mode = args.mode or "stream"
+        argv += ["--roots", str(args.roots), "--fanout", str(args.fanout), "--chunk", str(args.chunk), "--mode", mode]
+        parameters = {"roots": args.roots, "fanout": args.fanout, "chunk": args.chunk, "mode": mode}
+        reads = reads_expectation(args.roots, args.fanout, args.chunk, mode, args.engine)
+        expectation, expected = LoadExpectation.reads(reads), {"expected_reads": reads}
+    # Résultat complet gardé en mémoire : témoin diagnostique, jamais présenté comme un flux.
+    diagnostic = parameters.get("mode") == "buffered"
     report: dict = {
         "schema_version": LOAD_REPORT_VERSION,
         "command": "load",
         "event_format": FORMAT_VERSION,
         "engine": args.engine,
         "scenario": args.scenario,
-        "parameters": {"rows": args.rows, "batch_size": args.batch_size, "incomplete_batch": args.incomplete_batch},
+        "parameters": parameters,
+        "diagnostic": diagnostic,
         "program": [args.program, *args.program_arg],
         "timeout_s": args.timeout,
         "max_line_bytes": args.max_line_bytes,
         "environment": describe_environment(program),
-        "expected_state": state,
+        **expected,
     }
     (out / "traces").mkdir(parents=True, exist_ok=True)
     (out / "stderr").mkdir(exist_ok=True)
@@ -1453,16 +1572,18 @@ def load(args: argparse.Namespace) -> int:
         return fail(str(exc), EXIT_ENVIRONMENT)
     shutil.rmtree(scratch, ignore_errors=True)
     trace = out / "traces" / f"{case_id}.jsonl"
-    comparison = compare_load(steps, state, read_trace(trace), secrets)
+    comparison = compare_load(expectation, read_trace(trace), secrets)
     status = "abnormal" if result["trace"] != "complete" else comparison["verdict"]
     leftover = load_leftover(result, out / "stderr" / f"{case_id}.log", scratch)
     report.update(status=status, aborted=None, run=result, comparison=comparison,
-                  measures=load_measures(read_trace(trace)), leftover=leftover)
+                  measures=load_measures(read_trace(trace), args.scenario), leftover=leftover)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     first = comparison["first_diff"]
     notes = [f"premier écart : {first['path']} ({first['status']})"] if first else []
     if result["trace"] != "complete":
         notes.insert(0, f"trace {result['trace']} : {(result['problem'] or {}).get('reason')}")
+    if diagnostic:
+        notes.insert(0, "témoin diagnostique (résultats complets en mémoire)")
     print(f"{status:<10} {case_id} {args.engine} ({result['events']} événements)"
           + "".join(f" ; {note}" for note in notes) + f" ; rapport : {report_path}")
     if leftover is not None and "schema" in leftover:
@@ -1471,6 +1592,31 @@ def load(args: argparse.Namespace) -> int:
     if leftover is not None and "directory" in leftover:
         print(f"run.py: dossier temporaire non supprimé : {leftover['directory']}", file=sys.stderr)
     return EXIT_OK if status == "conforming" else EXIT_ABNORMAL
+
+
+def load_parameters_problem(args: argparse.Namespace) -> str | None:
+    """Options du scénario : celles de l'autre sont refusées, les siennes bornées comme le programme les borne
+    (identifiants BIGINT, paquets en u64)."""
+    other = next(name for name in LOAD_OPTIONS if name != args.scenario)
+    foreign = [name for name in LOAD_OPTIONS[other] if getattr(args, name) is not None]
+    if foreign:
+        return f"--{foreign[0].replace('_', '-')} n'appartient pas au scénario {args.scenario}"
+    if args.scenario == "writes":
+        if args.rows is None or args.batch_size is None:
+            return "le scénario writes exige --rows et --batch-size"
+        if not 1 <= args.rows <= ROWS_MAX or not 1 <= args.batch_size <= BATCH_SIZE_MAX:
+            return f"--rows va de 1 à {ROWS_MAX} (identifiants BIGINT), --batch-size de 1 à {BATCH_SIZE_MAX}"
+        batches = -(-args.rows // args.batch_size)
+        if args.incomplete_batch is not None and not 0 <= args.incomplete_batch < batches:
+            return f"--incomplete-batch : indice de paquet de 0 à {batches - 1}"
+        return None
+    if args.roots is None or args.fanout is None or args.chunk is None:
+        return "le scénario reads exige --roots, --fanout et --chunk"
+    if (not 1 <= args.roots <= ROWS_MAX or args.fanout < 1 or args.roots * args.fanout > ROWS_MAX
+            or not 1 <= args.chunk <= ROWS_MAX):
+        return (f"--roots, --fanout et --chunk valent au moins 1 ; --roots × --fanout et --chunk au plus {ROWS_MAX} "
+                "(identifiants BIGINT)")
+    return None
 
 
 def load_leftover(result: dict, stderr_path: pathlib.Path, scratch: pathlib.Path) -> dict | None:
@@ -1508,13 +1654,18 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
                      help="taille maximale d'une ligne d'événement")
     run.set_defaults(handler=contract)
-    charge = commands.add_parser("load", help="exécute une charge et vérifie son état final (X1.3)")
+    charge = commands.add_parser("load", help="exécute une charge et vérifie ce qu'elle observe (X1.3)")
     charge.add_argument("--engine", required=True, choices=ENGINES)
     charge.add_argument("--scenario", required=True, choices=sorted(LOAD_CASES))
-    charge.add_argument("--rows", required=True, type=int, help="nombre d'entrées (identifiants 1 à n)")
-    charge.add_argument("--batch-size", required=True, type=int, help="entrées par paquet, une transaction chacun")
+    charge.add_argument("--rows", type=int, help="writes : nombre d'entrées (identifiants 1 à n)")
+    charge.add_argument("--batch-size", type=int, help="writes : entrées par paquet, une transaction chacun")
     charge.add_argument("--incomplete-batch", type=int,
-                        help="indice (dès 0) du paquet qui reçoit la faute injectée et doit être annulé")
+                        help="writes : indice (dès 0) du paquet qui reçoit la faute injectée et doit être annulé")
+    charge.add_argument("--roots", type=int, help="reads : nombre de racines (identifiants 1 à n)")
+    charge.add_argument("--fanout", type=int, help="reads : enfants par racine")
+    charge.add_argument("--chunk", type=int, help="reads : racines par paquet de l'export incrémental")
+    charge.add_argument("--mode", choices=READ_MODES,
+                        help="reads : stream (défaut), ou buffered, témoin diagnostique à résultats complets")
     charge.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
     charge.add_argument("--program", default=LOAD_PROGRAM,
                         help=f"exécutable du programme de charge (défaut : {LOAD_PROGRAM})")
