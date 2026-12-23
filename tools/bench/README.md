@@ -247,6 +247,15 @@ Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqu�
 - `slow-consumer` : le même worker, sans faute, dont le lecteur prend ses 64 lignes au rythme de `--consumer-delay-us` par ligne, à échéances absolues, pendant que les écritures des autres lots continuent ;
 - `growth` : `writes` sans faute, à charge utile de `--payload` octets par entrée, pour l'insertion à volume croissant.
 
+**Périmètre.** Les charges n'exercent que le DBAL. Elles vérifient des sorties et relèvent des durées, sans les juger. Principales parties reportées :
+
+- R4.3, R4.4 et R4.5 apportent les lectures relationnelles de l'ORM (collections sœurs, stratégie de chargement), le contrat de commit du flush et le suivi des entités ;
+- D5 apporte le service HTTP. L'essai X1 de D5.2 sépare la latence du moteur du coût du transport ;
+- X1.4 apporte la mesure (build release, répétitions, écarts, ressources) et la comparaison au dernier binaire validé ;
+- P1.3 apporte la comparaison PHP optimisée.
+
+La liste complète, avec la tâche qui reprend chaque partie, est au § X1.3 de docs/reference-php-et-memoire.md, sous Reporté.
+
 ```sh
 cargo build --locked -p doctrust-load
 python -I tools/bench/run.py load --engine sqlite --scenario writes --rows 100000 --batch-size 500 \
