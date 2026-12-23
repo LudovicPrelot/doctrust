@@ -19,9 +19,10 @@ from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 FAKE = HERE / "fake_load.py"
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE.parent), str(HERE)]  # run, puis hermetic, même lancé directement sous -I
 
 import run  # noqa: E402
+import hermetic  # noqa: E402
 
 PG_URL = "postgres://doctrust@db:5432/test"  # URL synthétique, sans serveur derrière
 SECRET_DSN = "postgres://doctrust:motdepasse-synthetique@db:5432/test"
@@ -33,9 +34,17 @@ class LoadTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = pathlib.Path(self._tmp.name)
         self.out = self.tmp / "out"
+        self.outs = 0
+        hermetic.scrub_secrets(self)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def fresh_out(self) -> None:
+        """Donne au sous-test qui commence un --out neuf. Un sous-test en échec s'arrête avant sa fin : il ne
+        doit pas laisser son --out rempli au suivant, qui serait refusé (code 2) sans rapport avec sa variante."""
+        self.outs += 1
+        self.out = self.tmp / f"out-{self.outs}"
 
     def launch(self, variant: str, *extra: str, engine: str = "sqlite", rows: int = 1203, batch: int = 500,
                incomplete: int | None = 1, pg_url: str | None = PG_URL,
@@ -308,12 +317,11 @@ class LoadTest(unittest.TestCase):
                                       ("extra-error", "/queries/page/error", "unexpected"),
                                       ("late-step", "/steps/4", "unexpected")):
             with self.subTest(variant):
+                self.fresh_out()
                 code, err = self.launch_reads(variant)
                 self.assertEqual(code, 1, err)
                 self.assertEqual(self.report()["status"], "divergent")
                 self.assertEqual((self.first_diff()["path"], self.first_diff()["status"]), (path, status))
-                self.tearDown()
-                self.setUp()
 
     def test_reads_events_outside_their_step_are_divergent_in_trace_order(self) -> None:
         code, err = self.launch_reads("extra-events")
@@ -350,6 +358,17 @@ class LoadTest(unittest.TestCase):
         self.assertIn("marqueurs", reason)
         self.assertNotIn("LIMIT", reason)
 
+    def test_a_secret_value_found_in_the_recorded_sql_is_refused_without_being_copied(self) -> None:
+        # La valeur d'une variable au nom de secret n'est jamais recopiée, même quand c'est un mot du SQL.
+        with mock.patch.dict(os.environ, {"PGPASSWORD": "root"}):
+            code, err = self.launch_reads("ok")
+        self.assertEqual(code, 1, err)
+        report = self.report()
+        self.assertEqual((report["status"], report["run"]["trace"]), ("abnormal", "invalid"))
+        self.assertIn("secret", report["run"]["problem"]["reason"])
+        self.assertNotIn("root", (self.out / "traces" / "load.reads.jsonl").read_text(encoding="utf-8"))
+        self.assertNotIn("root", json.dumps(report["run"]["problem"]))
+
     def test_malformed_reads_are_refused(self) -> None:
         good = run.reads_expectation(10, 1, 5, "stream", "postgres")[0]
         run.check_read("read", good)
@@ -366,11 +385,13 @@ class LoadTest(unittest.TestCase):
     def test_bad_reads_parameters_are_usage_errors(self) -> None:
         for roots, fanout, chunk in ((0, 1, 1), (10, 0, 1), (10, 1, 0), (-1, 1, 1), (2**62, 2, 1), (10, 1, 2**63)):
             with self.subTest((roots, fanout, chunk)):
+                self.fresh_out()
                 code, err = self.launch_reads("ok", roots=roots, fanout=fanout, chunk=chunk)
                 self.assertEqual(code, 2, err)
                 self.assertFalse(self.out.exists())
         for extra in (("--rows", "10"), ("--batch-size", "5"), ("--incomplete-batch", "0"), ("--mode", "all")):
             with self.subTest(extra):
+                self.fresh_out()
                 code, err = self.launch_reads("ok", *extra)
                 self.assertEqual(code, 2, err)
                 self.assertFalse(self.out.exists())
@@ -390,6 +411,7 @@ class LoadTest(unittest.TestCase):
     def test_conforming_worker_exits_zero_with_its_faults_pool_and_state(self) -> None:
         for engine in ("sqlite", "postgres"):
             with self.subTest(engine):
+                self.fresh_out()
                 code, err = self.launch_worker("ok", engine=engine)
                 self.assertEqual(code, 0, err)
                 report = self.report()
@@ -410,8 +432,6 @@ class LoadTest(unittest.TestCase):
                 self.assertEqual(argv, ["--engine", engine, "--scenario", "worker", "--requests", "100",
                                         "--concurrency", "4", "--rate", "1000", "--keys", "16", "--corpus", "200"])
                 self.assertTrue(self.stdout.startswith(f"conforming load.worker {engine}"), self.stdout)
-                self.tearDown()
-                self.setUp()
 
     def test_slow_consumer_and_growth_conform(self) -> None:
         code, err = self.launch_worker("ok", scenario="slow-consumer", delay=50)
@@ -422,8 +442,7 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(report["expected_faults"], {"violations": 0, "abandons": 0, "recovered": 0})
         self.assertEqual(report["expected_state"]["slot"]["hits"], 200)
         self.assertEqual(json.loads(self.program_stderr("load.slow-consumer")[0])[-2:], ["--consumer-delay-us", "50"])
-        self.tearDown()
-        self.setUp()
+        self.fresh_out()
         code, err = self.launch_growth("ok")
         self.assertEqual(code, 0, err)
         report = self.report()
@@ -442,6 +461,7 @@ class LoadTest(unittest.TestCase):
                                       ("extra-error", "/lots/0/error", "unexpected"),
                                       ("late-step", "/steps/101", "unexpected")):
             with self.subTest(variant):
+                self.fresh_out()
                 code, err = self.launch_worker(variant)
                 self.assertEqual(code, 1, err)
                 self.assertEqual(self.report()["status"], "divergent")
@@ -452,8 +472,6 @@ class LoadTest(unittest.TestCase):
                 if variant == "replaced":
                     self.assertIn("= opened", self.first_diff()["expected"])
                     self.assertIn('"opened": 5', self.first_diff()["observed"])
-                self.tearDown()
-                self.setUp()
 
     def test_growth_with_a_wrong_payload_is_divergent(self) -> None:
         code, err = self.launch_growth("bad-digest")
@@ -472,13 +490,12 @@ class LoadTest(unittest.TestCase):
     def test_malformed_lots_and_pools_are_invalid_traces(self) -> None:
         for variant, reason in (("malformed-lot", "lot : write"), ("malformed-pool", "pool : data porte")):
             with self.subTest(variant):
+                self.fresh_out()
                 code, err = self.launch_worker(variant)
                 self.assertEqual(code, 1, err)
                 report = self.report()
                 self.assertEqual((report["status"], report["run"]["trace"]), ("abnormal", "invalid"))
                 self.assertIn(reason, report["run"]["problem"]["reason"])
-                self.tearDown()
-                self.setUp()
         lot = run.worker_expectation(1, 2, 64, True, "sqlite")[0][0]["lot"]
         run.check_lot("lot", lot)
         for change in ({"write": "done"}, {"read": "partial"}, {"rows": -1}, {"recovered": 1.5},
@@ -550,6 +567,7 @@ class LoadTest(unittest.TestCase):
                                 ({"rate": 0}, "--rate : entre 1"),
                                 ({"requests": 1_000_001}, "--requests : entre 1 et 1000000")):
             with self.subTest(change):
+                self.fresh_out()
                 code, err = self.launch_worker("ok", **change)
                 self.assertEqual(code, 2, err)
                 self.assertIn(message, err)
@@ -561,6 +579,7 @@ class LoadTest(unittest.TestCase):
                                          ("slow-consumer", (), "le scénario slow-consumer exige --requests, "
                                           "--concurrency, --rate, --keys, --corpus et --consumer-delay-us")):
             with self.subTest((scenario, extra)):
+                self.fresh_out()
                 code, err = self.launch_worker("ok", *extra, scenario=scenario)
                 self.assertEqual(code, 2, err)
                 self.assertIn(message, err)
@@ -569,6 +588,7 @@ class LoadTest(unittest.TestCase):
         self.assertIn("--consumer-delay-us : entre 1 et 1000000", err)
         for payload in (0, run.PAYLOAD_MAX + 1):
             with self.subTest(payload):
+                self.fresh_out()
                 code, err = self.launch_growth("ok", payload=payload)
                 self.assertEqual(code, 2, err)
                 self.assertIn("--payload va de 1", err)
@@ -664,7 +684,7 @@ class LoadTest(unittest.TestCase):
                     "postgres": lambda: self.launch_worker("ok", engine="postgres", command="witness")}
         for name, launch in launches.items():
             with self.subTest(name):
-                self.out = self.tmp / name
+                self.fresh_out()
                 code, err = launch()
                 self.assertEqual(code, 0, err)
                 self.assertEqual(self.report()["status"], "comparable")
