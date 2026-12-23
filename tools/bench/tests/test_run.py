@@ -26,9 +26,10 @@ from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 FAKE = HERE / "fake_program.py"
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE.parent), str(HERE)]  # run, puis hermetic, même lancé directement sous -I
 
 import run  # noqa: E402
+import hermetic  # noqa: E402
 
 # Attentes que remplit le corps complet de fake_program.py (body).
 OPERATIONS = [
@@ -107,6 +108,7 @@ class LauncherTest(unittest.TestCase):
         for rel, case in CASES.items():
             self.write_case(rel, case)
         self.out = self.tmp / "out"
+        hermetic.scrub_secrets(self)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()

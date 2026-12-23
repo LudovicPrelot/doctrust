@@ -256,6 +256,8 @@ Le rapport les montre tant qu'ils ne sont pas corrigés ; ils ne sont pas masqu�
 
 La liste complète, avec la tâche qui reprend chaque partie, est au § X1.3 de docs/reference-php-et-memoire.md, sous Reporté.
 
+**Variables au nom de secret.** Le lanceur refuse, sans la recopier, toute ligne de trace qui contient la valeur d'une variable au nom de secret ou d'`ORM_TEST_POSTGRES_URL`, dès 4 caractères : la trace devient invalide à cette ligne. Sur les runners Windows de GitHub, `PGPASSWORD` vaut `root`, et le SQL des lectures nomme la table `root` : toute charge `reads` y donne une trace invalide. Lancer le banc (`contract`, `load`, `witness`) sans variable au nom de secret dont la valeur peut figurer dans une trace ; sous PostgreSQL, l'URL reste fournie par `ORM_TEST_POSTGRES_URL`. Les tests du banc retirent ces variables de leur environnement (tools/bench/tests/hermetic.py).
+
 ```sh
 cargo build --locked -p doctrust-load
 python -I tools/bench/run.py load --engine sqlite --scenario writes --rows 100000 --batch-size 500 \
