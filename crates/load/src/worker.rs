@@ -953,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_read_waits_for_absolute_deadlines() {
+    fn paced_is_the_delay_times_the_row_number() {
         // Sans cumul d'arrondi : 64 lignes à 500 µs font 32 ms, pas 64 attentes d'1 ms.
         assert_eq!(
             paced(Duration::from_micros(500), SLICE),
@@ -961,6 +961,123 @@ mod tests {
         );
         assert_eq!(paced(Duration::from_millis(1), 0), Duration::ZERO);
         assert_eq!(paced(Duration::MAX, 2), Duration::MAX);
+    }
+
+    /// Pool dont la session rend sa tranche sans attendre : seule l'attente du consommateur
+    /// lent fait avancer l'horloge.
+    struct ReadyAccess;
+    struct ReadySession;
+    struct ReadyRows(u64);
+    struct NoTransaction;
+
+    impl Access for ReadyAccess {
+        type Lease<'a>
+            = ReadySession
+        where
+            Self: 'a;
+
+        async fn acquire(&self) -> Result<Self::Lease<'_>, DbError> {
+            Ok(ReadySession)
+        }
+
+        async fn state(&self) -> PoolState {
+            unreachable!("la lecture ne consulte pas le pool")
+        }
+    }
+
+    impl Session for ReadySession {
+        type Transaction<'a>
+            = NoTransaction
+        where
+            Self: 'a;
+        type Rows<'a>
+            = ReadyRows
+        where
+            Self: 'a;
+
+        async fn begin(&mut self) -> Result<Self::Transaction<'_>, DbError> {
+            unreachable!("la lecture n'ouvre pas de transaction")
+        }
+
+        async fn query(
+            &mut self,
+            _sql: &str,
+            _params: Vec<Value>,
+        ) -> Result<Self::Rows<'_>, DbError> {
+            Ok(ReadyRows(SLICE))
+        }
+
+        fn needs_reset(&self) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    impl Transaction for NoTransaction {
+        async fn exec(&mut self, _sql: &str, _params: Vec<Value>) -> Result<u64, DbError> {
+            unreachable!("la lecture n'écrit pas")
+        }
+
+        async fn commit(self) -> Result<(), DbError> {
+            unreachable!("la lecture n'ouvre pas de transaction")
+        }
+
+        async fn rollback_after(self, error: DbError) -> DbError {
+            error
+        }
+    }
+
+    impl Rows for ReadyRows {
+        async fn next<O>(&mut self, row: impl FnOnce(&[Cell<'_>]) -> O) -> Result<Option<O>, Stop> {
+            if self.0 == 0 {
+                return Ok(None);
+            }
+            self.0 -= 1;
+            Ok(Some(row(&[Cell::Int(1), Cell::Text("ligne")])))
+        }
+
+        async fn all(
+            self,
+            _bound: usize,
+            _row: impl FnMut(&[Cell<'_>]) -> Result<(), String>,
+        ) -> Result<u64, Stop> {
+            unreachable!("le consommateur lent lit en flux")
+        }
+    }
+
+    #[test]
+    fn a_slow_consumer_reads_its_slice_on_absolute_deadlines() {
+        // Horloge virtuelle : la durée ne dépend ni de la machine ni du tic de l'horloge
+        // système. Tokio arrondit chaque échéance au tic de 1 ms suivant, compté depuis le
+        // démarrage du runtime ; l'horloge en pause part d'un tic. Une attente relative de
+        // 500 µs par ligne ferait donc 64 ms, des échéances absolues 500 µs × SLICE = 32 ms.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime");
+        let plan = LotPlan {
+            keys: [1, 2],
+            violation: false,
+            after: 0,
+            abandon: false,
+        };
+        let mut lot = Lot {
+            write: "committed",
+            read: "failed",
+            rows: 0,
+            digest: FNV_OFFSET,
+            recovered: 0,
+        };
+        let sql = Sql::new(Platform::Sqlite);
+        let delay = Some(Duration::from_micros(500));
+        let (outcome, elapsed) = rt.block_on(async {
+            let started = tokio::time::Instant::now();
+            let outcome = read(&ReadyAccess, &sql, &plan, delay, &mut lot).await;
+            (outcome, started.elapsed())
+        });
+        outcome.expect("lecture");
+        assert_eq!((lot.read, lot.rows), ("complete", SLICE));
+        assert_eq!(elapsed, Duration::from_micros(500 * SLICE));
     }
 
     #[test]
