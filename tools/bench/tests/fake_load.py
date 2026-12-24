@@ -29,6 +29,7 @@ scénario, calculée ici sans le code du lanceur, ou une variante fautive :
 - setup-measure : une mesure de lecture émise en setup, hors de toute étape ;
 - literal-sql (reads) : une valeur écrite en clair dans le SQL relevé ;
 - exit-1 : trace conforme, mais code de sortie 1 ;
+- env-failure : aucune trace, code de sortie 3 (base impossible à créer) ;
 - leak : la valeur de ORM_TEST_POSTGRES_URL recopiée sur stderr ;
 - extra-events : des événements hors des types admis à leur étape (db_state en setup et à
   la première étape, result à l'étape finale, error en cleanup) ;
@@ -36,6 +37,12 @@ scénario, calculée ici sans le code du lanceur, ou une variante fautive :
 - swapped (worker) : au premier lot en faute, le lot est émis avant son erreur (trace
   conforme, ordre différent) ;
 - sqlx-<variante> : <variante> sous --driver sqlx, ok sous doctrust (run.py witness).
+
+    python tools/bench/tests/fake_load.py <variante> --version
+
+répond comme doctrust-load --version (run.py endurance, X1.4) : « doctrust-load 0.0.0
+(release) », ou « (debug) » sous la variante debug-build ; la variante no-version refuse
+l'option comme un programme qui ne la connaît pas (code 2).
 
 Sous --driver sqlx, ses durées valent 80 % de celles de doctrust : le témoin est le plus
 rapide, et ses mesures diffèrent toujours de celles de doctrust.
@@ -238,9 +245,18 @@ def reads(variant: str, engine: str, options: dict) -> int:
 def main() -> int:
     global case, witness
     variant, argv = sys.argv[1], sys.argv[2:]
+    if argv == ["--version"]:
+        if variant == "no-version":
+            ERR.write(b"doctrust-load: argument inconnu : --version\n")
+            return 2
+        OUT.write(f"doctrust-load 0.0.0 ({'debug' if variant == 'debug-build' else 'release'})\n".encode("utf-8"))
+        return 0
     ERR.write(json.dumps(argv).encode("utf-8") + b"\n")
     ERR.write(json.dumps({name: os.environ.get(name) for name in ("TMPDIR", "TMP", "TEMP")}).encode("utf-8") + b"\n")
     ERR.flush()
+    if variant == "env-failure":
+        ERR.write("doctrust-load: base impossible à créer\n".encode("utf-8"))
+        return 3
     if variant == "leak":
         ERR.write(f"connexion {os.environ.get('ORM_TEST_POSTGRES_URL', '')}\n".encode("utf-8"))
         ERR.flush()

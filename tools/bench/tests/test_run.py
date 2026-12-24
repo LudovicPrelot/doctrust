@@ -803,13 +803,12 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("dbal/t.both.json", err)
 
-    def test_endurance_and_compare_are_not_available_yet(self) -> None:
-        for command in ("endurance", "compare"):
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                code = run.main([command, "--out", str(self.out)])
-            self.assertEqual(code, 4, command)
-            self.assertIn("X1.4", err.getvalue())
+    def test_compare_is_not_available_yet(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = run.main(["compare", "--out", str(self.out)])
+        self.assertEqual(code, 4)
+        self.assertIn("X1.4", err.getvalue())
 
     def test_missing_command_is_a_usage_error(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):

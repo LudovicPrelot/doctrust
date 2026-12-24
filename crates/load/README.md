@@ -12,7 +12,11 @@ target/debug/doctrust-load --engine sqlite --scenario growth --rows 2000 --batch
 target/debug/doctrust-load --engine sqlite --scenario writes --rows 20000 --batch-size 500 --driver sqlx
 cargo test --locked -p doctrust-load                           # unitaires et SQLite
 cargo test --locked -p doctrust-load --features test-postgres  # + PostgreSQL réel
+cargo build --release --locked -p doctrust-load
+target/release/doctrust-load --version                        # doctrust-load 0.0.0 (release)
 ```
+
+`--version`, seul argument, affiche `doctrust-load <version du crate> (<release|debug>)` et sort en 0. Le profil se lit à la compilation (`debug_assertions`). `tools/bench/run.py endurance` (X1.4) le lit avant tout run et refuse un build debug : les mesures exigent `cargo build --release --locked`. Accompagné d'un autre argument, `--version` est un argument inconnu (code 2).
 
 Les tests PostgreSQL demandent `ORM_TEST_POSTGRES_URL` (`sh tools/db/postgres-test.sh up`, puis `--env-file`). Sans la feature, ils sont compilés mais ignorés. En CI, `sh tools/ci/check.sh postgres` les lance avec ceux du pilote PostgreSQL.
 
@@ -162,7 +166,7 @@ L'événement `error` porte `category`, `phase` et `transient`. Il porte aussi `
 
 | Code | Sens |
 | --- | --- |
-| 0 | charge terminée, état final ou lectures conformes, base supprimée |
+| 0 | charge terminée, état final ou lectures conformes, base supprimée ; ou `--version` seul |
 | 1 | charge arrêtée : un paquet autre que l'incomplet refusé, le paquet incomplet validé ou refusé pour une autre raison, état final faux, relecture impossible, lecture en échec ou différente de son attente ; un lot différent de son attente, une erreur inattendue, un abandon non signalé, un nouvel emprunt à remettre en état ou au compte faux, un pool qui garde une session ou dépasse sa taille ; ou base non supprimée. La trace s'arrête au premier lot faux, après ses événements |
 | 2 | usage invalide : argument inconnu, manquant ou répété, scénario, moteur ou pilote inconnu, option d'un autre scénario ; `writes` et `growth` : `--rows` hors de 1 à 2⁶³−1, `--batch-size` nul, `--incomplete-batch` hors des paquets ; `growth` : `--payload` hors de 1 à 2²⁰ ; `reads` : `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `worker` et `slow-consumer` : `--requests`, `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶. stdout reste vide |
 | 3 | environnement absent : `ORM_TEST_POSTGRES_URL` absente ou vide sous PostgreSQL (stdout reste vide), base, table ou données initiales impossibles à créer |

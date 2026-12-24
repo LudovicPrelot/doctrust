@@ -17,7 +17,10 @@
         --payload <octets> --out <dossier> [...]
     python -I tools/bench/run.py load ... --driver sqlx ...   (le témoin pilote direct, X1.3.d)
     python -I tools/bench/run.py witness <options de load, sans --driver>
-    python -I tools/bench/run.py endurance|compare ...   (X1.4 : pas encore disponibles)
+    python -I tools/bench/run.py endurance --profile <nom> --engine <sqlite|postgres> --out <dossier>
+        [--runs <2-100>] [--seed <n>] [--profiles <fichier>] [--program <exécutable>]
+        [--program-arg=<arg>]... [--timeout <secondes>] [--max-line-bytes <octets>]
+    python -I tools/bench/run.py compare ...   (X1.4 : pas encore disponible)
 
 `load` (X1.3) lance une fois le programme de charge (target/debug/doctrust-load par
 défaut), lit sa trace comme `contract`, puis la compare à l'attente qu'il calcule
@@ -35,6 +38,17 @@ que si les deux runs sont conformes et leurs traces identiques, durées et pool 
 Seule une paire comparable reporte les coûts des deux runs ; aucun écart n'est calculé
 sur des sorties différentes. Il rend 0 pour une paire comparable, 1 sinon
 (tools/bench/README.md § Témoin pilote direct).
+
+`endurance` (X1.4) rejoue un profil de tools/bench/profiles.json en --runs répétitions
+appariées doctrust et témoin SQLx, dans un ordre équilibré tiré de --seed, sur le build
+release (target/release/doctrust-load par défaut ; un build debug rend 3). Chaque run
+passe par `load` dans <out>/runs/<ii>-<pilote> et garde ses bruts. Une paire n'est
+comparable que si ses deux runs sont conformes et leurs traces identiques ; seule une
+paire comparable reporte le démarrage à froid, le préchauffage et le régime établi de ses
+unités. manifest.json consigne la série (profil, build, graine, ordre, schéma, transport,
+réglages, pool, processus mesuré) avant le premier run ; report.json, ses paires. Il rend
+0 si toutes les paires sont comparables, 1 sinon, 3 si l'environnement interrompt la
+série (tools/bench/README.md § Endurance).
 
 `contract` lance le programme sous test une fois par cas de <fixtures>/<layer>/ prévu
 pour le moteur, sans shell, dans son propre groupe de processus :
@@ -90,6 +104,7 @@ import os
 import pathlib
 import platform
 import queue
+import random
 import re
 import shutil
 import signal
@@ -100,7 +115,7 @@ import tempfile
 import threading
 import time
 from typing import IO, Any, Callable, Iterable, Iterator, Mapping
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 EXIT_OK = 0
 EXIT_ABNORMAL = 1
@@ -131,7 +146,6 @@ ERROR_REQUIRED = ("category", "phase")
 ERROR_OPTIONAL = {"constraint", "sql_state", "engine_code", "transient", "message"}
 CASE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 UNAVAILABLE = {
-    "endurance": "endurance relève de X1.4 (mesures de ressources et d'endurance) : pas encore disponible",
     "compare": "compare relève de X1.4 (comparaison de séries) : pas encore disponible",
 }
 ORM_UNAVAILABLE = "couche orm indisponible jusqu'à R4.5 : aucun cas ORM n'est rejoué"
@@ -1273,6 +1287,7 @@ def contract(args: argparse.Namespace) -> int:
 # --- charges (docs/reference-php-et-memoire.md § X1.3, crates/load/README.md) ---
 
 LOAD_PROGRAM = "target/debug/doctrust-load"  # cargo build --locked -p doctrust-load
+LOAD_RELEASE_PROGRAM = "target/release/doctrust-load"  # cargo build --release --locked -p doctrust-load
 LOAD_TIMEOUT_S = 600.0
 LOAD_REPORT_VERSION = 1
 LOAD_DRIVERS = ("doctrust", "sqlx")  # sqlx : témoin pilote direct, référence de coût (crates/load/README.md)
@@ -1290,6 +1305,42 @@ LOAD_OPTIONS = {"writes": ("rows", "batch_size", "incomplete_batch"), "reads": (
                 "growth": ("rows", "batch_size", "payload")}
 ALL_LOAD_OPTIONS = tuple(dict.fromkeys(name for names in LOAD_OPTIONS.values() for name in names))
 MEASURE_SCOPES = ("batch", "query", "lot", "lag", "run")
+# Endurance (docs/reference-php-et-memoire.md § X1.4, points 1 et 4) : profils versionnés, répétitions appariées.
+PROFILES_PATH = pathlib.Path(__file__).resolve().parent / "profiles.json"
+ENDURANCE_REPORT_VERSION = 1
+ENDURANCE_RUNS = (2, 100)  # répétitions appariées admises ; 10 par défaut
+ENDURANCE_DEFAULT_RUNS = 10
+VERSION_TIMEOUT_S = 10.0
+VERSION_LINE = re.compile(r"(doctrust-load \S+) \((release|debug)\)")  # crates/load/src/main.rs, version()
+WARMUP_MAX = 100  # lots de préchauffage d'un worker, ou 10 % de ses demandes s'il en compte moins de 1 000
+# Unité d'une charge : celle dont le programme mesure chaque exemplaire (measure, portée).
+UNIT_SCOPES = {"writes": "batch", "growth": "batch", "reads": "query", "worker": "lot", "slow-consumer": "lot"}
+ACQUIRE_TIMEOUT_S = 5  # crates/load/src/harness.rs, ACQUIRE_TIMEOUT
+# Schéma et index que crates/load crée pour chaque scénario (writes.rs, reads.rs, worker.rs).
+WORKER_SCHEMA = ["CREATE TABLE slot (id BIGINT PRIMARY KEY, hits BIGINT NOT NULL)",
+                 "CREATE TABLE corpus (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"]
+LOAD_SCHEMAS = {
+    "writes": ["CREATE TABLE record (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"],
+    "growth": ["CREATE TABLE growth (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"],
+    "reads": ["CREATE TABLE root (id BIGINT PRIMARY KEY, label TEXT NOT NULL)",
+              "CREATE TABLE child (id BIGINT PRIMARY KEY, root_id BIGINT NOT NULL REFERENCES root (id), "
+              "label TEXT NOT NULL)",
+              "CREATE INDEX child_root ON child (root_id)"],
+    "worker": WORKER_SCHEMA,
+    "slow-consumer": WORKER_SCHEMA,
+}
+MEASURED_PROCESS = ("doctrust-load seul : client, doctrust-dbal, pilote et SQLite embarqué ; le serveur "
+                    "PostgreSQL n'est pas compté")
+# Réglages des pilotes de doctrust, repris par le témoin (crates/driver-sqlite/src/Driver/SQLite3/Driver.rs,
+# crates/driver-postgres/src/Driver/PgSQL/Driver.rs, crates/load/src/direct.rs) ; test_endurance les y retrouve.
+ENGINE_SETTINGS = {
+    "sqlite": {"journal_mode": "WAL", "foreign_keys": True, "busy_timeout_s": 5, "row_buffer": 32},
+    "postgres": {"application_name": "doctrust", "search_path": "schéma frais propre à chaque run"},
+}
+POOL_DOCTRUST = ("Pool de doctrust-dbal : sessions ouvertes à la demande, aucune à l'avance ; une session dont une "
+                 "opération a été abandonnée est remise en état avant le prochain emprunt, ou écartée")
+POOL_WITNESS = ("Pool de SQLx de même taille et même délai d'emprunt : connexions ouvertes à la demande "
+                "(connect_lazy_with, min_connections 0), sans test avant emprunt, ping au retour")
 # Worker durable (crates/load/src/worker.rs) : rythme des fautes, tranche lue, bornes.
 WORKER_VIOLATION_EVERY = 20
 WORKER_ABANDON_EVERY = 25
@@ -1657,15 +1708,17 @@ def load_measures(events: Iterable[dict], scenario: str) -> dict:
         elif scope == "query":
             step = event["step"]
             queries[READ_QUERIES[step] if step < len(READ_QUERIES) else str(step)] = elapsed
-
-    def summary(values: list[int]) -> dict | None:
-        return {"min": min(values), "median": statistics.median_low(values), "max": max(values)} if values else None
-
     if scenario == "reads":
         return {"run_us": run_us, "queries_us": queries}
     if scenario in WORKER_SCENARIOS:
-        return {"run_us": run_us, "lots": len(lots), "lot_us": summary(lots), "lag_us": summary(lags), "pool": pool}
-    return {"run_us": run_us, "batches": len(batch), "batch_us": summary(batch)}
+        return {"run_us": run_us, "lots": len(lots), "lot_us": summarize(lots), "lag_us": summarize(lags),
+                "pool": pool}
+    return {"run_us": run_us, "batches": len(batch), "batch_us": summarize(batch)}
+
+
+def summarize(values: list[int]) -> dict | None:
+    """Minimum, médiane basse (une valeur observée) et maximum ; rien sans valeur."""
+    return {"min": min(values), "median": statistics.median_low(values), "max": max(values)} if values else None
 
 
 def load(args: argparse.Namespace) -> int:
@@ -1864,6 +1917,20 @@ def witness_identity(reference: Iterable[dict], witness: Iterable[dict], secrets
             "first_diff": differences[0] if differences else None, "differences": differences}
 
 
+def pair_reason(reports: Mapping[str, dict], identity: dict) -> str | None:
+    """Pourquoi une paire doctrust/témoin n'est pas comparable : un run non conforme, ou des sorties
+    différentes (witness_identity) ; rien si elle l'est."""
+    failing = [f"{driver} {reports[driver]['status']}" for driver in LOAD_DRIVERS
+               if reports[driver]["status"] != "conforming"]
+    if failing:
+        return f"run non conforme : {', '.join(failing)}"
+    if not identity["identical"]:
+        first = identity["first_diff"]
+        return (f"sorties différentes : {identity['diverging']} écart(s), le premier au rang {first['index']} "
+                f"({first['phase']}, {first['event']}, {first['status']})")
+    return None
+
+
 def witness(args: argparse.Namespace) -> int:
     """Rejoue la charge sur doctrust puis sur le témoin SQLx, chacun dans <out>/<pilote> comme load, et ne
     déclare la paire comparable que si les deux runs sont conformes et leurs traces identiques, durées et
@@ -1886,16 +1953,7 @@ def witness(args: argparse.Namespace) -> int:
         return read_trace(trace) if trace.exists() else ()
 
     identity = witness_identity(events("doctrust"), events("sqlx"), environment_secrets(os.environ))
-    failing = [f"{driver} {reports[driver]['status']}" for driver in LOAD_DRIVERS
-               if reports[driver]["status"] != "conforming"]
-    if failing:
-        reason = f"run non conforme : {', '.join(failing)}"
-    elif not identity["identical"]:
-        first = identity["first_diff"]
-        reason = (f"sorties différentes : {identity['diverging']} écart(s), le premier au rang {first['index']} "
-                  f"({first['phase']}, {first['event']}, {first['status']})")
-    else:
-        reason = None
+    reason = pair_reason(reports, identity)
     status = "comparable" if reason is None else "not_comparable"
     report = {
         "schema_version": WITNESS_REPORT_VERSION,
@@ -1919,6 +1977,305 @@ def witness(args: argparse.Namespace) -> int:
     if EXIT_ENVIRONMENT in codes.values():
         return EXIT_ENVIRONMENT
     return EXIT_OK if status == "comparable" else EXIT_ABNORMAL
+
+
+class ProfileError(Exception):
+    """Fichier de profils illisible (code 3) ou profil invalide (code 2)."""
+
+    def __init__(self, message: str, code: int) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def profile_arguments(profile: dict) -> argparse.Namespace:
+    """Options de charge d'un profil, sous la forme que load reçoit de la ligne de commande."""
+    return argparse.Namespace(scenario=profile["scenario"],
+                              **{name: profile["parameters"].get(name) for name in ALL_LOAD_OPTIONS})
+
+
+def profile_problem(profile: Any) -> str | None:
+    """Ce qui empêche un profil de fixer une charge : sa forme, son scénario, ses options (celles de son seul
+    scénario, entières sauf mode) et leurs bornes, vérifiées comme load les vérifie."""
+    if not isinstance(profile, dict) or set(profile) != {"scenario", "parameters", "description"}:
+        return "attendu : scenario, parameters et description, sans autre clé"
+    scenario, parameters = profile["scenario"], profile["parameters"]
+    if not isinstance(scenario, str) or scenario not in LOAD_CASES:
+        return f"scénario inconnu : {scenario!r}"
+    if not isinstance(parameters, dict) or not isinstance(profile["description"], str):
+        return "parameters est une table et description un texte"
+    for name, value in parameters.items():
+        if name not in LOAD_OPTIONS[scenario]:
+            return f"{name} n'appartient pas au scénario {scenario}"
+        if name == "mode" and value not in READ_MODES:
+            return f"mode : {' ou '.join(READ_MODES)}, lu {value!r}"
+        if name != "mode" and not is_int(value):
+            return f"{name} : entier attendu, lu {value!r}"
+    return load_parameters_problem(profile_arguments(profile))
+
+
+def load_profiles(path: pathlib.Path) -> dict:
+    """Fichier de profils versionné (tools/bench/profiles.json) : {version, profiles: {nom: profil}}. Illisible,
+    ou sans version entière ni table de profils : ProfileError de code 3 ; un profil invalide, nommé : code 2.
+    Un profil fixe tous les paramètres de sa charge : aucune option ne le surcharge."""
+    try:
+        document = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:  # ValueError : UTF-8, JSON, entier de plus de 4 300 chiffres
+        raise ProfileError(f"fichier de profils illisible : {path} ({type(exc).__name__}: {exc})",
+                           EXIT_ENVIRONMENT) from exc
+    if (not isinstance(document, dict) or not is_int(document.get("version"))
+            or not isinstance(document.get("profiles"), dict)):
+        raise ProfileError(f"fichier de profils sans version entière ni table profiles : {path}", EXIT_ENVIRONMENT)
+    for name, profile in document["profiles"].items():
+        problem = profile_problem(profile)
+        if problem is not None:
+            raise ProfileError(f"profil {name} ({path}) : {problem}", EXIT_USAGE)
+    return document
+
+
+def program_build(argv: list[str], secrets: list[str]) -> dict:
+    """Version et profil du build, lus dans la ligne --version du programme de charge (crates/load/src/main.rs).
+    Un programme qui ne la rend pas lève LaunchError."""
+    try:
+        done = subprocess.run([*argv, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=VERSION_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LaunchError(f"{argv[0]} --version : {exc}") from exc
+    line = done.stdout.decode("utf-8", errors="replace").strip()
+    found = VERSION_LINE.fullmatch(line)
+    if done.returncode != 0 or found is None:
+        raise LaunchError(f"{argv[0]} --version doit rendre « doctrust-load <version> (release|debug) » : code "
+                          f"{done.returncode}, lu {bound(line, secrets) or 'rien'}")
+    return {"version": found.group(1), "profile": found.group(2)}
+
+
+def endurance_order(runs: int, seed: int) -> list[list[str]]:
+    """Ordre des variantes de chaque répétition : autant de répétitions commencées par chaque pilote, à une
+    près, dans un ordre tiré de la graine. Même graine, même ordre."""
+    orders = ([list(LOAD_DRIVERS) for _ in range(runs - runs // 2)]
+              + [list(reversed(LOAD_DRIVERS)) for _ in range(runs // 2)])
+    random.Random(seed).shuffle(orders)
+    return orders
+
+
+def warmup_count(scenario: str, parameters: Mapping[str, Any]) -> int:
+    """Lots de préchauffage d'un worker (§ X1.4, point 1) : 100, ou 10 % de ses demandes s'il en compte moins
+    de 1 000 ; aucun pour les autres scénarios."""
+    if scenario not in WORKER_SCENARIOS:
+        return 0
+    return min(WARMUP_MAX, max(1, parameters["requests"] // 10))
+
+
+def describe_transport(engine: str, secrets: list[str]) -> dict | None:
+    """Transport, sans secret : pour PostgreSQL, l'hôte, le port et le sslmode de ORM_TEST_POSTGRES_URL, jamais
+    son utilisateur ni son mot de passe. None si l'URL ne se découpe pas sans risque : un « / », « ? » ou « # »
+    non encodé avant le « @ » couperait l'autorité trop tôt, et l'hôte lu serait l'utilisateur ou un morceau du
+    mot de passe."""
+    if engine == "sqlite":
+        return {"kind": "sqlite", "location": "fichier du dossier temporaire privé de chaque run (SQLite embarqué)"}
+    raw = os.environ.get(DSN_ENV[0], "").strip()
+    try:
+        url = urlsplit(raw)
+        host, port = url.hostname, url.port or 5432
+        sslmode = dict(parse_qsl(url.query)).get("sslmode", "défaut du pilote")
+    except ValueError:
+        return None
+    authority = raw.split("://", 1)[1] if "://" in raw else ""
+    if not url.netloc or not authority.startswith(url.netloc) or "@" in authority[len(url.netloc):]:
+        return None
+    transport = {"kind": "postgres", "host": host, "port": port, "sslmode": sslmode}
+    return None if contains_secret(json.dumps(transport, ensure_ascii=False), secrets) else transport
+
+
+def run_entry(out: pathlib.Path, folder: pathlib.Path, case_id: str, report: dict | None, code: int) -> dict:
+    """Un run d'une répétition : statut et code de son load, chemins de son rapport et de sa trace relatifs à
+    --out (None s'ils manquent)."""
+    trace = folder / "traces" / f"{case_id}.jsonl"
+    return {"status": report["status"] if report else None, "exit_code": code,
+            "report": (folder / "report.json").relative_to(out).as_posix() if report else None,
+            "trace": trace.relative_to(out).as_posix() if trace.exists() else None}
+
+
+def run_units(events: Iterable[dict], scenario: str, warmup: int) -> dict:
+    """Durées des unités d'un run (lots, paquets ou lectures), dans leur ordre : la première est le démarrage à
+    froid ; les warmup premières, le préchauffage ; les suivantes, le régime établi, sans la première. Les trois
+    lectures de reads (page, export, jointure) sont de nature différente : aucun régime à résumer."""
+    scope = UNIT_SCOPES[scenario]
+    values = [event["data"]["elapsed_us"] for event in events
+              if event["phase"] == "run" and event["event"] == "measure" and event["data"].get("scope") == scope]
+    cold = {"first_us": values[0]} if values else None
+    if scenario == "reads":
+        return {"unit": scope, "cold_start": cold, "warmup": None, "steady": None}
+    return {"unit": scope, "cold_start": cold, "warmup": summarize(values[:warmup]),
+            "steady": summarize(values[max(warmup, 1):])}
+
+
+def endurance_pair(out: pathlib.Path, index: int, order: list[str], reports: Mapping[str, dict],
+                   entries: Mapping[str, dict], scenario: str, warmup: int) -> dict:
+    """Une répétition : ses deux runs (run_entry), leur identité (witness_identity) et, si la paire est
+    comparable seulement, les durées de leurs unités."""
+
+    def events(driver: str) -> Iterable[dict]:
+        trace = entries[driver]["trace"]
+        return read_trace(out / trace) if trace is not None else ()
+
+    identity = witness_identity(events("doctrust"), events("sqlx"), environment_secrets(os.environ))
+    reason = pair_reason(reports, identity)
+    return {
+        "index": index,
+        "order": order,
+        "status": "comparable" if reason is None else "not_comparable",
+        "reason": reason,
+        "runs": {driver: entries[driver] for driver in LOAD_DRIVERS},
+        "identity": {name: identity[name] for name in ("identical", "diverging", "first_diff")},
+        "units": ({driver: run_units(events(driver), scenario, warmup) for driver in LOAD_DRIVERS}
+                  if reason is None else None),
+    }
+
+
+def series_break(report: dict | None, code: int, program_sha256: str | None) -> tuple[str | None, int]:
+    """Ce qui interrompt une série après un run, et le code rendu : un refus de load (2) ou un programme non
+    lançable (3), un run sans rapport, un programme sorti en 2 ou 3 (charge refusée, base ou URL perdue : la
+    suite ne vaudrait pas mieux), ou un binaire qui n'est plus celui du manifeste (reconstruit pendant la série).
+    (None, 0) si la série continue."""
+    if code in (EXIT_USAGE, EXIT_ENVIRONMENT):
+        return f"load rend {code}", code
+    if report is None:
+        return "aucun rapport", EXIT_ENVIRONMENT
+    program_code = (report.get("run") or {}).get("exit_code")
+    if program_code in (EXIT_USAGE, EXIT_ENVIRONMENT):
+        return f"le programme de charge sort en {program_code}", program_code
+    if report.get("environment", {}).get("program_sha256") != program_sha256:
+        return "le programme de charge n'est plus celui du manifeste (reconstruit pendant la série)", EXIT_ENVIRONMENT
+    return None, EXIT_OK
+
+
+def endurance(args: argparse.Namespace) -> int:
+    """Rejoue un profil versionné en --runs répétitions appariées, doctrust et témoin SQLx dans l'ordre tiré de
+    --seed, sur un build release (§ X1.4, points 1 et 4). Chaque run passe par load, dans runs/<ii>-<pilote>,
+    et garde ses bruts. Une paire n'est comparable que si ses deux runs sont conformes et leurs traces
+    identiques ; seule une paire comparable reporte les durées de ses unités. manifest.json consigne la série
+    avant le premier run ; report.json, ses paires."""
+    secrets = environment_secrets(os.environ)
+    if any(contains_secret(arg, secrets) for arg in [args.program, *args.program_arg]):
+        return fail("un DSN, mot de passe ou jeton ne passe jamais par l'argv : le fournir par "
+                    "l'environnement (ORM_TEST_POSTGRES_URL)", EXIT_USAGE)
+    low, high = ENDURANCE_RUNS
+    if not low <= args.runs <= high:
+        return fail(f"--runs : de {low} à {high} répétitions appariées, lu {args.runs}", EXIT_USAGE)
+    if not math.isfinite(args.timeout) or args.timeout <= 0 or args.max_line_bytes <= 0:
+        return fail("--timeout (fini) et --max-line-bytes sont strictement positifs", EXIT_USAGE)
+    out = pathlib.Path(args.out)
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        return fail(f"--out doit être absent ou vide : {out}", EXIT_USAGE)
+    try:
+        profiles = load_profiles(args.profiles)
+    except ProfileError as exc:
+        return fail(str(exc), exc.code)
+    if args.profile not in profiles["profiles"]:
+        return fail(f"profil inconnu : {args.profile} ({args.profiles} : "
+                    f"{', '.join(sorted(profiles['profiles']))})", EXIT_USAGE)
+    if args.engine == "postgres" and not os.environ.get(DSN_ENV[0], "").strip():
+        return fail(f"--engine postgres exige {DSN_ENV[0]} dans l'environnement "
+                    "(sh tools/db/postgres-test.sh env, passé par --env-file)", EXIT_ENVIRONMENT)
+    program = shutil.which(args.program)
+    if program is None:
+        return fail(f"programme de charge introuvable ou non exécutable : {args.program}", EXIT_ENVIRONMENT)
+    if not POSIX and pathlib.Path(program).suffix.lower() in (".bat", ".cmd"):
+        return fail("un script .bat ou .cmd passe par cmd.exe, qui réinterprète les arguments : "
+                    "lancer l'exécutable directement", EXIT_USAGE)
+    transport = describe_transport(args.engine, secrets)
+    if transport is None:
+        return fail(f"{DSN_ENV[0]} ne se décrit pas sans risque dans le manifeste : URL illisible, ou « / », « ? », "
+                    "« # » non encodés dans l'utilisateur ou le mot de passe (les écrire en %2F, %3F, %23)",
+                    EXIT_ENVIRONMENT)
+    try:
+        build = program_build([program, *args.program_arg], secrets)
+    except LaunchError as exc:
+        return fail(str(exc), EXIT_ENVIRONMENT)
+    if build["profile"] != "release":
+        return fail(f"les mesures exigent un build --release --locked : {args.program} est un build "
+                    f"{build['profile']} (cargo build --release --locked -p doctrust-load)", EXIT_ENVIRONMENT)
+
+    profile = profiles["profiles"][args.profile]
+    scenario, parameters = profile["scenario"], profile["parameters"]
+    warmup = warmup_count(scenario, parameters)
+    order = endurance_order(args.runs, args.seed)
+    environment = describe_environment(program)
+    canonical = json.dumps(profile, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    manifest = {
+        "schema_version": ENDURANCE_REPORT_VERSION,
+        "command": "endurance",
+        "event_format": FORMAT_VERSION,
+        "profile": {"name": args.profile, "file": str(args.profiles), "version": profiles["version"],
+                    "scenario": scenario, "parameters": parameters, "description": profile["description"],
+                    "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest()},
+        "engine": args.engine,
+        "build": {"program": [args.program, *args.program_arg], "sha256": environment["program_sha256"], **build},
+        "seed": args.seed,
+        "runs": args.runs,
+        "order": order,
+        "warmup": {"unit": UNIT_SCOPES[scenario], "count": warmup},
+        "schema": LOAD_SCHEMAS[scenario],
+        "transport": transport,
+        "settings": ENGINE_SETTINGS[args.engine],
+        "pool": {"size": parameters["concurrency"] if scenario in WORKER_SCENARIOS else 1,
+                 "acquire_timeout_s": ACQUIRE_TIMEOUT_S, "doctrust": POOL_DOCTRUST, "witness": POOL_WITNESS},
+        "process": MEASURED_PROCESS,
+        "environment": environment,
+        "timeout_s": args.timeout,
+        "max_line_bytes": args.max_line_bytes,
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    pairs: list[dict] = []
+    aborted, abort_code = None, EXIT_OK
+    case_id = LOAD_CASES[scenario]
+    for index, drivers in enumerate(order, start=1):
+        reports, entries = {}, {}
+        for driver in drivers:
+            folder = out / "runs" / f"{index:02d}-{driver}"
+            code = load(argparse.Namespace(**vars(profile_arguments(profile)), engine=args.engine, driver=driver,
+                                           out=str(folder), program=args.program, program_arg=args.program_arg,
+                                           timeout=args.timeout, max_line_bytes=args.max_line_bytes))
+            path = folder / "report.json"
+            report = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            entries[driver] = run_entry(out, folder, case_id, report, code)
+            aborted, abort_code = series_break(report, code, environment["program_sha256"])
+            if aborted is not None:
+                aborted = f"répétition {index}, {driver} : {aborted}"
+                break
+            reports[driver] = report
+        if aborted is not None:
+            # La paire interrompue garde ses runs déjà faits : leurs bruts restent dans runs/.
+            pairs.append({"index": index, "order": drivers, "status": "aborted", "reason": aborted,
+                          "runs": entries, "identity": None, "units": None})
+            break
+        pairs.append(endurance_pair(out, index, drivers, reports, entries, scenario, warmup))
+
+    comparable = sum(pair["status"] == "comparable" for pair in pairs)
+    status = "aborted" if aborted is not None else "complete" if comparable == args.runs else "incomplete"
+    report = {
+        "schema_version": ENDURANCE_REPORT_VERSION,
+        "command": "endurance",
+        "event_format": FORMAT_VERSION,
+        "profile": args.profile,
+        "engine": args.engine,
+        "seed": args.seed,
+        "runs": args.runs,
+        "manifest": "manifest.json",
+        "status": status,
+        "aborted": aborted,
+        "comparable_pairs": comparable,
+        "pairs": pairs,
+    }
+    report_path = out / "report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"{status:<10} endurance {args.profile} {args.engine} : {comparable}/{args.runs} paires comparables"
+          + (f" ; interrompue : {aborted}" if aborted else "") + f" ; rapport : {report_path}")
+    if aborted is not None:
+        return abort_code
+    return EXIT_OK if status == "complete" else EXIT_ABNORMAL
 
 
 def add_load_arguments(charge: argparse.ArgumentParser) -> None:
@@ -1986,6 +2343,25 @@ def build_parser() -> argparse.ArgumentParser:
                                                "déclare comparable que si leurs sorties sont identiques (X1.3)")
     add_load_arguments(pair)
     pair.set_defaults(handler=witness)
+    series = commands.add_parser("endurance", help="rejoue un profil versionné en répétitions appariées doctrust "
+                                                   "et témoin SQLx, sur un build release (X1.4)")
+    series.add_argument("--profile", required=True, help="nom du profil de charge (voir --profiles)")
+    series.add_argument("--engine", required=True, choices=ENGINES)
+    series.add_argument("--runs", type=int, default=ENDURANCE_DEFAULT_RUNS,
+                        help=f"répétitions appariées, de {ENDURANCE_RUNS[0]} à {ENDURANCE_RUNS[1]} "
+                             f"(défaut : {ENDURANCE_DEFAULT_RUNS})")
+    series.add_argument("--seed", type=int, default=1, help="graine de l'ordre des pilotes (défaut : 1)")
+    series.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
+    series.add_argument("--profiles", type=pathlib.Path, default=PROFILES_PATH,
+                        help="fichier de profils versionné (défaut : tools/bench/profiles.json)")
+    series.add_argument("--program", default=LOAD_RELEASE_PROGRAM,
+                        help=f"exécutable du programme de charge, build release (défaut : {LOAD_RELEASE_PROGRAM})")
+    series.add_argument("--program-arg", action="append", default=[],
+                        help="argument fixe placé avant le protocole (répétable ; --program-arg=-x)")
+    series.add_argument("--timeout", type=float, default=LOAD_TIMEOUT_S, help="délai de chaque run, en secondes")
+    series.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
+                        help="taille maximale d'une ligne d'événement")
+    series.set_defaults(handler=endurance)
     for name, message in UNAVAILABLE.items():
         commands.add_parser(name, help=message, add_help=False)
     return parser
