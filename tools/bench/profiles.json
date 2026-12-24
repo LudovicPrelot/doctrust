@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "profiles": {
+    "worker-long": {
+      "scenario": "worker",
+      "description": "Worker long à débit fixé : 30 000 lots à 500 par seconde, environ 60 s, soit dix fenêtres de 6 s (X1.4, points 2 et 3).",
+      "parameters": {"requests": 30000, "concurrency": 4, "rate": 500, "keys": 64, "corpus": 1000}
+    },
+    "slow-consumer": {
+      "scenario": "slow-consumer",
+      "description": "Consommateur lent : 2 000 lots à 100 par seconde, 500 µs d'attente par ligne lue (X1.3, allongé).",
+      "parameters": {"requests": 2000, "concurrency": 4, "rate": 100, "keys": 64, "corpus": 1000, "consumer_delay_us": 500}
+    },
+    "writes-100k": {
+      "scenario": "writes",
+      "description": "Écritures par paquets : 100 000 entrées par paquets de 500, le paquet 7 reçoit la faute injectée (X1.3, point 1).",
+      "parameters": {"rows": 100000, "batch_size": 500, "incomplete_batch": 7}
+    },
+    "reads-fanout-2": {
+      "scenario": "reads",
+      "description": "Lectures relationnelles en flux : 1 000 racines, 2 enfants chacune, export par paquets de 250 (X1.3, point 2).",
+      "parameters": {"roots": 1000, "fanout": 2, "chunk": 250, "mode": "stream"}
+    },
+    "reads-fanout-50": {
+      "scenario": "reads",
+      "description": "Lectures relationnelles en flux : 1 000 racines, 50 enfants chacune, export par paquets de 250 (X1.3, point 2).",
+      "parameters": {"roots": 1000, "fanout": 50, "chunk": 250, "mode": "stream"}
+    },
+    "growth-64k": {
+      "scenario": "growth",
+      "description": "Croissance : 1 000 entrées de 64 Kio par paquets de 100 (X1.3, point 3).",
+      "parameters": {"rows": 1000, "batch_size": 100, "payload": 65536}
+    },
+    "smoke": {
+      "scenario": "worker",
+      "description": "Essai court de la CI : 400 lots du worker à 500 par seconde (X1.4.e).",
+      "parameters": {"requests": 400, "concurrency": 4, "rate": 500, "keys": 64, "corpus": 1000}
+    }
+  }
+}

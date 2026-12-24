@@ -109,7 +109,7 @@ La couche ORM est rejouée à partir de R4.5. D'ici là, `--layer orm` rend 4 sa
 
 Livré par DOCT-24 (sous-tâches DOCT-111 à DOCT-115 et DOCT-117). L'usage, le format des événements, les règles de comparaison et les codes de sortie sont décrits dans `tools/bench/README.md`.
 
-- **Lanceur.** `tools/bench/run.py contract`, en Python standard (3.11 ou plus), lit au fil de l'eau le JSONL typé du programme sous test (format v1). Il classe chaque trace : complète, invalide, tronquée, trop longue, hors délai, tuée, en échec ou partielle. Il la compare ensuite aux attentes du cas et garde le premier écart utile, avec des extraits bornés et dont les secrets sont masqués. `endurance` et `compare` rendent 4 jusqu'à X1.4.
+- **Lanceur.** `tools/bench/run.py contract`, en Python standard (3.11 ou plus), lit au fil de l'eau le JSONL typé du programme sous test (format v1). Il classe chaque trace : complète, invalide, tronquée, trop longue, hors délai, tuée, en échec ou partielle. Il la compare ensuite aux attentes du cas et garde le premier écart utile, avec des extraits bornés et dont les secrets sont masqués. `compare` rend 4 jusqu'à X1.4.d.
 - **Programme sous test.** `doctrust-conformance` (`crates/conformance/`) exécute un cas DBAL sur une base fraîche, par l'API publique de `doctrust-dbal`. Sous PostgreSQL, le cas de coupure au `COMMIT` passe par l'injection de panne de R3.3. Sous SQLite, le lanceur l'ignore et en donne la raison.
 - **Rapport.** `report.json` donne :
   - le statut de chaque cas : conforme, divergent, anormal ou ignoré ;
@@ -191,8 +191,10 @@ Les reprises sont aussi inscrites dans les notes de R4.5, X1.4 et D5.2 de `docs/
 3. Enregistrer temps jusqu’à première ligne, p50, p95, débit, pic RSS, trames ou lots en vol, connexions prêtées, sessions gérées, annulations, erreurs et transactions. Pour l’endurance, comparer la médiane des points après nettoyage dans la première fenêtre stable à celle de la dernière fenêtre. Exclure les fenêtres de préchauffage indiquées dans le manifeste. Publier l’évolution sur au moins dix fenêtres régulières.
 4. Vérifier que la taille des résultats et l’état SQL attendu sont identiques avant de calculer des écarts. Conserver les résultats bruts de chaque répétition. Pour les ratios de pic RSS et de p95, produire une médiane des ratios appariés et un intervalle de confiance bootstrap à 95 % avec graine déclarée. Si les données sont insuffisantes pour conclure, relever l’incertitude et augmenter les répétitions ou la stabilité de la machine.
 
+Le profil nommé fixe tous les paramètres de la charge. Il est versionné dans `tools/bench/profiles.json`, et aucune option ne le surcharge (tools/bench/README.md § Endurance).
+
 ```sh
-python tools/bench/run.py endurance --profile worker-long --engine sqlite --rows 100000 --batch-size 500 --runs 10 --out artifacts/X1.4/sqlite
+python tools/bench/run.py endurance --profile worker-long --engine sqlite --runs 10 --out artifacts/X1.4/sqlite
 python tools/bench/run.py compare --baseline artifacts/X1.4/baseline --candidate artifacts/X1.4/sqlite --out artifacts/X1.5/sqlite
 ```
 

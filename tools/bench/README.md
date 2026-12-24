@@ -1,6 +1,6 @@
 # Lanceur de conformité
 
-`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). `witness` rejoue une charge sur doctrust et sur le témoin SQLx, et n'admet la comparaison que si leurs sorties sont identiques (§ Témoin pilote direct). Il n'utilise que la bibliothèque standard de Python.
+`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). `witness` rejoue une charge sur doctrust et sur le témoin SQLx, et n'admet la comparaison que si leurs sorties sont identiques (§ Témoin pilote direct). `endurance` rejoue un profil versionné en répétitions appariées sur un build release (§ Endurance). Le lanceur n'utilise que la bibliothèque standard de Python.
 
 ```sh
 cargo build --locked -p doctrust-conformance   # programme par défaut : target/debug/doctrust-conformance
@@ -25,7 +25,7 @@ sh tools/db/postgres-test.sh down
 
 Le programme sous test est `doctrust-conformance` (crate `crates/conformance/`, X1.2.b), pris par défaut à `target/debug/doctrust-conformance` ; `--program` en désigne un autre. Il crée une base fraîche par cas et exécute les opérations par l'API publique de `doctrust-dbal`. Son README décrit les événements qu'il émet, ses codes de sortie et ses écarts.
 
-`--layer orm` rend 4 sans rien écrire : aucun programme ne rejoue les cas ORM avant R4.5. `endurance` et `compare` sont réservées à X1.4 et rendent 4.
+`--layer orm` rend 4 sans rien écrire : aucun programme ne rejoue les cas ORM avant R4.5. `compare` est réservée à X1.4.d et rend 4.
 
 ## Protocole d'appel
 
@@ -225,7 +225,7 @@ Le premier écart porte :
 | 1 | au moins une trace anormale ou divergente hors écart connu, un écart connu non retrouvé, ou un rapport incomplet, dont un `--case` qui ne couvre pas tout le corpus du moteur |
 | 2 | usage invalide : argument, délai non fini, cas inconnu, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows |
 | 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL, fixtures absentes, illisibles ou mal rangées, cas sans `operations`, `requires` mal formé, `expect` sans la forme lue par le comparateur (voir § Trace et rapport), ou liste `--known-gaps` illisible, mal formée ou contraire au corpus (§ Écarts connus) |
-| 4 | commande ou couche non disponible : `--layer orm` (R4.5), `endurance` et `compare` (X1.4) |
+| 4 | commande ou couche non disponible : `--layer orm` (R4.5), `compare` (X1.4.d) |
 | 70 | erreur interne du lanceur, distincte d'une trace anormale |
 
 ## Écarts attendus sur le corpus
@@ -355,3 +355,60 @@ python -I tools/bench/run.py witness --engine sqlite --scenario worker --request
   - 1 : paire non comparable ;
   - 2, 3 : refus de `load` avant la charge, ou `--out` non vide ; 3 aussi si un run n'a pu être lancé (son rapport est alors `abnormal`) ;
   - 70 : erreur interne.
+
+## Endurance
+
+`endurance` rejoue un profil de charge versionné en répétitions appariées : doctrust et le témoin SQLx, sur un build release, sous un manifeste (docs/reference-php-et-memoire.md § X1.4, points 1 et 4).
+
+```sh
+docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctrust-cargo:/usr/local/cargo/registry \
+  -v "$PWD":/w -w /w rust:1.99.1-bookworm sh -c 'cargo build --release --locked -p doctrust-load && \
+  python3 -I tools/bench/run.py endurance --profile worker-long --engine sqlite --runs 10 \
+  --program /target/release/doctrust-load --out artifacts/X1.4/sqlite'
+```
+
+- **Options.** `--profile` et `--engine` sont obligatoires, avec `--out` (absent ou vide). `--runs` compte les répétitions appariées, de 2 à 100 (10 par défaut). `--seed` fixe l'ordre (1 par défaut). `--profiles` désigne le fichier de profils (`tools/bench/profiles.json` par défaut). `--program` vaut `target/release/doctrust-load` par défaut ; `--program-arg`, `--timeout` (par run) et `--max-line-bytes` sont ceux de `load`. Aucune option de charge (`--requests`, `--rows`…) n'est admise : le profil les fixe toutes.
+- **Profils.** `tools/bench/profiles.json` porte une `version` entière et une table `profiles`. Chaque profil a un `scenario`, ses `parameters` et une `description`. Ses paramètres sont ceux de son seul scénario, entiers (sauf `mode`), et vérifiés comme ceux de `load`. Un profil modifié incrémente `version`.
+
+  | Profil | Scénario | Charge |
+  | --- | --- | --- |
+  | `worker-long` | worker | 30 000 lots, 4 à la fois, 500 par seconde, 64 clés, corpus de 1 000 lignes : environ 60 s |
+  | `slow-consumer` | slow-consumer | 2 000 lots, 4 à la fois, 100 par seconde, 500 µs par ligne lue |
+  | `writes-100k` | writes | 100 000 entrées par paquets de 500, paquet 7 incomplet |
+  | `reads-fanout-2`, `reads-fanout-50` | reads | 1 000 racines de 2 ou 50 enfants, export par paquets de 250, en flux |
+  | `growth-64k` | growth | 1 000 entrées de 64 Kio par paquets de 100 |
+  | `smoke` | worker | 400 lots, 4 à la fois, 500 par seconde : l'essai court de la CI |
+
+- **Build release.** Avant tout run, le lanceur lit `<programme> [--program-arg…] --version` (`crates/load/README.md`). La ligne doit valoir `doctrust-load <version> (release)`. Un build `debug`, ou une ligne illisible, rend 3 sans rien lancer.
+- **Ordre.** ⌈n/2⌉ répétitions commencent par doctrust et ⌊n/2⌋ par le témoin. Leur suite est mélangée par `random.Random(--seed)` : même graine, même ordre.
+- **Répétitions.** Chaque run est un `load` complet, dans `runs/<ii>-<pilote>/`, avec son rapport, sa trace et son stderr. Une paire est `comparable` seulement si ses deux runs sont `conforming` et leurs traces identiques, au sens de `witness` (§ Témoin pilote direct). Sinon elle est `not_comparable` avec sa raison, et rien n'est calculé sur elle. Une série est interrompue (`aborted`) par un run refusé par `load` (code 2 ou 3) ou sans rapport, par un programme sorti en 2 ou 3 (charge refusée, base ou URL perdue : la suite ne vaudrait pas mieux), ou par un binaire dont l'empreinte n'est plus celle du manifeste (reconstruit pendant la série). La paire interrompue reste dans le rapport avec ses runs déjà faits.
+- **Unités, préchauffage et démarrage à froid.** L'unité est le lot (`worker`, `slow-consumer`), le paquet (`writes`, `growth`) ou la lecture (`reads`), relevée par les mesures de sa portée (`lot`, `batch`, `query`). Le préchauffage compte 100 lots, ou 10 % des demandes d'un worker qui en compte moins de 1 000, et au moins un lot ; aucun ailleurs. Pour chaque pilote d'une paire comparable :
+  - `cold_start.first_us` : la première unité ;
+  - `warmup` : min, médiane basse et max des unités de préchauffage, ou `null` ;
+  - `steady` : ceux des unités suivantes, la première exceptée, ou `null`. Les trois lectures de `reads` sont de nature différente : leur `steady` reste `null`.
+
+  Le préchauffage reste dans la trace et dans sa vérification.
+- **`manifest.json`**, écrit avant le premier run :
+  - `profile` : nom, fichier, `version`, scénario, paramètres, description, et `sha256` du profil sérialisé de façon canonique ;
+  - `engine`, `seed`, `runs` et `order`, l'ordre des pilotes de chaque répétition ;
+  - `build` : argv du programme, `sha256` du binaire, `version` et `profile` lus par `--version` ;
+  - `warmup` : unité et nombre ;
+  - `schema` : le DDL que crée le programme pour ce scénario ;
+  - `transport` : pour SQLite, un fichier du dossier temporaire privé de chaque run ; pour PostgreSQL, `host`, `port` et `sslmode` d'`ORM_TEST_POSTGRES_URL`, sans utilisateur ni mot de passe. Une URL qui ne se découpe pas sans risque rend 3 avant tout écrit : un « / », « ? » ou « # » non encodé dans l'utilisateur ou le mot de passe couperait l'autorité avant le « @ », et l'hôte lu serait l'utilisateur ;
+  - `settings` : les réglages des pilotes, repris par le témoin. Sous SQLite : journal WAL, clés étrangères actives, `busy_timeout` de 5 s, file de 32 lignes. Sous PostgreSQL : nom d'application et `search_path` du schéma frais de chaque run ;
+  - `pool` : taille (1, ou `concurrency` d'un worker), emprunt borné à 5 s, et ce que font les deux pools : sessions ouvertes à la demande, aucune à l'avance. La première connexion de chaque pilote tombe donc dans son démarrage à froid ;
+  - `process` : le processus mesuré, `doctrust-load` seul. Il contient le client, `doctrust-dbal`, le pilote et SQLite embarqué ; le serveur PostgreSQL n'est pas compté ;
+  - `environment`, `timeout_s`, `max_line_bytes`.
+- **`report.json`** (`schema_version: 1`) : `command: endurance`, `event_format`, `profile`, `engine`, `seed`, `runs`, `manifest`, puis :
+  - `status` : `complete` (toutes les paires comparables), `incomplete` ou `aborted`, et `aborted`, la répétition, le pilote et la cause de l'interruption ;
+  - `comparable_pairs` ;
+  - `pairs` : pour chaque répétition, `index`, `order`, `status`, `reason`, `runs` (par pilote, `status`, `exit_code` et les chemins de son `report` et de sa `trace`, relatifs à `--out`), `identity` (`identical`, `diverging`, `first_diff`) et `units`, ou `null` si la paire n'est pas comparable. La paire interrompue vaut `status: aborted`, avec `reason`, ses seuls runs faits, `identity` et `units` à `null` ; un chemin manquant vaut `null`.
+- **Bilan.** Les lignes des runs, puis une ligne : statut, profil, moteur, paires comparables, interruption s'il y a lieu, chemin du rapport.
+- **Codes.**
+  - 0 : toutes les paires sont comparables ;
+  - 1 : au moins une paire non comparable ;
+  - 2 : usage invalide : option inconnue, dont une option de charge, `--runs` hors de 2 à 100, `--timeout` non fini ou nul, `--max-line-bytes` nul, profil inconnu ou invalide, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ; ou un run refusé en usage, par `load` ou par le programme ;
+  - 3 : fichier de profils illisible, sans `version` entière ou sans table `profiles`, `ORM_TEST_POSTGRES_URL` absente ou qui ne se décrit pas sans risque sous PostgreSQL, programme introuvable, `--version` illisible, build debug ; ou une série interrompue par l'environnement : programme non lançable, run sans rapport, base ou URL perdue (programme sorti en 3), binaire reconstruit ;
+  - 70 : erreur interne.
+
+Le calcul des écarts de durée, de leurs intervalles et des ressources relève de X1.4.b à X1.4.d.

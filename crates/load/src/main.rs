@@ -7,7 +7,11 @@
 //! doctrust-load --engine <sqlite|postgres> --scenario worker --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n>
 //! doctrust-load --engine <sqlite|postgres> --scenario slow-consumer --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n> --consumer-delay-us <n>
 //! doctrust-load --engine <sqlite|postgres> --scenario growth --rows <n> --batch-size <n> --payload <octets>
+//! doctrust-load --version
 //! ```
+//!
+//! `--version`, seul, affiche `doctrust-load <version> (<release|debug>)` : `run.py endurance`
+//! (X1.4) ne mesure qu'un build release.
 //!
 //! `--driver sqlx` (défaut `doctrust`) exécute la section mesurée directement par SQLx :
 //! c'est le témoin de coût ([`direct`]), mêmes instructions, mêmes paramètres et mêmes
@@ -46,7 +50,8 @@ const USAGE: &str = "usage : doctrust-load --engine <sqlite|postgres> [--driver 
                      | --scenario worker --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n> \
                      | --scenario slow-consumer --requests <n> --concurrency <n> --rate <n> --keys <n> \
                      --corpus <n> --consumer-delay-us <n> \
-                     | --scenario growth --rows <n> --batch-size <n> --payload <octets>)";
+                     | --scenario growth --rows <n> --batch-size <n> --payload <octets>)\n\
+                     ou : doctrust-load --version";
 
 /// Raison d'un arrêt, et code de sortie du programme.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,8 +279,30 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
     })
 }
 
+/// Ligne de `--version` : version du paquet et profil du build, d'après les assertions de
+/// debug. `run.py endurance` la lit et refuse de mesurer un build debug
+/// (docs/reference-php-et-memoire.md § X1.4, point 1).
+fn version() -> String {
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    format!("doctrust-load {} ({profile})", env!("CARGO_PKG_VERSION"))
+}
+
+/// `--version` n'est reconnu que seul : avec une charge, c'est un argument inconnu.
+fn asks_version(args: &[OsString]) -> bool {
+    matches!(args, [only] if only == "--version")
+}
+
 fn main() {
-    let outcome = parse_args(std::env::args_os().skip(1)).and_then(|args| {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if asks_version(&args) {
+        println!("{}", version());
+        return;
+    }
+    let outcome = parse_args(args).and_then(|args| {
         let out = std::io::stdout().lock();
         match args.scenario {
             Scenario::Writes(writes) => harness::run(args.engine, args.driver, &writes, out),
@@ -315,6 +342,20 @@ mod tests {
         "--corpus",
         "1000",
     ];
+
+    #[test]
+    fn only_a_lone_version_flag_asks_for_the_version() {
+        let list = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(asks_version(&list(&["--version"])));
+        assert!(!asks_version(&list(&[])));
+        assert!(!asks_version(&list(&["--version", "--engine"])));
+        assert!(!asks_version(&list(&["--engine", "sqlite", "--version"])));
+        // Avec une charge, --version reste un argument inconnu de parse_args.
+        assert!(matches!(
+            args(&["--engine", "sqlite", "--version", "x"]),
+            Err(Failure::Usage(reason)) if reason.starts_with("argument inconnu : --version")
+        ));
+    }
 
     #[test]
     fn the_arguments_are_read() {
