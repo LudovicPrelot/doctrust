@@ -474,9 +474,15 @@ class EnduranceTest(unittest.TestCase):
         for source in (sqlite, direct):
             self.assertIn(".journal_mode(SqliteJournalMode::Wal)", source)
             self.assertIn(".foreign_keys(true)", source)
-            self.assertIn(".busy_timeout(DEFAULT_BUSY_TIMEOUT)", source)
+        # Attente d'un écrivain concurrent : celle du programme de charge, pour ses deux pilotes, et non le
+        # défaut du pilote SQLite (5 s), qu'un fsync bloqué pendant un COMMIT épuise.
+        harness = (crates / "load/src/harness.rs").read_text(encoding="utf-8")
+        fresh = (crates / "load/src/fresh.rs").read_text(encoding="utf-8")
         busy, rows = settings["sqlite"]["busy_timeout_s"], settings["sqlite"]["row_buffer"]
-        self.assertIn(f"DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs({busy});", sqlite)
+        self.assertEqual(busy, 60)
+        self.assertIn(f"pub const BUSY_TIMEOUT: Duration = Duration::from_secs({busy});", harness)
+        self.assertIn("SqliteDriver::file(&self.path).with_busy_timeout(BUSY_TIMEOUT)", fresh)
+        self.assertIn(".busy_timeout(BUSY_TIMEOUT)", direct)
         self.assertIn(f"DEFAULT_ROW_BUFFER: usize = {rows};", sqlite)
         self.assertIn(".row_buffer_size(DEFAULT_ROW_BUFFER)", direct)
         self.assertIn(f'APPLICATION_NAME: &str = "{settings["postgres"]["application_name"]}";', postgres)

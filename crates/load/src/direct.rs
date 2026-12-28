@@ -3,7 +3,8 @@
 //! application.
 //!
 //! - **Réglages.** Ceux des pilotes de doctrust : sous SQLite, fichier en WAL, clés
-//!   étrangères actives, `busy_timeout` et file de lignes du pilote SQLite de doctrust ;
+//!   étrangères actives et file de lignes du pilote SQLite de doctrust, avec l'attente d'un
+//!   écrivain concurrent que la charge fixe pour ses deux pilotes (`harness::BUSY_TIMEOUT`) ;
 //!   sous PostgreSQL, DSN de `ORM_TEST_POSTGRES_URL`, nom d'application et `search_path` du
 //!   schéma frais. Ni SQL ni requête lente dans les journaux de SQLx.
 //! - **Pool.** Le `Pool` de SQLx, de la taille du pool de doctrust, même délai d'emprunt,
@@ -16,13 +17,13 @@
 //!   d'un flux, exécution comprise). Jamais de DSN ni de valeur dans un message.
 
 use crate::access::{Access, Cell, Held, Hold, PoolState, Rows, Session, Transaction};
-use crate::harness::ACQUIRE_TIMEOUT;
+use crate::harness::{ACQUIRE_TIMEOUT, BUSY_TIMEOUT};
 use crate::reads::Stop;
 use doctrust_dbal::{CommitOutcome, DbError, DbErrorKind, Operation, Value};
 use doctrust_driver_postgres::error as postgres;
 use doctrust_driver_postgres::Driver::PgSQL::Driver::APPLICATION_NAME;
 use doctrust_driver_sqlite::error as sqlite;
-use doctrust_driver_sqlite::Driver::SQLite3::Driver::{DEFAULT_BUSY_TIMEOUT, DEFAULT_ROW_BUFFER};
+use doctrust_driver_sqlite::Driver::SQLite3::Driver::DEFAULT_ROW_BUFFER;
 use futures_core::stream::BoxStream;
 use sqlx::pool::{PoolConnection, PoolOptions};
 use sqlx::postgres::{PgConnectOptions, PgRow, Postgres};
@@ -72,7 +73,7 @@ impl Direct {
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true)
-            .busy_timeout(DEFAULT_BUSY_TIMEOUT)
+            .busy_timeout(BUSY_TIMEOUT)
             .row_buffer_size(DEFAULT_ROW_BUFFER)
             .disable_statement_logging();
         let opened = Arc::new(AtomicUsize::new(0));

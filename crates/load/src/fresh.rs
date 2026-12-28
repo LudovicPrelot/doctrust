@@ -13,6 +13,7 @@
 //! de bibliothèque.
 
 use crate::direct::Direct;
+use crate::harness::BUSY_TIMEOUT;
 use doctrust_dbal::pool::{Connector, Timer};
 use doctrust_dbal::Driver::Connection::Connection as _;
 use doctrust_dbal::Query::Query;
@@ -150,7 +151,8 @@ impl Fresh for SqliteFile {
     type Timer = doctrust_driver_sqlite::TokioTimer;
 
     fn driver(&self) -> Result<SqliteDriver, DbError> {
-        Ok(SqliteDriver::file(&self.path))
+        // L'attente d'un écrivain concurrent de la charge, pas le défaut du pilote.
+        Ok(SqliteDriver::file(&self.path).with_busy_timeout(BUSY_TIMEOUT))
     }
 
     fn timer(&self) -> Self::Timer {
@@ -285,6 +287,11 @@ impl Drop for PostgresSchema {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::{Access, Cell, Dbal, Rows, Session};
+    use crate::harness::ACQUIRE_TIMEOUT;
+    use doctrust_dbal::pool::Pool;
+    use doctrust_driver_sqlite::Driver::SQLite3::Driver::DEFAULT_BUSY_TIMEOUT;
+    use std::num::NonZeroUsize;
 
     #[test]
     fn engines_are_named_and_mapped_to_their_platform() {
@@ -310,5 +317,63 @@ mod tests {
         assert!(path.exists());
         fresh.remove(&rt).expect("suppression");
         assert!(!path.exists() && !journal.exists());
+    }
+
+    /// Attente d'un écrivain concurrent d'une session de `access`, lue au moteur
+    /// (`PRAGMA busy_timeout`, en millisecondes) : les valeurs de chaque ligne.
+    async fn busy_timeout_ms<A: Access>(access: &A) -> Vec<Option<i64>> {
+        let mut lease = access.acquire().await.expect("emprunt");
+        let mut rows = lease
+            .query("PRAGMA busy_timeout", Vec::new())
+            .await
+            .expect("PRAGMA busy_timeout");
+        let mut values = Vec::new();
+        while let Some(value) = rows
+            .next(|cells| match cells {
+                [Cell::Int(ms)] => Some(*ms),
+                _ => None,
+            })
+            .await
+            .expect("ligne")
+        {
+            values.push(value);
+        }
+        values
+    }
+
+    #[test]
+    fn both_drivers_wait_for_a_concurrent_writer_as_long_as_the_load_allows() {
+        // Un COMMIT dont le fsync se bloque tient le verrou d'écriture : les sessions de la
+        // charge l'attendent plus longtemps que le défaut du pilote, sous doctrust comme
+        // sous le témoin.
+        let expected = i64::try_from(BUSY_TIMEOUT.as_millis()).expect("millisecondes");
+        let default = i64::try_from(DEFAULT_BUSY_TIMEOUT.as_millis()).expect("millisecondes");
+        assert!(
+            expected > default,
+            "{expected} ms, défaut du pilote {default} ms"
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio");
+        let mut fresh = SqliteFile::create().expect("fichier");
+        let pool = Pool::new(
+            fresh.driver().expect("pilote"),
+            fresh.timer(),
+            NonZeroUsize::MIN,
+            ACQUIRE_TIMEOUT,
+        );
+        let doctrust = rt.block_on(busy_timeout_ms(&Dbal::new(
+            &pool,
+            Platform::Sqlite,
+            SqliteFile::opened,
+        )));
+        drop(pool);
+        let direct = fresh.direct(&rt, 1).expect("témoin");
+        let sqlx = rt.block_on(busy_timeout_ms(&direct));
+        rt.block_on(direct.close());
+        fresh.remove(&rt).expect("suppression");
+        assert_eq!(doctrust, [Some(expected)], "doctrust");
+        assert_eq!(sqlx, [Some(expected)], "témoin SQLx");
     }
 }

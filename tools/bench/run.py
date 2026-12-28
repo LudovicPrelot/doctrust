@@ -1588,8 +1588,10 @@ LOAD_SCHEMAS = {
 }
 # Réglages des pilotes de doctrust, repris par le témoin (crates/driver-sqlite/src/Driver/SQLite3/Driver.rs,
 # crates/driver-postgres/src/Driver/PgSQL/Driver.rs, crates/load/src/direct.rs) ; test_endurance les y retrouve.
+# busy_timeout_s est l'attente que la charge fixe pour ses deux pilotes (crates/load/src/harness.rs, BUSY_TIMEOUT),
+# plus longue que le défaut du pilote (5 s) : un fsync bloqué pendant un COMMIT n'arrête pas la charge.
 ENGINE_SETTINGS = {
-    "sqlite": {"journal_mode": "WAL", "foreign_keys": True, "busy_timeout_s": 5, "row_buffer": 32},
+    "sqlite": {"journal_mode": "WAL", "foreign_keys": True, "busy_timeout_s": 60, "row_buffer": 32},
     "postgres": {"application_name": "doctrust", "search_path": "schéma frais propre à chaque run"},
 }
 POOL_DOCTRUST = ("Pool de doctrust-dbal : sessions ouvertes à la demande, aucune à l'avance ; une session dont une "

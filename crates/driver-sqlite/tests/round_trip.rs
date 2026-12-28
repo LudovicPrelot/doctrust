@@ -321,6 +321,30 @@ fn pool_with_short_wait(db: &TempDb) -> Pool<Driver, TokioTimer> {
     )
 }
 
+/// Par défaut, un écrivain attend 5 s un écrivain concurrent (docs/moteur-rust.md § R3),
+/// en mémoire comme sur fichier ; `with_busy_timeout` remplace ce délai. Valeur relue
+/// par `PRAGMA busy_timeout`, en millisecondes.
+#[tokio::test]
+async fn the_wait_for_a_concurrent_writer_is_five_seconds_by_default() {
+    let db = TempDb::new();
+    for (driver, expected) in [
+        (Driver::memory(), 5_000),
+        (Driver::file(&db.0), 5_000),
+        (
+            Driver::file(&db.0).with_busy_timeout(Duration::from_secs(3)),
+            3_000,
+        ),
+    ] {
+        let pool = pool(driver, 1);
+        let mut lease = pool.acquire().await.expect("acquire");
+        let pragma = Query::new(P, "PRAGMA busy_timeout")
+            .expecting(Arc::from([Column::new("timeout", ValueType::Integer)]));
+        let rows = lease.query(pragma).await.expect("pragma");
+        let rows = rows.fetchAllNumeric(1).await.expect("lecture");
+        assert_eq!(rows[0].values(), [Value::Integer(expected)]);
+    }
+}
+
 /// Un doublon de clé primaire : erreur de contrainte, code moteur, aucun secret.
 #[tokio::test]
 async fn a_duplicate_key_is_a_redacted_constraint_violation() {
