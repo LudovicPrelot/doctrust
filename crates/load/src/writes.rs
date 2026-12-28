@@ -193,6 +193,8 @@ impl Writes {
             ));
             let elapsed = begun.elapsed();
             total += elapsed;
+            // Hors de la durée mesurée : le paquet est fini, et son bail aussi.
+            let sample = emitter.sample(0, access.leased());
             match outcome {
                 Ok(affected) => {
                     emitter.emit(
@@ -223,6 +225,7 @@ impl Writes {
                 "measure",
                 json!({"scope": "batch", "elapsed_us": micros(elapsed)}),
             )?;
+            emitter.emit_sample(step, sample)?;
             if stop.is_some() {
                 break;
             }

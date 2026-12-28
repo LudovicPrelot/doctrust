@@ -294,3 +294,34 @@ fn the_sqlx_witness_replays_every_load_with_the_same_trace() {
         }
     }
 }
+
+#[test]
+#[cfg_attr(
+    not(feature = "test-postgres"),
+    ignore = "serveur PostgreSQL : feature test-postgres et ORM_TEST_POSTGRES_URL"
+)]
+fn observing_the_worker_leaves_the_server_out() {
+    let Some(url) = server() else {
+        return;
+    };
+    let args = observed(&WORKER.args(ENGINE));
+    let run = load_ok(ENGINE, &args, WORKER_CASE, &[]);
+    left_nothing(&url, &run);
+    WORKER.check(&without_observation(&run.events), DUPLICATE);
+    let sqlx = load_ok(ENGINE, &witness(&args), WORKER_CASE, &[]);
+    left_nothing(&url, &sqlx);
+    for run in [&run, &sqlx] {
+        // Le serveur n'est pas dans le processus mesuré : `embedded` vaut false.
+        let samples = check_observation(run, ENGINE, "lag");
+        assert_eq!(samples.len() as u64, WORKER.requests);
+        // Sous les deux pilotes, un lot tient au plus un bail, et celui qui vient de finir
+        // a rendu le sien.
+        let count = |sample: &serde_json::Value, name: &str| sample[name].as_u64().expect(name);
+        assert!(
+            samples
+                .iter()
+                .all(|s| count(s, "leased") <= count(s, "in_flight")),
+            "{samples:?}"
+        );
+    }
+}

@@ -42,6 +42,14 @@ impl Engine {
         }
     }
 
+    /// Nom du moteur, celui de `--engine`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Sqlite => "sqlite",
+            Engine::Postgres => "postgres",
+        }
+    }
+
     pub fn platform(self) -> Platform {
         match self {
             Engine::Sqlite => Platform::Sqlite,
@@ -285,6 +293,9 @@ mod tests {
         assert_eq!(Engine::parse("mysql"), None);
         assert_eq!(Engine::Sqlite.platform(), Platform::Sqlite);
         assert_eq!(Engine::Postgres.platform(), Platform::Postgres);
+        for engine in [Engine::Sqlite, Engine::Postgres] {
+            assert_eq!(Engine::parse(engine.name()), Some(engine));
+        }
     }
 
     #[test]

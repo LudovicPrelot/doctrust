@@ -35,10 +35,17 @@
 //! l'étape `--requests` : `measure` (`scope: run`, durée de la section mesurée), `pool`
 //! (`size`, `open`, `idle`, `peak` : lots simultanés au plus, `opened` : sessions
 //! ouvertes par le pilote) puis `db_state`.
+//!
+//! Sous `--observe`, l'échantillon d'un lot est pris à sa fin, dans `drive`, avec les lots
+//! encore en vol et les baux en cours à cet instant ; il est gardé, sans allocation, puis
+//! émis avec le lot, après sa `measure` de retard. Le relevé n'entre pas dans la durée du
+//! lot échantillonné. Pris dans la boucle qui interroge les lots, il retarde un peu
+//! celle-ci : il entre dans `lag`, dans `run` et, de quelques microsecondes, dans la durée
+//! des autres lots en vol. Les deux pilotes le paient de la même façon.
 
 use crate::access::{Access, Cell, Dbal, Driver, PoolState, Rows, Session, Transaction};
 use crate::entries::{fnv1a, FNV_OFFSET};
-use crate::events::{Emitter, Phase};
+use crate::events::{Emitter, Observer, Phase, Sample};
 use crate::fresh::Fresh;
 use crate::harness::{micros, setup_failure, with_direct, Load, ACQUIRE_TIMEOUT};
 use crate::observe;
@@ -197,6 +204,8 @@ struct Outcome {
     elapsed: Duration,
     /// Retard du départ sur l'instant prévu (`Worker::offset`) : attente d'une place.
     lag: Duration,
+    /// Échantillon pris à la fin du lot, sous observation.
+    sample: Sample,
 }
 
 /// Lots en vol : indice et futur.
@@ -473,9 +482,9 @@ impl Worker {
     ) -> Result<(), Failure> {
         let sql = Sql::new(platform);
         let begun = Instant::now();
-        let (outcomes, peak) = rt.block_on(drive(self, access, &sql));
+        let (outcomes, peak) = rt.block_on(drive(self, access, &sql, emitter.observer()));
         let elapsed = begun.elapsed();
-        for (index, outcome) in (0..).zip(&outcomes) {
+        for (index, mut outcome) in (0..).zip(outcomes) {
             let step = Phase::Run(index);
             for error in &outcome.errors {
                 emitter.emit(step, "error", observe::error_data(platform, error))?;
@@ -491,7 +500,8 @@ impl Worker {
                 "measure",
                 json!({"scope": "lag", "elapsed_us": micros(outcome.lag)}),
             )?;
-            if let Some(reason) = self.verdict(index + 1, outcome) {
+            emitter.emit_sample(step, outcome.sample.take())?;
+            if let Some(reason) = self.verdict(index + 1, &outcome) {
                 return Err(Failure::Stopped(reason));
             }
         }
@@ -552,8 +562,14 @@ async fn setup<C: Connector, T: Timer>(
 
 /// Lance les lots à leur instant (`Worker::offset`), au plus `concurrency` en même
 /// temps, et rend leurs fins dans l'ordre des lots avec le nombre de lots simultanés au
-/// plus. Un lot en retard part dès qu'une place se libère.
-async fn drive<A: Access>(worker: &Worker, access: &A, sql: &Sql) -> (Vec<Outcome>, usize) {
+/// plus. Un lot en retard part dès qu'une place se libère. Sous `observer`, chaque lot
+/// est échantillonné à sa fin, avec les lots encore en vol et les sessions prêtées.
+async fn drive<A: Access>(
+    worker: &Worker,
+    access: &A,
+    sql: &Sql,
+    observer: Option<Observer>,
+) -> (Vec<Outcome>, usize) {
     let total = usize::try_from(worker.requests).expect("au plus 10^6 lots");
     let width = worker.concurrency.get();
     let mut outcomes: Vec<Option<Outcome>> = (0..total).map(|_| None).collect();
@@ -574,8 +590,9 @@ async fn drive<A: Access>(worker: &Worker, access: &A, sql: &Sql) -> (Vec<Outcom
         }
         let mut index = 0;
         while index < in_flight.len() {
-            if let Poll::Ready(outcome) = in_flight[index].1.as_mut().poll(context) {
+            if let Poll::Ready(mut outcome) = in_flight[index].1.as_mut().poll(context) {
                 let (lot, _) = in_flight.swap_remove(index);
+                outcome.sample = observer.map(|o| o.sample(in_flight.len(), access.leased()));
                 outcomes[lot] = Some(outcome);
                 progressed = true;
             } else {
@@ -647,6 +664,7 @@ async fn run_lot<A: Access>(
         problem,
         elapsed: begun.elapsed(),
         lag,
+        sample: None,
     }
 }
 
@@ -899,6 +917,7 @@ mod tests {
             problem: None,
             elapsed: Duration::ZERO,
             lag: Duration::ZERO,
+            sample: None,
         };
         let refused = || DbError::new(Operation::Execute, DbErrorKind::ConstraintViolation);
         assert_eq!(worker.verdict(1, &outcome(1, vec![])), None);
@@ -981,6 +1000,10 @@ mod tests {
         }
 
         async fn state(&self) -> PoolState {
+            unreachable!("la lecture ne consulte pas le pool")
+        }
+
+        fn leased(&self) -> usize {
             unreachable!("la lecture ne consulte pas le pool")
         }
     }

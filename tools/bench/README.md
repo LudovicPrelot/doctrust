@@ -1,6 +1,6 @@
 # Lanceur de conformité
 
-`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). `witness` rejoue une charge sur doctrust et sur le témoin SQLx, et n'admet la comparaison que si leurs sorties sont identiques (§ Témoin pilote direct). `endurance` rejoue un profil versionné en répétitions appariées sur un build release (§ Endurance). Le lanceur n'utilise que la bibliothèque standard de Python.
+`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). `witness` rejoue une charge sur doctrust et sur le témoin SQLx, et n'admet la comparaison que si leurs sorties sont identiques (§ Témoin pilote direct). `endurance` rejoue un profil versionné en répétitions appariées sur un build release (§ Endurance), en observant la mémoire de chaque run (§ Observation mémoire). Le lanceur n'utilise que la bibliothèque standard de Python.
 
 ```sh
 cargo build --locked -p doctrust-conformance   # programme par défaut : target/debug/doctrust-conformance
@@ -289,7 +289,7 @@ Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
   - `pool` : `{"size", "open", "idle", "peak", "opened": <entiers ≥ 0>}`, ni autre champ ;
   - `read` : `{"query": "page" | "export" | "join", "mode": "stream" | "buffered", "sql": [<textes non vides>], "round_trips", "rows", "bytes": <entiers ≥ 0>, "digest": "fnv1a64:<16 hex>"}`, ni autre champ. Le SQL ne porte que des marqueurs : une apostrophe ou un chiffre hors marqueur `$n` rend la trace invalide, et le message ne recopie pas le SQL.
 
-  Le README du programme décrit les événements de chaque étape et la source des compteurs.
+  Sous `--observe` seulement, deux types de plus : `engine` et `sample` (§ Observation mémoire). Sans `--observe`, ce sont des types inconnus, et la trace est invalide. Le README du programme décrit les événements de chaque étape et la source des compteurs.
 - **Attente.** Le lanceur la calcule lui-même, sans le programme.
   - `writes` :
     - pour chaque paquet, `result` : `{"affected": <taille>, "commit_outcome": "committed"}`, ou `{"commit_outcome": "rolled_back"}` pour le paquet incomplet ;
@@ -311,21 +311,54 @@ Sous PostgreSQL, l'URL passe par `--env-file`, comme pour `contract`.
 
   Tout autre est inattendu, relevé une fois par étape et par type sous `/setup/<type>`, `/batches/<i>/<type>`, `/state/<type>`, `/queries/<lecture>/<type>`, `/lots/<i>/<type>`, `/run/<type>` ou `/cleanup/<type>`, comme toute étape au-delà de l'étape finale (`/steps/<n>`). Les écarts suivent l'ordre de la trace : le premier est celui du `setup` s'il y en a un, ceux du `cleanup` viennent en dernier. Les mesures ne sont pas jugées.
 - **Sorties dans `--out`** (absent ou vide) : `traces/load.<scénario>.jsonl`, `stderr/load.<scénario>.log` et `report.json` (`schema_version: 1`), qui contient :
-  - `command: load`, `engine`, `scenario`, `driver` (`doctrust` par défaut, ou `sqlx`), `parameters` (les options du scénario, sous leur nom à tiret bas : `incomplete_batch` vaut `null` s'il est absent, `mode` vaut `stream` par défaut), `program`, `environment` (comme `contract`) ;
+  - `command: load`, `engine`, `scenario`, `driver` (`doctrust` par défaut, ou `sqlx`), `observe` (`--observe` donné ou non), `parameters` (les options du scénario, sous leur nom à tiret bas : `incomplete_batch` vaut `null` s'il est absent, `mode` vaut `stream` par défaut), `program`, `environment` (comme `contract`) ;
   - `diagnostic` : `true` pour `reads` en mode `buffered`, témoin diagnostique à résultats complets en mémoire, `false` sinon ;
   - `expected_state` (tous les scénarios sauf `reads`) ou `expected_reads` (`reads`) ; pour `worker` et `slow-consumer`, `expected_faults` : `violations`, `abandons` et `recovered` attendus ;
-  - `status` : `conforming`, `divergent` si la trace est complète, `abnormal` sinon ;
-  - `run` : `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem` ;
-  - `comparison` : `verdict`, `checked`, `diverging`, `first_diff`, `differences` (20 au plus) et `observed_state` (l'état final unique de la trace, `null` pour `reads`) ;
+  - `status` : `conforming`, `divergent` si la trace est complète, `abnormal` sinon, ou si l'observation a un problème ;
+  - `run` : `trace`, `events`, `exit_code` ou `signal`, `timed_out`, `duration_ms`, `stderr_bytes`, `problem`, et, sous `--observe` seulement, `memory`, la série du lanceur (§ Observation mémoire) ;
+  - `comparison` : `verdict`, `checked`, `diverging`, `first_diff`, `differences` (20 au plus) et `observed_state` (l'état final unique de la trace, `null` pour `reads`). Elle ne voit ni `engine` ni `sample` ;
+  - `observation` : `null` sans `--observe`, sinon `pid` et `engine` annoncés par le programme, `samples` (nombre d'échantillons) et `problem` (`null`, ou le premier problème, suivi du nombre des autres) ;
   - `measures` : `run_us`, puis `batches` et `batch_us` (`min`, `median` basse, `max`) pour `writes` et `growth`, `queries_us` (durée par lecture) pour `reads`, ou `lots`, `lot_us` et `lag_us` (même résumé des durées et des retards des lots) et `pool` (dernier état observé) pour `worker` et `slow-consumer` ;
   - `leftover` : `null`, ou la base que la charge a pu laisser : `schema` et `drop` (voir « Base laissée »), `directory` si le dossier temporaire résiste à la suppression.
-- **Bilan.** Une ligne sur stdout : statut, charge, moteur, nombre d'événements, puis, s'il y a lieu, « témoin sqlx », « témoin diagnostique », l'état de la trace et sa raison, et le premier écart.
+- **Bilan.** Une ligne sur stdout : statut, charge, moteur, nombre d'événements, puis, s'il y a lieu, « témoin sqlx », « témoin diagnostique », l'état de la trace et sa raison, le problème d'observation et le premier écart.
 - **Codes.**
-  - 0 : trace complète et conforme ;
-  - 1 : trace anormale ou divergente ;
+  - 0 : trace complète et conforme, et, sous `--observe`, observation sans problème ;
+  - 1 : trace anormale ou divergente, ou observation en défaut ;
   - 2 : usage invalide : option d'un autre scénario ou option requise absente, pilote inconnu ; `--rows` hors de 1 à 2⁶³−1 (identifiants `BIGINT`), `--batch-size` hors de 1 à 2⁶⁴−1, `--incomplete-batch` hors des paquets, `--payload` hors de 1 à 2²⁰ ; `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `--requests` ou `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶ ; `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ;
-  - 3 : programme introuvable ou non lançable, ou `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL ;
+  - 3 : programme introuvable ou non lançable, `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL, ou `--observe` sur un système autre que Linux et Windows (refus avant tout écrit) ;
   - 70 : erreur interne.
+
+## Observation mémoire
+
+`load --observe` et `witness --observe` suivent la mémoire du programme de charge pendant la charge (docs/reference-php-et-memoire.md § X1.4, point 2). La mémoire est relevée deux fois, de deux points de vue qui se contrôlent l'un l'autre.
+
+```sh
+python -I tools/bench/run.py load --engine sqlite --scenario worker --requests 2000 --concurrency 4 --rate 500 \
+  --keys 64 --corpus 1000 --observe --out artifacts/X1.4/sqlite-worker-observe
+```
+
+- **Série du lanceur.** Dès le lancement, un fil relève le RSS et son pic sur le PID exact du processus lancé, toutes les 250 ms. La série court jusqu'à la fin du flux, ou jusqu'à la fin du processus si elle vient avant :
+  - sous Linux, `VmRSS` et `VmHWM` de `/proc/<pid>/status` ;
+  - sous Windows, `WorkingSetSize` et `PeakWorkingSetSize` par `K32GetProcessMemoryInfo`, sur un handle ouvert juste après le lancement.
+
+  La série s'arrête avant que le processus soit tué ou attendu. Tant qu'elle court, son PID ne peut donc désigner aucun autre processus. Elle est datée depuis le lancement, l'instant où le processus existe.
+
+  Seule une preuve de fin arrête la série d'elle-même : sous Linux, `/proc/<pid>/status` absent ou sans `VmRSS` (le noyau ne l'écrit que tant que le processus a sa mémoire) ; sous Windows, le handle signalé. Tout autre échec du relevé est un relevé impossible : fichier illisible, compteurs mal formés, handle refusé, attente ou `K32GetProcessMemoryInfo` en échec, avec son code d'erreur.
+
+  Elle est en défaut sur un relevé impossible, sans aucun relevé, ou si plus de 1 000 ms séparent le lancement du premier relevé, deux relevés, ou le dernier relevé de la fin.
+- **Échantillons du programme.** Lancé avec `--observe`, le programme émet `engine` juste après `lifecycle start`, puis un `sample` après chaque fin d'unité (`crates/load/README.md` § Observation mémoire) :
+  - `engine` : `{"pid": <entier > 0>, "engine": "sqlite" | "postgres", "embedded": <booléen>, "source": "/proc/self/status" | "K32GetProcessMemoryInfo"}`, ni autre champ ;
+  - `sample` : `{"at_us", "rss_bytes", "peak_bytes", "in_flight", "leased"}`, entiers ≥ 0, `peak_bytes` au moins `rss_bytes`, ni autre champ.
+- **Contrôle** (`observation`). Il porte sur les lignes valides de la trace, et sur la série :
+  - un seul `engine`, deuxième événement de la trace, en `setup` (ni après une autre ligne, ni en `run`), dont le `pid` est celui que le lanceur échantillonne : c'est le PID exact ;
+  - son `engine`, son `embedded` (`true` sous SQLite seulement) et sa `source` (celle du système) conformes ;
+  - exactement un `sample` par unité, juste après la mesure qui la clôt, à son étape : `batch` pour `writes` et `growth`, `query` pour `reads`, `lag` pour `worker` et `slow-consumer` ; aucun ailleurs ;
+  - une série du lanceur sans défaut.
+
+  Un problème rend la charge `abnormal` (code 1), même si sa comparaison est conforme. Le problème cite l'étape, le PID ou la série en cause.
+- **`run.memory`** : `pid`, `source`, `interval_ms`, `samples` (`t_ms` depuis le lancement, `rss_bytes`, `peak_bytes`), `peak_bytes` (le plus haut pic relevé), `max_gap_ms` et `problem`.
+- **Ce que l'observation ne change pas.** L'attente ne porte que sur la charge : `compare_load` ne voit ni `engine` ni `sample`. Le relevé du programme n'entre pas dans la durée de l'unité qu'il suit ; il entre dans celle de la charge (`run`) et, pour le worker, dans le retard des lots suivants (`lag`) (`crates/load/README.md` § Observation mémoire). `witness` laisse les deux types hors de l'identité des traces, comme le pool, car le PID et la mémoire diffèrent toujours d'un run à l'autre. Sans `--observe`, rien n'est relevé, et la trace reste celle de X1.3.
+- **Systèmes.** Linux et Windows seulement. Ailleurs, macOS compris (choix de périmètre), `--observe` rend 3 avant tout écrit.
 
 ## Témoin pilote direct
 
@@ -337,9 +370,9 @@ python -I tools/bench/run.py witness --engine sqlite --scenario worker --request
 ```
 
 - **Deux runs.** Chacun est un `load` complet, avec ses vérifications, son rapport et sa trace, dans `<out>/doctrust` puis `<out>/sqlx`. Les deux runs ont les mêmes options : seul `--driver sqlx` s'ajoute à l'argv du témoin. Un refus avant la charge (usage, environnement) arrête `witness` avec le code de `load`, sans `report.json` à la racine de `--out`.
-- **Identité des sorties.** Les deux traces sont comparées rang par rang, au fil de la lecture, sans leur pool (`pool`) : il est propre à chaque pilote, et déjà jugé par sa règle dans chaque run. Une mesure (`measure`) n'y entre que par sa portée (`scope`) : nombre, étape et portée des mesures doivent coïncider, pas leurs durées, qui sont le coût comparé. Phase, étape, type et données doivent coïncider : résultats et erreurs de chaque unité, lignes, octets et empreintes lues, état SQL final. Un ordre différent est un écart, même si chaque run reste conforme.
+- **Identité des sorties.** Les deux traces sont comparées rang par rang, au fil de la lecture, sans leur pool (`pool`) ni leur observation (`engine`, `sample`) : ils sont propres à chaque run, et déjà jugés dans chaque run. Une mesure (`measure`) n'y entre que par sa portée (`scope`) : nombre, étape et portée des mesures doivent coïncider, pas leurs durées, qui sont le coût comparé. Phase, étape, type et données doivent coïncider : résultats et erreurs de chaque unité, lignes, octets et empreintes lues, état SQL final. Un ordre différent est un écart, même si chaque run reste conforme.
   - Un écart vaut `missing` (un événement doctrust sans pendant chez le témoin), `unexpected` (un événement du témoin en plus) ou `mismatch`.
-  - Il porte son rang (dès 0, pool exclu), la phase, l'étape et le type de l'événement doctrust (ou du témoin, s'il manque), et les deux événements en extraits bornés, secrets masqués. Seuls les 20 premiers écarts sont gardés.
+  - Il porte son rang (dès 0, pool et observation exclus), la phase, l'étape et le type de l'événement doctrust (ou du témoin, s'il manque), et les deux événements en extraits bornés, secrets masqués. Seuls les 20 premiers écarts sont gardés.
   - Après un événement en plus ou en moins, les rangs suivants sont décalés : seul le premier écart localise la cause.
 - **Comparable.** La paire est `comparable` seulement si les deux runs sont `conforming` et leurs traces identiques. Sinon, elle est `not_comparable`, avec sa raison : un run non conforme, ou des sorties différentes.
 - **Aucun écart sur des sorties différentes.** Seule une paire comparable reporte ses coûts (`costs`). Une paire non comparable n'en reporte aucun. Le calcul des écarts de durée et de ressources relève de X1.4 (`compare`).
@@ -358,7 +391,7 @@ python -I tools/bench/run.py witness --engine sqlite --scenario worker --request
 
 ## Endurance
 
-`endurance` rejoue un profil de charge versionné en répétitions appariées : doctrust et le témoin SQLx, sur un build release, sous un manifeste (docs/reference-php-et-memoire.md § X1.4, points 1 et 4).
+`endurance` rejoue un profil de charge versionné en répétitions appariées : doctrust et le témoin SQLx, sur un build release, sous un manifeste. Chaque run est observé (docs/reference-php-et-memoire.md § X1.4, points 1, 2 et 4).
 
 ```sh
 docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctrust-cargo:/usr/local/cargo/registry \
@@ -381,7 +414,7 @@ docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctru
 
 - **Build release.** Avant tout run, le lanceur lit `<programme> [--program-arg…] --version` (`crates/load/README.md`). La ligne doit valoir `doctrust-load <version> (release)`. Un build `debug`, ou une ligne illisible, rend 3 sans rien lancer.
 - **Ordre.** ⌈n/2⌉ répétitions commencent par doctrust et ⌊n/2⌋ par le témoin. Leur suite est mélangée par `random.Random(--seed)` : même graine, même ordre.
-- **Répétitions.** Chaque run est un `load` complet, dans `runs/<ii>-<pilote>/`, avec son rapport, sa trace et son stderr. Une paire est `comparable` seulement si ses deux runs sont `conforming` et leurs traces identiques, au sens de `witness` (§ Témoin pilote direct). Sinon elle est `not_comparable` avec sa raison, et rien n'est calculé sur elle. Une série est interrompue (`aborted`) par un run refusé par `load` (code 2 ou 3) ou sans rapport, par un programme sorti en 2 ou 3 (charge refusée, base ou URL perdue : la suite ne vaudrait pas mieux), ou par un binaire dont l'empreinte n'est plus celle du manifeste (reconstruit pendant la série). La paire interrompue reste dans le rapport avec ses runs déjà faits.
+- **Répétitions.** Chaque run est un `load --observe` complet (§ Observation mémoire), dans `runs/<ii>-<pilote>/`, avec son rapport, sa trace, son stderr et sa série mémoire. Un run dont l'observation est en défaut n'est pas `conforming`. Une paire est `comparable` seulement si ses deux runs sont `conforming` et leurs traces identiques, au sens de `witness` (§ Témoin pilote direct). Sinon elle est `not_comparable` avec sa raison, et rien n'est calculé sur elle. Une série est interrompue (`aborted`) par un run refusé par `load` (code 2 ou 3) ou sans rapport, par un programme sorti en 2 ou 3 (charge refusée, base ou URL perdue : la suite ne vaudrait pas mieux), ou par un binaire dont l'empreinte n'est plus celle du manifeste (reconstruit pendant la série). La paire interrompue reste dans le rapport avec ses runs déjà faits.
 - **Unités, préchauffage et démarrage à froid.** L'unité est le lot (`worker`, `slow-consumer`), le paquet (`writes`, `growth`) ou la lecture (`reads`), relevée par les mesures de sa portée (`lot`, `batch`, `query`). Le préchauffage compte 100 lots, ou 10 % des demandes d'un worker qui en compte moins de 1 000, et au moins un lot ; aucun ailleurs. Pour chaque pilote d'une paire comparable :
   - `cold_start.first_us` : la première unité ;
   - `warmup` : min, médiane basse et max des unités de préchauffage, ou `null` ;
@@ -397,7 +430,8 @@ docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctru
   - `transport` : pour SQLite, un fichier du dossier temporaire privé de chaque run ; pour PostgreSQL, `host`, `port` et `sslmode` d'`ORM_TEST_POSTGRES_URL`, sans utilisateur ni mot de passe. Une URL qui ne se découpe pas sans risque rend 3 avant tout écrit : un « / », « ? » ou « # » non encodé dans l'utilisateur ou le mot de passe couperait l'autorité avant le « @ », et l'hôte lu serait l'utilisateur ;
   - `settings` : les réglages des pilotes, repris par le témoin. Sous SQLite : journal WAL, clés étrangères actives, `busy_timeout` de 5 s, file de 32 lignes. Sous PostgreSQL : nom d'application et `search_path` du schéma frais de chaque run ;
   - `pool` : taille (1, ou `concurrency` d'un worker), emprunt borné à 5 s, et ce que font les deux pools : sessions ouvertes à la demande, aucune à l'avance. La première connexion de chaque pilote tombe donc dans son démarrage à froid ;
-  - `process` : le processus mesuré, `doctrust-load` seul. Il contient le client, `doctrust-dbal`, le pilote et SQLite embarqué ; le serveur PostgreSQL n'est pas compté ;
+  - `process` : le processus mesuré, `doctrust-load` seul (`program`). `pid` dit comment il est désigné : par le PID du processus lancé, vérifié par l'événement `engine` de chaque run. `includes` liste ce qu'il contient : `client`, `doctrust-dbal`, `pilote`, et `SQLite embarqué` sous SQLite. `excludes` liste ce qui n'est pas compté : `serveur PostgreSQL` sous PostgreSQL, rien sous SQLite ;
+  - `memory` : les deux relevés. `launcher` donne `source`, `interval_s` et `max_gap_ms` de la série du lanceur. `program` donne l'événement (`sample`), la mesure qu'il suit (`after` : `batch`, `query` ou `lag`) et la `source` que le programme doit annoncer sur ce système ;
   - `environment`, `timeout_s`, `max_line_bytes`.
 - **`report.json`** (`schema_version: 1`) : `command: endurance`, `event_format`, `profile`, `engine`, `seed`, `runs`, `manifest`, puis :
   - `status` : `complete` (toutes les paires comparables), `incomplete` ou `aborted`, et `aborted`, la répétition, le pilote et la cause de l'interruption ;
@@ -408,7 +442,7 @@ docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctru
   - 0 : toutes les paires sont comparables ;
   - 1 : au moins une paire non comparable ;
   - 2 : usage invalide : option inconnue, dont une option de charge, `--runs` hors de 2 à 100, `--timeout` non fini ou nul, `--max-line-bytes` nul, profil inconnu ou invalide, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows ; ou un run refusé en usage, par `load` ou par le programme ;
-  - 3 : fichier de profils illisible, sans `version` entière ou sans table `profiles`, `ORM_TEST_POSTGRES_URL` absente ou qui ne se décrit pas sans risque sous PostgreSQL, programme introuvable, `--version` illisible, build debug ; ou une série interrompue par l'environnement : programme non lançable, run sans rapport, base ou URL perdue (programme sorti en 3), binaire reconstruit ;
+  - 3 : système sans relevé mémoire (autre que Linux et Windows), refusé avant le manifeste ; fichier de profils illisible, sans `version` entière ou sans table `profiles`, `ORM_TEST_POSTGRES_URL` absente ou qui ne se décrit pas sans risque sous PostgreSQL, programme introuvable, `--version` illisible, build debug ; ou une série interrompue par l'environnement : programme non lançable, run sans rapport, base ou URL perdue (programme sorti en 3), binaire reconstruit ;
   - 70 : erreur interne.
 
-Le calcul des écarts de durée, de leurs intervalles et des ressources relève de X1.4.b à X1.4.d.
+X1.4.b relève la mémoire de chaque run (§ Observation mémoire) sans la juger. Le calcul des écarts de durée, de leurs intervalles et des ressources relève des sous-tâches suivantes de X1.4.

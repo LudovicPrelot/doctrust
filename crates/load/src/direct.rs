@@ -15,7 +15,7 @@
 //!   code du moteur, et sous l'opération où doctrust les rapporte (`Fetch` pour la lecture
 //!   d'un flux, exécution comprise). Jamais de DSN ni de valeur dans un message.
 
-use crate::access::{Access, Cell, PoolState, Rows, Session, Transaction};
+use crate::access::{Access, Cell, Held, Hold, PoolState, Rows, Session, Transaction};
 use crate::harness::ACQUIRE_TIMEOUT;
 use crate::reads::Stop;
 use doctrust_dbal::{CommitOutcome, DbError, DbErrorKind, Operation, Value};
@@ -35,10 +35,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Pool SQLx du témoin et compte des connexions qu'il a ouvertes.
+/// Pool SQLx du témoin, compte des connexions qu'il a ouvertes et baux en cours.
 pub struct Direct {
     pool: Engine,
     opened: Arc<AtomicUsize>,
+    held: Held,
 }
 
 enum Engine {
@@ -78,6 +79,7 @@ impl Direct {
         Self {
             pool: Engine::Sqlite(options(size, &opened).connect_lazy_with(connect)),
             opened,
+            held: Held::default(),
         }
     }
 
@@ -93,6 +95,7 @@ impl Direct {
         Ok(Self {
             pool: Engine::Postgres(options(size, &opened).connect_lazy_with(connect)),
             opened,
+            held: Held::default(),
         })
     }
 
@@ -171,14 +174,18 @@ macro_rules! bound {
 }
 
 impl Access for Direct {
-    type Lease<'a> = DirectLease;
+    type Lease<'a> = DirectLease<'a>;
 
-    async fn acquire(&self) -> Result<DirectLease, DbError> {
-        let lease = match &self.pool {
-            Engine::Sqlite(pool) => pool.acquire().await.map(DirectLease::Sqlite),
-            Engine::Postgres(pool) => pool.acquire().await.map(DirectLease::Postgres),
-        };
-        lease.map_err(|error| db_error(Operation::Acquire, &error))
+    async fn acquire(&self) -> Result<DirectLease<'_>, DbError> {
+        let connection = match &self.pool {
+            Engine::Sqlite(pool) => pool.acquire().await.map(Pooled::Sqlite),
+            Engine::Postgres(pool) => pool.acquire().await.map(Pooled::Postgres),
+        }
+        .map_err(|error| db_error(Operation::Acquire, &error))?;
+        Ok(DirectLease {
+            connection,
+            _hold: self.held.take(),
+        })
     }
 
     async fn state(&self) -> PoolState {
@@ -196,26 +203,43 @@ impl Access for Direct {
             opened: self.opened.load(Ordering::Relaxed),
         }
     }
+
+    fn leased(&self) -> usize {
+        // Le bail finit quand la charge lâche la connexion, même si SQLx la rend plus tard,
+        // par une tâche à part.
+        self.held.now()
+    }
 }
 
-/// Connexion empruntée au pool SQLx.
-pub enum DirectLease {
+/// Connexion empruntée au pool SQLx, comptée parmi les baux tant qu'elle est tenue.
+pub struct DirectLease<'p> {
+    connection: Pooled,
+    _hold: Hold<'p>,
+}
+
+enum Pooled {
     Sqlite(PoolConnection<Sqlite>),
     Postgres(PoolConnection<Postgres>),
 }
 
-impl Session for DirectLease {
-    type Transaction<'a> = DirectTx<'a>;
-    type Rows<'a> = DirectRows<'a>;
+impl Session for DirectLease<'_> {
+    type Transaction<'a>
+        = DirectTx<'a>
+    where
+        Self: 'a;
+    type Rows<'a>
+        = DirectRows<'a>
+    where
+        Self: 'a;
 
     async fn begin(&mut self) -> Result<DirectTx<'_>, DbError> {
-        match self {
-            DirectLease::Sqlite(connection) => connection
+        match &mut self.connection {
+            Pooled::Sqlite(connection) => connection
                 .begin()
                 .await
                 .map(DirectTx::Sqlite)
                 .map_err(|error| db_error(Operation::Begin, &error)),
-            DirectLease::Postgres(connection) => connection
+            Pooled::Postgres(connection) => connection
                 .begin()
                 .await
                 .map(DirectTx::Postgres)
@@ -224,11 +248,11 @@ impl Session for DirectLease {
     }
 
     async fn query(&mut self, sql: &str, params: Vec<Value>) -> Result<DirectRows<'_>, DbError> {
-        Ok(match self {
-            DirectLease::Sqlite(connection) => {
+        Ok(match &mut self.connection {
+            Pooled::Sqlite(connection) => {
                 DirectRows::Sqlite(bound!(Sqlite, sql, params).fetch(&mut **connection))
             }
-            DirectLease::Postgres(connection) => {
+            Pooled::Postgres(connection) => {
                 DirectRows::Postgres(bound!(Postgres, sql, params).fetch(&mut **connection))
             }
         })

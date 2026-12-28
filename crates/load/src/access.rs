@@ -12,6 +12,7 @@ use doctrust_dbal::Driver::Connection::Connection as DriverConnection;
 use doctrust_dbal::Query::Query;
 use doctrust_dbal::Result::Result as DbalResult;
 use doctrust_dbal::{DbError, Platform, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::reads::Stop;
 
@@ -64,6 +65,40 @@ pub trait Access {
 
     /// État du pool, une fois rendues les sessions dont le retour est encore en cours.
     async fn state(&self) -> PoolState;
+
+    /// Sessions prêtées en ce moment, sans rien attendre : les baux que la charge tient
+    /// (relevé des échantillons sous `--observe`). Compté de la même façon pour les deux
+    /// pilotes ([`Held`]), et non par l'état du pool : SQLx rend une connexion par une
+    /// tâche à part, et la compterait encore prêtée après la fin de son bail.
+    fn leased(&self) -> usize;
+}
+
+/// Baux en cours d'un pool de la section mesurée : un de plus à chaque emprunt, un de
+/// moins quand le bail finit.
+#[derive(Debug, Default)]
+pub struct Held(AtomicUsize);
+
+impl Held {
+    /// Baux en cours.
+    pub fn now(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Compte un bail, décompté quand le jeton rendu est lâché.
+    pub fn take(&self) -> Hold<'_> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Hold(&self.0)
+    }
+}
+
+/// Jeton d'un bail en cours, gardé par la session empruntée.
+#[derive(Debug)]
+pub struct Hold<'h>(&'h AtomicUsize);
+
+impl Drop for Hold<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Session empruntée.
@@ -132,6 +167,7 @@ pub struct Dbal<'p, C: Connector, T: Timer> {
     pool: &'p Pool<C, T>,
     platform: Platform,
     opened: fn(&C) -> usize,
+    held: Held,
 }
 
 impl<'p, C: Connector, T: Timer> Dbal<'p, C, T> {
@@ -141,6 +177,7 @@ impl<'p, C: Connector, T: Timer> Dbal<'p, C, T> {
             pool,
             platform,
             opened,
+            held: Held::default(),
         }
     }
 }
@@ -155,6 +192,7 @@ impl<C: Connector, T: Timer> Access for Dbal<'_, C, T> {
         Ok(DbalLease {
             lease: self.pool.acquire().await?,
             platform: self.platform,
+            _hold: self.held.take(),
         })
     }
 
@@ -166,12 +204,17 @@ impl<C: Connector, T: Timer> Access for Dbal<'_, C, T> {
             opened: (self.opened)(self.pool.connector()),
         }
     }
+
+    fn leased(&self) -> usize {
+        self.held.now()
+    }
 }
 
-/// Session empruntée au pool du DBAL.
+/// Session empruntée au pool du DBAL, comptée parmi les baux tant qu'elle est tenue.
 pub struct DbalLease<'p, C: Connector, T: Timer> {
     lease: Lease<'p, C, T>,
     platform: Platform,
+    _hold: Hold<'p>,
 }
 
 impl<C: Connector, T: Timer> Session for DbalLease<'_, C, T> {
@@ -251,6 +294,18 @@ impl<R: doctrust_dbal::Driver::Result::Result> Rows for DbalRows<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lease_is_held_until_it_is_dropped() {
+        let held = Held::default();
+        let first = held.take();
+        let second = held.take();
+        assert_eq!(held.now(), 2);
+        drop(first);
+        assert_eq!(held.now(), 1);
+        drop(second);
+        assert_eq!(held.now(), 0);
+    }
 
     #[test]
     fn drivers_are_named() {

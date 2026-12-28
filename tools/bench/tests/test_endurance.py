@@ -302,8 +302,39 @@ class EnduranceTest(unittest.TestCase):
         self.assertEqual(manifest["settings"], run.ENGINE_SETTINGS["postgres"])
         self.assertEqual(manifest["pool"], {"size": 4, "acquire_timeout_s": 5, "doctrust": run.POOL_DOCTRUST,
                                             "witness": run.POOL_WITNESS})
-        self.assertIn("SQLite embarqué", manifest["process"])
+        # Sous PostgreSQL, le serveur est hors du processus mesuré, et rien n'y est embarqué.
+        process = manifest["process"]
+        self.assertEqual((process["program"], process["excludes"]), ("doctrust-load", ["serveur PostgreSQL"]))
+        self.assertEqual(process["includes"], ["client", "doctrust-dbal", "pilote"])
         self.assertEqual(manifest["environment"]["postgres_url"], "fournie")
+
+    def test_every_run_is_observed_and_the_manifest_names_what_is_measured(self) -> None:
+        code, err = self.launch()
+        self.assertEqual(code, 0, err)
+        manifest = self.manifest()
+        self.assertEqual(manifest["process"]["includes"], ["client", "doctrust-dbal", "pilote", "SQLite embarqué"])
+        self.assertEqual(manifest["process"]["excludes"], [])
+        self.assertIn("engine", manifest["process"]["pid"])
+        self.assertEqual(manifest["memory"]["launcher"], {"source": run.memory_source(),
+                                                          "interval_s": run.SAMPLE_INTERVAL_S,
+                                                          "max_gap_ms": run.MAX_SAMPLE_GAP_MS})
+        self.assertEqual((manifest["memory"]["program"]["event"], manifest["memory"]["program"]["after"]),
+                         ("sample", "lag"))
+        for pair in self.report()["pairs"]:
+            for driver, entry in pair["runs"].items():
+                with self.subTest(pair=pair["index"], driver=driver):
+                    report = json.loads((self.out / entry["report"]).read_text(encoding="utf-8"))
+                    self.assertTrue(report["observe"])
+                    self.assertEqual((report["observation"]["samples"], report["observation"]["problem"]),
+                                     (40, None))
+                    self.assertIsNone(report["run"]["memory"]["problem"])
+
+    def test_a_system_whose_memory_cannot_be_read_is_refused_before_the_manifest(self) -> None:
+        with mock.patch.object(run.sys, "platform", "darwin"):
+            code, err = self.launch()
+        self.assertEqual(code, run.EXIT_ENVIRONMENT)
+        self.assertIn("darwin", err)
+        self.assertFalse((self.out / "manifest.json").exists())
 
     def test_a_url_that_cannot_be_described_safely_is_refused(self) -> None:
         # Un « / », « ? » ou « # » non encodé coupe l'autorité avant le « @ » : l'hôte lu serait l'utilisateur, et

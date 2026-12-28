@@ -36,7 +36,19 @@ scénario, calculée ici sans le code du lanceur, ou une variante fautive :
 - hang : la base créée, le programme se bloque après lifecycle start ;
 - swapped (worker) : au premier lot en faute, le lot est émis avant son erreur (trace
   conforme, ordre différent) ;
-- sqlx-<variante> : <variante> sous --driver sqlx, ok sous doctrust (run.py witness).
+- sqlx-<variante> : <variante> sous --driver sqlx, ok sous doctrust (run.py witness) ;
+- missing-sample (sous --observe) : l'unité de l'étape 1 n'a pas d'échantillon ;
+- foreign-pid (sous --observe) : engine annonce un autre PID que le sien ;
+- late-engine (sous --observe) : engine émis en setup, mais après une mesure de setup ;
+- run-engine (sous --observe) : engine émis juste après lifecycle start, mais en phase run ;
+- observed-always : engine et sample émis même sans --observe ;
+- linger : trace conforme, puis 1,2 s d'attente avant lifecycle end ;
+- heavy : trace conforme, 128 Mio écrits avant lifecycle start et gardés, puis 0,6 s
+  d'attente avant lifecycle end (HEAVY_BYTES).
+
+Sous --observe (drapeau sans valeur, X1.4), il émet comme doctrust-load l'événement engine
+après lifecycle start, avec son PID, puis un sample juste après la mesure qui clôt chaque
+unité (paquet, lecture, ou retard d'un lot). Sous --driver sqlx, ses RSS diffèrent.
 
     python tools/bench/tests/fake_load.py <variante> --version
 
@@ -68,8 +80,11 @@ CODES = {"postgres": ("sql_state", "23505"), "sqlite": ("engine_code", "1555")}
 CASE = {"writes": "load.writes", "reads": "load.reads", "worker": "load.worker",
         "slow-consumer": "load.slow-consumer", "growth": "load.growth"}
 OFFSET = 0xCBF29CE484222325
+HEAVY_BYTES = 128 << 20  # variante heavy : bien au-delà du RSS du lanceur
 case = ""
 witness = False  # --driver sqlx : durées à 80 %
+observed = False  # --observe, ou la variante observed-always
+skipped_sample = None  # étape sans échantillon (missing-sample)
 
 
 def emit(phase: str, event: str, data: dict, step: int | None = None) -> None:
@@ -82,6 +97,14 @@ def emit(phase: str, event: str, data: dict, step: int | None = None) -> None:
     envelope["data"] = data
     OUT.write(json.dumps(envelope).encode("utf-8") + b"\n")
     OUT.flush()
+
+
+def sample(step: int) -> None:
+    """Échantillon de fin d'unité, sous observation ; aucun à l'étape skipped_sample."""
+    if observed and step != skipped_sample:
+        rss = 1_000_000 + step + (7 if witness else 0)
+        emit("run", "sample", {"at_us": 10 * step, "rss_bytes": rss, "peak_bytes": 2_000_000, "in_flight": 0,
+                               "leased": 0}, step)
 
 
 def fnv1a(value: int, data: bytes) -> int:
@@ -113,6 +136,7 @@ def writes(variant: str, engine: str, options: dict) -> int:
             kept.extend(range(first, last + 1))
         elapsed = -1 if variant == "bad-measure" else 100 + index
         emit("run", "measure", {"scope": "batch", "elapsed_us": elapsed}, index)
+        sample(index)
     emit("run", "measure", {"scope": "run", "elapsed_us": 1000}, batches)
     digest = OFFSET
     for key in kept:
@@ -174,6 +198,7 @@ def worker(variant: str, engine: str, options: dict, faults: bool) -> int:
         elapsed = -1 if variant == "bad-measure" else 100 + index
         emit("run", "measure", {"scope": "lot", "elapsed_us": elapsed}, index)
         emit("run", "measure", {"scope": "lag", "elapsed_us": index % 3}, index)
+        sample(index)
     emit("run", "measure", {"scope": "run", "elapsed_us": 1000}, requests)
     pool = {"size": concurrency, "open": concurrency, "idle": concurrency, "peak": concurrency, "opened": concurrency}
     if variant == "leased":
@@ -238,12 +263,13 @@ def reads(variant: str, engine: str, options: dict) -> int:
             emit("run", "read", read, index)
         elapsed = -1 if variant == "bad-measure" else 100 + index
         emit("run", "measure", {"scope": "query", "elapsed_us": elapsed}, index)
+        sample(index)
     emit("run", "measure", {"scope": "run", "elapsed_us": 1000}, len(steps))
     return len(steps)
 
 
 def main() -> int:
-    global case, witness
+    global case, witness, observed, skipped_sample
     variant, argv = sys.argv[1], sys.argv[2:]
     if argv == ["--version"]:
         if variant == "no-version":
@@ -260,6 +286,9 @@ def main() -> int:
     if variant == "leak":
         ERR.write(f"connexion {os.environ.get('ORM_TEST_POSTGRES_URL', '')}\n".encode("utf-8"))
         ERR.flush()
+    observed = "--observe" in argv or variant == "observed-always"
+    argv = [arg for arg in argv if arg != "--observe"]
+    skipped_sample = 1 if variant == "missing-sample" else None
     options = dict(zip(argv[::2], argv[1::2]))
     engine, scenario = options["--engine"], options["--scenario"]
     witness = options.get("--driver", "doctrust") == "sqlx"
@@ -274,7 +303,19 @@ def main() -> int:
     else:
         ERR.write(f"doctrust-load: schéma PostgreSQL x13_{os.getpid()}_1\n".encode("utf-8"))
     ERR.flush()
+    # Écrits octet par octet, donc résidents, et gardés jusqu'à la fin.
+    ballast = b"x" * HEAVY_BYTES if variant == "heavy" else b""
     emit("setup", "lifecycle", {"status": "start"})
+    if observed:
+        pid = os.getpid() + (1 if variant == "foreign-pid" else 0)
+        source = "K32GetProcessMemoryInfo" if sys.platform == "win32" else "/proc/self/status"  # memory.rs
+        if variant == "late-engine":
+            emit("setup", "measure", {"scope": "query", "elapsed_us": 7})
+        announce = {"pid": pid, "engine": engine, "embedded": engine == "sqlite", "source": source}
+        if variant == "run-engine":
+            emit("run", "engine", announce, 0)
+        else:
+            emit("setup", "engine", announce)
     if variant == "hang":
         time.sleep(60)
     if variant == "extra-events":
@@ -295,7 +336,12 @@ def main() -> int:
         emit("cleanup", "error", {"category": "driver", "phase": "execute", "transient": False})
     if engine == "sqlite":
         base.unlink()
+    if variant == "linger":
+        time.sleep(1.2)
+    if variant == "heavy":
+        time.sleep(0.6)
     emit("cleanup", "lifecycle", {"status": "end"})
+    del ballast
     return 1 if variant == "exit-1" else 0
 
 

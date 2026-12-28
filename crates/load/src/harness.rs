@@ -6,8 +6,9 @@
 
 use crate::access::{Access as _, Driver};
 use crate::direct::Direct;
-use crate::events::{Emitter, Phase};
+use crate::events::{Emitter, Observer, Phase};
 use crate::fresh::{Engine, Fresh, PostgresSchema, SqliteFile, POSTGRES_URL};
+use crate::memory;
 use crate::observe;
 use crate::Failure;
 use doctrust_dbal::{DbError, Platform};
@@ -37,16 +38,20 @@ pub trait Load {
     ) -> Result<(), Failure>;
 }
 
-/// Exécute `load` sur `engine` ; les événements vont sur `out`.
+/// Exécute `load` sur `engine` ; les événements vont sur `out`, sous l'observation
+/// `observer` s'il y en a une.
 ///
 /// Un DSN absent est refusé avant le premier événement : stdout reste vide. Ensuite la
 /// trace va de `lifecycle start` à `lifecycle end`, même arrêtée, et la base est
-/// supprimée dans tous les cas.
+/// supprimée dans tous les cas. Sous observation, l'événement `engine` suit
+/// `lifecycle start` : il nomme le processus mesuré, celui-ci, et dit si le moteur y est
+/// embarqué (SQLite) ou non (le serveur PostgreSQL n'est pas compté).
 pub fn run<L: Load, W: Write>(
     engine: Engine,
     driver: Driver,
     load: &L,
     out: W,
+    observer: Option<Observer>,
 ) -> Result<(), Failure> {
     let url = match engine {
         Engine::Sqlite => None,
@@ -64,8 +69,20 @@ pub fn run<L: Load, W: Write>(
         .build()
         .map_err(|e| Failure::Environment(format!("environnement Tokio : {e}")))?;
     let platform = engine.platform();
-    let mut emitter = Emitter::new(load.case(), out);
+    let mut emitter = Emitter::new(load.case(), out).observed_by(observer);
     emitter.emit(Phase::Setup, "lifecycle", json!({"status": "start"}))?;
+    if observer.is_some() {
+        emitter.emit(
+            Phase::Setup,
+            "engine",
+            json!({
+                "pid": std::process::id(),
+                "engine": engine.name(),
+                "embedded": engine == Engine::Sqlite,
+                "source": memory::SOURCE,
+            }),
+        )?;
+    }
     let outcome = match url {
         None => match SqliteFile::create() {
             Ok(fresh) => execute(&rt, platform, driver, load, fresh, &mut emitter),

@@ -1,6 +1,6 @@
 # Programme de charge
 
-`doctrust-load` exécute une charge déterministe par l'API publique de `doctrust-dbal` sur une base fraîche, puis vérifie ce qu'elle a observé : l'état final des écritures, les compteurs des lectures, la reprise du worker après ses fautes (docs/reference-php-et-memoire.md § X1.3). Il écrit une trace JSONL au format v1 de `tools/bench/README.md`, complété par les événements `measure`, `read`, `lot` et `pool`. C'est le programme que lance `tools/bench/run.py load`. Sous `--driver sqlx`, la section mesurée passe directement par SQLx, sans doctrust : c'est le témoin de coût (§ Témoin pilote direct).
+`doctrust-load` exécute une charge déterministe par l'API publique de `doctrust-dbal` sur une base fraîche, puis vérifie ce qu'elle a observé : l'état final des écritures, les compteurs des lectures, la reprise du worker après ses fautes (docs/reference-php-et-memoire.md § X1.3). Il écrit une trace JSONL au format v1 de `tools/bench/README.md`, complété par les événements `measure`, `read`, `lot` et `pool`, et, sous `--observe`, `engine` et `sample`. C'est le programme que lance `tools/bench/run.py load`. Sous `--driver sqlx`, la section mesurée passe directement par SQLx, sans doctrust : c'est le témoin de coût (§ Témoin pilote direct). Sous `--observe`, il relève sa propre mémoire après chaque unité (§ Observation mémoire).
 
 ```sh
 cargo build --locked -p doctrust-load
@@ -10,6 +10,7 @@ target/debug/doctrust-load --engine sqlite --scenario worker --requests 2000 --c
 target/debug/doctrust-load --engine sqlite --scenario slow-consumer --requests 200 --concurrency 4 --rate 100 --keys 64 --corpus 1000 --consumer-delay-us 500
 target/debug/doctrust-load --engine sqlite --scenario growth --rows 2000 --batch-size 100 --payload 65536
 target/debug/doctrust-load --engine sqlite --scenario writes --rows 20000 --batch-size 500 --driver sqlx
+target/debug/doctrust-load --engine sqlite --scenario worker --requests 2000 --concurrency 4 --rate 500 --keys 64 --corpus 1000 --observe
 cargo test --locked -p doctrust-load                           # unitaires et SQLite
 cargo test --locked -p doctrust-load --features test-postgres  # + PostgreSQL réel
 cargo build --release --locked -p doctrust-load
@@ -95,7 +96,7 @@ Un worker durable traite `--requests` lots dans ce seul processus, sur un pool d
   - le pool doit avoir toutes ses sessions rendues (`idle` = `open`), au moins une, sans en avoir ouvert plus que sa taille, et aucune remplacée (`opened` = `open`) ;
   - une connexion neuve relit `slot` : lignes, somme des `hits` et empreinte des lignes `"<id>\t<hits>\n"`. Chaque lot validé compte ses deux clés.
 
-Les lots se terminent dans un ordre variable. Leurs événements sont gardés, puis émis dans l'ordre des lots : deux lancements aux mêmes arguments donnent la même trace, hors durées et hors état du pool (`open`, `peak`, `opened`).
+Les lots se terminent dans un ordre variable. Leurs événements sont gardés, puis émis dans l'ordre des lots : deux lancements aux mêmes arguments donnent la même trace, hors durées et hors état du pool (`open`, `peak`, `opened`). Sous `--observe`, l'échantillon d'un lot est pris à sa fin, puis gardé et émis avec lui (§ Observation mémoire).
 
 ## Scénario `growth` (X1.3 point 3)
 
@@ -124,7 +125,47 @@ doctrust-load --engine <sqlite|postgres> --scenario <scénario> <ses options> [-
 - **Valeurs.** Les paramètres sont liés comme doctrust les lie, en entiers et en textes. Les valeurs lues sont décodées par leur type déclaré, et les textes sont empruntés à la ligne, sans copie.
 - **Erreurs.** Elles sont rangées dans les catégories de doctrust par les tables `classify` de ses pilotes, d'après le code du moteur (code étendu SQLite, SQLSTATE PostgreSQL), avec ce code ; les erreurs de SQLx sans code suivent la règle des pilotes (entrée-sortie, protocole et fil de travail arrêté : connexion perdue ; pool épuisé : délai). Elles portent l'opération sous laquelle doctrust les rapporte : `fetch` pour la lecture d'un flux, exécution comprise. Un `COMMIT` en échec a une issue inconnue. Une annulation en échec est reportée dans l'erreur, comme le fait `rollback_after`. En mode `buffered`, un résultat qui dépasse ses lignes attendues est refusé (`bound_exceeded`, sous `fetch`). Jamais de DSN ni de valeur liée dans un message.
 
-Les traces des deux pilotes sont identiques, hors durées (`measure`) et état du pool (`pool`). Le test `the_sqlx_witness_replays_every_load_with_the_same_trace` le vérifie sur chaque scénario, sous SQLite et sous PostgreSQL, et `run.py witness` le vérifie de l'extérieur avant tout rapport comparable (`tools/bench/README.md`).
+Les traces des deux pilotes sont identiques, hors durées (`measure`), état du pool (`pool`) et observation (`engine`, `sample`). Le test `the_sqlx_witness_replays_every_load_with_the_same_trace` le vérifie sur chaque scénario, sous SQLite et sous PostgreSQL, et `run.py witness` le vérifie de l'extérieur avant tout rapport comparable (`tools/bench/README.md`).
+
+## Observation mémoire (X1.4 point 2)
+
+```
+doctrust-load --engine <sqlite|postgres> --scenario <scénario> <ses options> [--driver <doctrust|sqlx>] --observe
+```
+
+`--observe` est un drapeau sans valeur, admis à toute position, une seule fois. Il ajoute à la trace deux événements, et rien d'autre : sans lui, la trace reste celle de X1.3.
+
+- **Processus mesuré.** Juste après `lifecycle start`, l'événement `engine` désigne le processus qui se relève : `{"pid", "engine", "embedded", "source"}`. Son PID est celui de `doctrust-load` lui-même, qui contient le client, `doctrust-dbal` et le pilote. `embedded` vaut `true` sous SQLite, embarqué dans le processus, et `false` sous PostgreSQL, dont le serveur est hors mesure. `source` nomme le relevé. `run.py` vérifie que ce PID est bien celui qu'il échantillonne de l'extérieur (`tools/bench/README.md` § Observation mémoire).
+- **Échantillon de fin d'unité.** Après chaque paquet, lecture ou lot, à son étape et juste après la mesure qui le clôt, l'événement `sample` porte `{"at_us", "rss_bytes", "peak_bytes", "in_flight", "leased"}` :
+  - `at_us`, l'instant du relevé en microsecondes depuis le démarrage du programme ;
+  - `rss_bytes` et `peak_bytes`, la mémoire résidente du processus et son pic depuis le démarrage, en octets ;
+  - `in_flight`, les lots encore en vol après celui qui vient de finir (toujours 0 pour `writes`, `growth` et `reads`, qui avancent une unité à la fois) ;
+  - `leased`, les connexions prêtées à la charge à cet instant : les baux pris par un lot et pas encore rendus, comptés de la même façon sous les deux pilotes (`Access::leased`), sans lire l'état interne du pool. Le lot qui vient de finir a rendu le sien avant le relevé : `leased` ne dépasse jamais `in_flight`, et vaut 0 pour `writes`, `growth` et `reads`. Une connexion que le pool reprend encore en arrière-plan, comme sous SQLx, n'est plus comptée.
+- **Où le relevé est pris.**
+
+  | Scénario | Relevé | Émis |
+  | --- | --- | --- |
+  | `writes`, `growth` | après la durée du paquet, hors d'elle | après `measure batch` |
+  | `reads` | après la durée de la lecture, hors d'elle | après `measure query` |
+  | `worker`, `slow-consumer` | dans la boucle des lots, dès qu'un lot finit | avec le lot, après `measure lag` |
+
+  Un relevé coûte quelques microsecondes (lecture d'un fichier de `/proc`, ou un appel système). Il n'entre pas dans la durée de l'unité qu'il suit (`measure batch`, `query` ou `lot`). Il entre dans la durée de la charge (`run`) et, pour le worker, dans le retard des lots suivants (`lag`) et, de quelques microsecondes, dans la durée des autres lots en vol, qui avancent pendant qu'il est pris. Les deux pilotes le paient de la même façon.
+- **Échec.** Le relevé est tenté une fois avant la charge : s'il échoue, le programme sort en code 3 sans rien écrire sur stdout. Un relevé qui échoue en cours de charge arrête aussi le programme en code 3.
+
+Relevé par système (`src/memory.rs`), sans dépendance ajoutée :
+
+- Linux : `VmRSS` et `VmHWM` de `/proc/self/status`, en kB convertis en octets ;
+- Windows : `WorkingSetSize` et `PeakWorkingSetSize` de `K32GetProcessMemoryInfo`, les `WorkingSet64` et `PeakWorkingSet64` de .NET ;
+- ailleurs, macOS compris : non pris en charge (choix de périmètre), code 3.
+
+Sous Windows, le relevé passe par FFI. Le périmètre de cette FFI est délibérément étroit (SDD) :
+
+- deux fonctions de `kernel32` déclarées à la main (`GetCurrentProcess`, `K32GetProcessMemoryInfo`), sans crate de liaison ;
+- un seul bloc `unsafe`, commenté `// SAFETY:` ;
+- une lecture seule des compteurs du processus courant, par son pseudo-handle, qui ne se ferme pas ;
+- une structure `#[repr(C)]` dont la taille est passée à l'appel, et un échec rendu en erreur, jamais une valeur supposée.
+
+Le module se compile pour `x86_64-pc-windows-gnu`, et la CI l'exécute sous `windows-latest`.
 
 ## Base fraîche
 
@@ -143,6 +184,7 @@ L'identifiant de la trace (`case`) vaut `load.<scénario>` : `load.writes`, `loa
 | Phase, étape | Événement | `data` |
 | --- | --- | --- |
 | `setup` | `lifecycle` | `{"status": "start"}` |
+| `setup`, juste après `lifecycle start`, sous `--observe` | `engine` | `{"pid": <PID du programme>, "engine": "sqlite" \| "postgres", "embedded": <SQLite embarqué>, "source": "/proc/self/status" \| "K32GetProcessMemoryInfo"}` |
 | `setup` | `error` | échec du DBAL à la création du schéma PostgreSQL, à la connexion ou à l'écriture des données initiales, puis arrêt (code 3). Un fichier SQLite impossible à créer arrête aussi le programme en code 3, mais sans événement `error` : c'est une erreur d'entrée-sortie, pas du DBAL, et seul stderr la décrit |
 | `run`, paquet `i` validé (`writes`) | `result` | `{"affected": <lignes du paquet>, "commit_outcome": "committed"}` |
 | `run`, paquet `i` refusé (`writes`) | `error`, puis `result` | l'erreur (ci-dessous), puis `{"commit_outcome": "rolled_back"}`, ou `"unknown"` si l'issue n'est pas établie |
@@ -154,13 +196,14 @@ L'identifiant de la trace (`case`) vaut `load.<scénario>` : `load.writes`, `loa
 | `run`, lot `i` (`worker`, `slow-consumer`) | `lot` | `{"write": "committed" \| "rolled_back" \| "unknown", "read": "complete" \| "abandoned" \| "failed", "rows", "digest": "fnv1a64:<16 hex>", "recovered"}` |
 | `run`, chaque lot (`worker`, `slow-consumer`) | `measure` | `{"scope": "lot", "elapsed_us": <durée du lot, de son départ à sa fin, attentes du pool comprises>}` |
 | `run`, chaque lot (`worker`, `slow-consumer`) | `measure` | `{"scope": "lag", "elapsed_us": <retard du départ du lot sur l'instant prévu par le débit>}`, émis après la durée du lot |
+| `run`, chaque unité, sous `--observe` | `sample` | `{"at_us", "rss_bytes", "peak_bytes", "in_flight", "leased"}`, juste après `measure batch`, `measure query` ou `measure lag` (§ Observation mémoire) |
 | `run`, après la dernière étape | `measure` | `{"scope": "run", "elapsed_us": <durée>}` : pour `writes`, `growth` et `reads`, somme des durées des étapes ; pour `worker` et `slow-consumer`, durée écoulée de la section mesurée, lots simultanés compris. L'émission des événements, que ralentit un lecteur lent, n'y entre pas |
 | `run`, après le dernier lot (`worker`, `slow-consumer`) | `pool` | `{"size", "open", "idle", "peak", "opened"}` : taille du pool, sessions ouvertes et inactives après la charge, lots simultanés au plus, connexions ouvertes par le pilote depuis le début |
 | `run`, après le dernier paquet (`writes`, `growth`) | `db_state` | `{"state": {"record" \| "growth": {"rows", "min_id", "max_id", "digest": "fnv1a64:<16 hex>"}}}` |
 | `run`, après le pool (`worker`, `slow-consumer`) | `db_state` | `{"state": {"slot": {"rows", "hits", "digest": "fnv1a64:<16 hex>"}}}` |
 | `cleanup` | `lifecycle` | `{"status": "end"}` |
 
-L'événement `error` porte `category`, `phase` et `transient`. Il porte aussi `sql_state` sous PostgreSQL ou `engine_code` sous SQLite, avec le code étendu numérique, par exemple `1555` pour `SQLITE_CONSTRAINT_PRIMARYKEY`. Il porte enfin `constraint`, dérivé du code. Il ne porte pas de `message` : la trace d'une charge se compare telle quelle à celle du témoin (X1.3.d), et ne contient aucune valeur liée. Seules les durées (`measure`) et, pour le worker, l'état du pool (`pool`) varient d'un lancement à l'autre.
+L'événement `error` porte `category`, `phase` et `transient`. Il porte aussi `sql_state` sous PostgreSQL ou `engine_code` sous SQLite, avec le code étendu numérique, par exemple `1555` pour `SQLITE_CONSTRAINT_PRIMARYKEY`. Il porte enfin `constraint`, dérivé du code. Il ne porte pas de `message` : la trace d'une charge se compare telle quelle à celle du témoin (X1.3.d), et ne contient aucune valeur liée. Seules les durées (`measure`), pour le worker l'état du pool (`pool`), et sous `--observe` le processus et ses échantillons (`engine`, `sample`) varient d'un lancement à l'autre.
 
 ## Codes de sortie
 
@@ -168,5 +211,5 @@ L'événement `error` porte `category`, `phase` et `transient`. Il porte aussi `
 | --- | --- |
 | 0 | charge terminée, état final ou lectures conformes, base supprimée ; ou `--version` seul |
 | 1 | charge arrêtée : un paquet autre que l'incomplet refusé, le paquet incomplet validé ou refusé pour une autre raison, état final faux, relecture impossible, lecture en échec ou différente de son attente ; un lot différent de son attente, une erreur inattendue, un abandon non signalé, un nouvel emprunt à remettre en état ou au compte faux, un pool qui garde une session ou dépasse sa taille ; ou base non supprimée. La trace s'arrête au premier lot faux, après ses événements |
-| 2 | usage invalide : argument inconnu, manquant ou répété, scénario, moteur ou pilote inconnu, option d'un autre scénario ; `writes` et `growth` : `--rows` hors de 1 à 2⁶³−1, `--batch-size` nul, `--incomplete-batch` hors des paquets ; `growth` : `--payload` hors de 1 à 2²⁰ ; `reads` : `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `worker` et `slow-consumer` : `--requests`, `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶. stdout reste vide |
-| 3 | environnement absent : `ORM_TEST_POSTGRES_URL` absente ou vide sous PostgreSQL (stdout reste vide), base, table ou données initiales impossibles à créer |
+| 2 | usage invalide : argument inconnu, manquant ou répété (`--observe` compris), scénario, moteur ou pilote inconnu, option d'un autre scénario ; `writes` et `growth` : `--rows` hors de 1 à 2⁶³−1, `--batch-size` nul, `--incomplete-batch` hors des paquets ; `growth` : `--payload` hors de 1 à 2²⁰ ; `reads` : `--roots`, `--fanout` ou `--chunk` nul, `--roots × --fanout` ou `--chunk` au-delà de 2⁶³−1, mode inconnu ; `worker` et `slow-consumer` : `--requests`, `--rate` hors de 1 à 10⁶, `--concurrency` hors de 1 à 4, `--keys` hors de 2 à 10⁶, `--corpus` hors de 64 à 10⁶, `--consumer-delay-us` hors de 1 à 10⁶. stdout reste vide |
+| 3 | environnement absent : `ORM_TEST_POSTGRES_URL` absente ou vide sous PostgreSQL (stdout reste vide), base, table ou données initiales impossibles à créer ; sous `--observe`, relevé mémoire impossible, avant la charge (système autre que Linux et Windows ; stdout reste vide) ou pendant |
