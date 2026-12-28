@@ -44,11 +44,24 @@ scénario, calculée ici sans le code du lanceur, ou une variante fautive :
 - observed-always : engine et sample émis même sans --observe ;
 - linger : trace conforme, puis 1,2 s d'attente avant lifecycle end ;
 - heavy : trace conforme, 128 Mio écrits avant lifecycle start et gardés, puis 0,6 s
-  d'attente avant lifecycle end (HEAVY_BYTES).
+  d'attente avant lifecycle end (HEAVY_BYTES) ;
+- high-peak (sous --observe) : le sample de l'étape 0 annonce un pic de 1 Tio (HIGH_PEAK),
+  bien au-delà de celui que relève le lanceur ;
+- list-outcome (writes) : le premier paquet annonce son issue dans une liste ;
+- duplicate-measure, missing-measure, slow-first-row (worker) : le lot 51 mesuré deux fois,
+  le lot 2 sans mesure, le lot 4 dont la première ligne arrive après la fin du lot.
 
 Sous --observe (drapeau sans valeur, X1.4), il émet comme doctrust-load l'événement engine
 après lifecycle start, avec son PID, puis un sample juste après la mesure qui clôt chaque
-unité (paquet, lecture, ou retard d'un lot). Sous --driver sqlx, ses RSS diffèrent.
+unité (paquet, lecture, ou retard d'un lot). Le sample de l'étape i vaut (sample_data) :
+at_us 1 000 × (i + 1), rss_bytes 1 000 000 + 1 000 × i, peak_bytes 2 000 000 + 1 000 × i ;
+pour un worker, in_flight i mod 3 et leased un de moins (au moins 0), pour les autres
+scénarios, qui avancent une unité à la fois, 0 et 0. Sous --driver sqlx, ses RSS valent 7
+octets de plus.
+
+Comme doctrust-load (X1.4.c), une lecture émet avant sa durée le temps jusqu'à sa première
+ligne (measure first_row) : 50 + i µs pour la lecture i de reads, 40 + i µs pour le lot i
+du worker, après son événement lot.
 
     python tools/bench/tests/fake_load.py <variante> --version
 
@@ -81,10 +94,13 @@ CASE = {"writes": "load.writes", "reads": "load.reads", "worker": "load.worker",
         "slow-consumer": "load.slow-consumer", "growth": "load.growth"}
 OFFSET = 0xCBF29CE484222325
 HEAVY_BYTES = 128 << 20  # variante heavy : bien au-delà du RSS du lanceur
+HIGH_PEAK = 1 << 40  # variante high-peak : pic annoncé par le dernier sample
 case = ""
 witness = False  # --driver sqlx : durées à 80 %
 observed = False  # --observe, ou la variante observed-always
 skipped_sample = None  # étape sans échantillon (missing-sample)
+high_peak_step = None  # étape dont le sample annonce HIGH_PEAK (high-peak)
+workers = False  # worker ou slow-consumer : des lots en vol et des connexions prêtées
 
 
 def emit(phase: str, event: str, data: dict, step: int | None = None) -> None:
@@ -99,12 +115,20 @@ def emit(phase: str, event: str, data: dict, step: int | None = None) -> None:
     OUT.flush()
 
 
+def sample_data(step: int, sqlx: bool = False, worker: bool = False) -> dict:
+    """Échantillon de fin d'unité de l'étape step, sous doctrust ou sous le témoin (sqlx), d'un worker ou non."""
+    in_flight = step % 3 if worker else 0
+    return {"at_us": 1000 * (step + 1), "rss_bytes": 1_000_000 + 1000 * step + (7 if sqlx else 0),
+            "peak_bytes": 2_000_000 + 1000 * step, "in_flight": in_flight, "leased": max(in_flight - 1, 0)}
+
+
 def sample(step: int) -> None:
     """Échantillon de fin d'unité, sous observation ; aucun à l'étape skipped_sample."""
     if observed and step != skipped_sample:
-        rss = 1_000_000 + step + (7 if witness else 0)
-        emit("run", "sample", {"at_us": 10 * step, "rss_bytes": rss, "peak_bytes": 2_000_000, "in_flight": 0,
-                               "leased": 0}, step)
+        data = sample_data(step, witness, workers)
+        if step == high_peak_step:
+            data["peak_bytes"] = HIGH_PEAK
+        emit("run", "sample", data, step)
 
 
 def fnv1a(value: int, data: bytes) -> int:
@@ -132,7 +156,8 @@ def writes(variant: str, engine: str, options: dict) -> int:
         else:
             if index == 0 and variant == "extra-error":
                 emit("run", "error", {"category": "timeout", "phase": "execute"}, index)
-            emit("run", "result", {"affected": last - first + 1, "commit_outcome": "committed"}, index)
+            outcome = ["committed"] if index == 0 and variant == "list-outcome" else "committed"
+            emit("run", "result", {"affected": last - first + 1, "commit_outcome": outcome}, index)
             kept.extend(range(first, last + 1))
         elapsed = -1 if variant == "bad-measure" else 100 + index
         emit("run", "measure", {"scope": "batch", "elapsed_us": elapsed}, index)
@@ -195,8 +220,12 @@ def worker(variant: str, engine: str, options: dict, faults: bool) -> int:
         emit("run", "lot", lot, index)
         if error is not None and swapped:
             emit("run", "error", error, index)
+        first_row = 10_000 if variant == "slow-first-row" and index == 3 else 40 + index
+        emit("run", "measure", {"scope": "first_row", "elapsed_us": first_row}, index)
         elapsed = -1 if variant == "bad-measure" else 100 + index
-        emit("run", "measure", {"scope": "lot", "elapsed_us": elapsed}, index)
+        for _ in range({"duplicate-measure": 2 if index == 50 else 1, "missing-measure": 0 if index == 1 else 1}
+                       .get(variant, 1)):
+            emit("run", "measure", {"scope": "lot", "elapsed_us": elapsed}, index)
         emit("run", "measure", {"scope": "lag", "elapsed_us": index % 3}, index)
         sample(index)
     emit("run", "measure", {"scope": "run", "elapsed_us": 1000}, requests)
@@ -261,6 +290,7 @@ def reads(variant: str, engine: str, options: dict) -> int:
             emit("run", "error", {"category": "timeout", "phase": "fetch"}, index)
         if not (variant == "no-state" and read["query"] == "join"):
             emit("run", "read", read, index)
+        emit("run", "measure", {"scope": "first_row", "elapsed_us": 50 + index}, index)
         elapsed = -1 if variant == "bad-measure" else 100 + index
         emit("run", "measure", {"scope": "query", "elapsed_us": elapsed}, index)
         sample(index)
@@ -269,7 +299,7 @@ def reads(variant: str, engine: str, options: dict) -> int:
 
 
 def main() -> int:
-    global case, witness, observed, skipped_sample
+    global case, witness, observed, skipped_sample, high_peak_step, workers
     variant, argv = sys.argv[1], sys.argv[2:]
     if argv == ["--version"]:
         if variant == "no-version":
@@ -289,12 +319,14 @@ def main() -> int:
     observed = "--observe" in argv or variant == "observed-always"
     argv = [arg for arg in argv if arg != "--observe"]
     skipped_sample = 1 if variant == "missing-sample" else None
+    high_peak_step = 0 if variant == "high-peak" else None
     options = dict(zip(argv[::2], argv[1::2]))
     engine, scenario = options["--engine"], options["--scenario"]
     witness = options.get("--driver", "doctrust") == "sqlx"
     if variant.startswith("sqlx-"):
         variant = variant[len("sqlx-"):] if witness else "ok"
     case = CASE[scenario]
+    workers = scenario in ("worker", "slow-consumer")
 
     base = pathlib.Path(tempfile.gettempdir()) / f"doctrust-load-{os.getpid()}-1.sqlite"
     if engine == "sqlite":

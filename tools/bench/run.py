@@ -32,6 +32,12 @@ slow-consumer, erreur et issue de chaque lot, état final de slot et pool rendu
 complète et conforme ; ses mesures de durée sont reportées sans être jugées
 (tools/bench/README.md § Charges).
 
+Le rapport de `load` porte aussi les indicateurs du run (X1.4.c, § X1.4 point 3), tirés
+de sa seule trace masquée et de la série du lanceur : percentiles p50 et p95 au rang le
+plus proche des unités, du temps jusqu'à la première ligne et du retard, hors démarrage à
+froid et préchauffage ; débit ; pic RSS ; lots en vol ; connexions prêtées ; annulations ;
+erreurs par catégorie ; transactions.
+
 `witness` (X1.3.d) rejoue la même charge sur doctrust puis sur le témoin SQLx
 (`load --driver sqlx`), chacun dans <out>/<pilote>, et ne déclare la paire comparable
 que si les deux runs sont conformes et leurs traces identiques, durées et pool exceptés.
@@ -56,8 +62,11 @@ release (target/release/doctrust-load par défaut ; un build debug rend 3). Chaq
 passe par `load --observe` dans <out>/runs/<ii>-<pilote> et garde ses bruts. Une paire n'est
 comparable que si ses deux runs sont conformes et leurs traces identiques ; seule une
 paire comparable reporte le démarrage à froid, le préchauffage et le régime établi de ses
-unités. manifest.json consigne la série (profil, build, graine, ordre, schéma, transport,
-réglages, pool, processus mesuré, relevés mémoire) avant le premier run ; report.json, ses paires. Il rend
+unités, les indicateurs de ses deux runs et leurs fenêtres d'endurance : le préchauffage,
+puis dix fenêtres régulières et la dérive de la médiane des points après nettoyage, de la
+première à la dernière. manifest.json consigne la série (profil, build, graine, ordre,
+schéma, transport, réglages, pool, processus mesuré, relevés mémoire, fenêtres) avant le
+premier run ; report.json, ses paires. Il rend
 0 si toutes les paires sont comparables, 1 sinon, 3 si l'environnement interrompt la
 série (tools/bench/README.md § Endurance).
 
@@ -1541,7 +1550,7 @@ LOAD_OPTIONS = {"writes": ("rows", "batch_size", "incomplete_batch"), "reads": (
                 "worker": WORKER_OPTIONS, "slow-consumer": (*WORKER_OPTIONS, "consumer_delay_us"),
                 "growth": ("rows", "batch_size", "payload")}
 ALL_LOAD_OPTIONS = tuple(dict.fromkeys(name for names in LOAD_OPTIONS.values() for name in names))
-MEASURE_SCOPES = ("batch", "query", "lot", "lag", "run")
+MEASURE_SCOPES = ("batch", "query", "first_row", "lot", "lag", "run")
 # Endurance (docs/reference-php-et-memoire.md § X1.4, points 1 et 4) : profils versionnés, répétitions appariées.
 PROFILES_PATH = pathlib.Path(__file__).resolve().parent / "profiles.json"
 ENDURANCE_REPORT_VERSION = 1
@@ -1550,8 +1559,14 @@ ENDURANCE_DEFAULT_RUNS = 10
 VERSION_TIMEOUT_S = 10.0
 VERSION_LINE = re.compile(r"(doctrust-load \S+) \((release|debug)\)")  # crates/load/src/main.rs, version()
 WARMUP_MAX = 100  # lots de préchauffage d'un worker, ou 10 % de ses demandes s'il en compte moins de 1 000
+ENDURANCE_WINDOWS = 10  # § X1.4 point 3 : l'évolution sur au moins dix fenêtres régulières
+WARMUP_WINDOW = "préchauffage"  # fenêtre exclue de la dérive, nommée dans le manifeste
 # Unité d'une charge : celle dont le programme mesure chaque exemplaire (measure, portée).
 UNIT_SCOPES = {"writes": "batch", "growth": "batch", "reads": "query", "worker": "lot", "slow-consumer": "lot"}
+# Portées relevées par unité (crates/load/README.md) : celle de l'unité, le temps jusqu'à la première ligne d'une
+# lecture ou d'un lot, le retard d'un lot ; toute autre est étrangère au scénario.
+UNIT_MEASURES = {"writes": ("batch",), "growth": ("batch",), "reads": ("query", "first_row"),
+                 "worker": ("lot", "first_row", "lag"), "slow-consumer": ("lot", "first_row", "lag")}
 # Mesure qu'un sample suit immédiatement, à l'étape de son unité : la durée d'un paquet ou d'une lecture, le retard
 # qui clôt un lot (crates/load/src/worker.rs).
 OBSERVED_AFTER = {"writes": "batch", "growth": "batch", "reads": "query", "worker": "lag", "slow-consumer": "lag"}
@@ -1987,6 +2002,127 @@ def summarize(values: list[int]) -> dict | None:
     return {"min": min(values), "median": statistics.median_low(values), "max": max(values)} if values else None
 
 
+def percentiles(values: list[int]) -> dict | None:
+    """Nombre de valeurs, p50 et p95 au rang le plus proche : la ⌈q·n⌉-ième plus petite valeur, toujours une
+    valeur observée (le p50 est la médiane basse). Rang calculé en entiers ; rien sans valeur."""
+    if not values:
+        return None
+    ordered = sorted(values)
+
+    def rank(percent: int) -> int:
+        return ordered[-(-percent * len(ordered) // 100) - 1]
+
+    return {"count": len(ordered), "p50": rank(50), "p95": rank(95)}
+
+
+def excluded_units(scenario: str, warmup: int) -> int:
+    """Premières unités tenues hors des percentiles et des fenêtres régulières : le démarrage à froid, mesure à
+    part, et le préchauffage, soit max(warmup, 1) ; aucune pour reads, dont les trois lectures ne se résument
+    pas."""
+    return 0 if scenario == "reads" else max(warmup, 1)
+
+
+def load_indicators(events: Iterable[dict], scenario: str, warmup: int, memory: dict | None, units: int) -> dict:
+    """Indicateurs d'un run (§ X1.4 point 3), tirés de la seule phase run de sa trace masquée et, sous --observe,
+    de la série du lanceur (memory) : jamais d'une donnée lue en base. Les percentiles (percentiles) portent sur
+    les unités dont l'étape suit les excluded premières (excluded_units) : durée de l'unité, temps jusqu'à la
+    première ligne et retard d'un worker. reads publie le temps jusqu'à la première ligne de chaque lecture, par
+    nom, et aucun percentile. Le débit compte toutes les unités, préchauffage compris, sur la durée de la charge.
+    Le pic RSS est le plus haut du lanceur et des sample ; les lots en vol, le pic du pool d'un worker ; les
+    connexions prêtées, le plus haut leased des sample d'un worker, celles que tiennent encore les autres lots
+    quand l'un finit (le sample suit le bail rendu : 0 par construction ailleurs, d'où null). Annulations :
+    lectures de lot abandonnées ; erreurs : événements error, par catégorie ; transactions : issues des lots ou
+    des paquets (aucune pour reads). problem dit pourquoi les mesures, que compare_load ne juge pas, ne portent
+    pas des indicateurs sûrs pour une charge de units unités (measures_problem), ou vaut None."""
+    unit = UNIT_SCOPES[scenario]
+    durations: dict[str, dict[int, int]] = collections.defaultdict(dict)  # portée → étape → durée
+    run_us, runs, pool, samples, odd = None, 0, None, [], None
+    errors: collections.Counter[str] = collections.Counter()
+    transactions = dict.fromkeys(LOT_WRITES, 0)
+    cancellations = 0
+    for event in events:
+        if event["phase"] != "run":
+            continue
+        kind, data = event["event"], event["data"]
+        if kind == "measure" and data["scope"] == "run":
+            run_us, runs = data["elapsed_us"], runs + 1
+        elif kind == "measure":
+            scope, step = data["scope"], event["step"]
+            if scope not in UNIT_MEASURES[scenario]:
+                odd = odd or f"mesure {scope} étrangère au scénario {scenario}, à l'étape {step}"
+            elif step in durations[scope]:
+                odd = odd or f"deux mesures {scope} à l'étape {step}"
+            else:
+                durations[scope][step] = data["elapsed_us"]
+        elif kind == "sample":
+            samples.append(data)
+        elif kind == "error":
+            errors[data["category"]] += 1
+        elif kind == "pool":
+            pool = data
+        elif kind == "lot":
+            transactions[data["write"]] += 1
+            cancellations += data["read"] == "abandoned"
+        # Un tuple, et non le dict : une issue non hachable (liste, objet), que check_result admet, n'y est pas.
+        elif kind == "result" and data.get("commit_outcome") in LOT_WRITES:
+            transactions[data["commit_outcome"]] += 1
+    steps = sorted(durations[unit])
+    excluded = excluded_units(scenario, warmup)
+    steady = [step for step in steps if step >= excluded]
+
+    def summary(scope: str) -> dict | None:
+        return percentiles([durations[scope][step] for step in steady if step in durations[scope]])
+
+    workers = scenario in WORKER_SCENARIOS
+    first_row: dict | None = None
+    if scenario == "reads":
+        first_row = {READ_QUERIES[step] if step < len(READ_QUERIES) else str(step): elapsed
+                     for step, elapsed in sorted(durations["first_row"].items())}
+    elif workers:
+        first_row = summary("first_row")
+    peaks = [sample["peak_bytes"] for sample in samples]
+    if memory is not None and memory.get("peak_bytes") is not None:
+        peaks.append(memory["peak_bytes"])
+    return {
+        "unit": unit,
+        "units": len(steps),
+        "excluded": excluded,
+        "unit_us": None if scenario == "reads" else summary(unit),
+        "first_row_us": first_row,
+        "lag_us": summary("lag") if workers else None,
+        "throughput": {"units_per_s": round(len(steps) * 1_000_000 / run_us, 3)} if run_us else None,
+        "peak_rss_bytes": max(peaks) if memory is not None and peaks else None,
+        "in_flight_max": pool["peak"] if workers and pool is not None else None,
+        "leased_max": (max((sample["leased"] for sample in samples), default=None)
+                       if workers and memory is not None else None),
+        "cancellations": cancellations,
+        "errors": {"total": sum(errors.values()), "categories": dict(sorted(errors.items()))},
+        "transactions": None if scenario == "reads" else transactions,
+        "problem": odd or measures_problem(durations, scenario, units, runs),
+    }
+
+
+def measures_problem(durations: Mapping[str, Mapping[int, int]], scenario: str, units: int, runs: int) -> str | None:
+    """Pourquoi les mesures relevées d'une charge de units unités (portée → étape → durée, et runs mesures run) ne
+    portent pas des indicateurs sûrs, ou None. Chaque unité, aux étapes 0 à units − 1, a exactement une mesure de
+    son unité (UNIT_SCOPES) et, pour un worker, une de son retard ; un temps jusqu'à la première ligne n'est relevé
+    que pour une unité, et jamais plus long qu'elle ; la charge a une seule mesure run."""
+    unit, expected = UNIT_SCOPES[scenario], set(range(units))
+    for scope in (unit, "lag") if scenario in WORKER_SCENARIOS else (unit,):
+        wrong = sorted(set(durations.get(scope, {})) ^ expected)
+        if wrong:
+            where = "absente" if wrong[0] in expected else "hors des unités"
+            return f"mesure {scope} {where} à l'étape {wrong[0]} ({units} unité(s), une mesure chacune)"
+    for step, elapsed in sorted(durations.get("first_row", {}).items()):
+        if step not in expected:
+            return f"mesure first_row hors des unités, à l'étape {step}"
+        if elapsed > durations[unit][step]:
+            return f"first_row plus long que {unit} à l'étape {step}"
+    if runs != 1:
+        return f"{runs} mesure(s) run, une attendue"
+    return None
+
+
 def observation_problem() -> str:
     """Pourquoi --observe est refusé sur ce système."""
     return (f"--observe : relevé mémoire non pris en charge sur {sys.platform} (Linux par /proc, Windows par "
@@ -2133,7 +2269,7 @@ def load(args: argparse.Namespace) -> int:
     except LaunchError as exc:
         shutil.rmtree(scratch, ignore_errors=True)
         report.update(status="abnormal", aborted=str(exc), run=None, comparison=None, observation=None,
-                      measures=None, leftover=None)
+                      measures=None, indicators=None, leftover=None)
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return fail(str(exc), EXIT_ENVIRONMENT)
     shutil.rmtree(scratch, ignore_errors=True)
@@ -2147,13 +2283,21 @@ def load(args: argparse.Namespace) -> int:
     if observation is not None and observation["problem"] is not None:
         status = "abnormal"
     leftover = load_leftover(result, out / "stderr" / f"{case_id}.log", scratch)
+    indicators = load_indicators(read_trace(trace), args.scenario, warmup_count(args.scenario, parameters),
+                                 result.get("memory") if args.observe else None, unit_count(args.scenario, parameters))
+    # Une charge conforme aux mesures non sûres n'a pas d'indicateurs sûrs ; une charge divergente le reste.
+    if indicators["problem"] is not None and status == "conforming":
+        status = "abnormal"
     report.update(status=status, aborted=None, run=result, comparison=comparison, observation=observation,
-                  measures=load_measures(read_trace(trace), args.scenario), leftover=leftover)
+                  measures=load_measures(read_trace(trace), args.scenario), indicators=indicators,
+                  leftover=leftover)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     first = comparison["first_diff"]
     notes = [f"premier écart : {first['path']} ({first['status']})"] if first else []
     if observation is not None and observation["problem"] is not None:
         notes.insert(0, f"observation : {observation['problem']}")
+    if indicators["problem"] is not None:
+        notes.insert(0, f"mesures : {indicators['problem']}")
     if result["trace"] != "complete":
         notes.insert(0, f"trace {result['trace']} : {(result['problem'] or {}).get('reason')}")
     if diagnostic:
@@ -2451,10 +2595,109 @@ def run_units(events: Iterable[dict], scenario: str, warmup: int) -> dict:
             "steady": summarize(values[max(warmup, 1):])}
 
 
+def unit_count(scenario: str, parameters: Mapping[str, Any]) -> int:
+    """Unités que compte la charge d'un profil : ses lots, ses paquets (⌈rows / batch_size⌉) ou ses trois
+    lectures."""
+    if scenario in WORKER_SCENARIOS:
+        return parameters["requests"]
+    if scenario == "reads":
+        return len(READ_QUERIES)
+    return -(-parameters["rows"] // parameters["batch_size"])
+
+
+def window_bounds(units: int, excluded: int) -> list[list[int]] | None:
+    """Bornes [première, dernière] (unités numérotées dès 1) des ENDURANCE_WINDOWS fenêtres régulières qui
+    suivent les excluded premières unités : même nombre d'unités à une près, coupes à ⌊k·S/10⌋ des S unités
+    restantes, la dernière fenêtre finit sur la dernière unité. None s'il reste moins d'une unité par fenêtre."""
+    steady = units - excluded
+    if steady < ENDURANCE_WINDOWS:
+        return None
+    cuts = [excluded + k * steady // ENDURANCE_WINDOWS for k in range(ENDURANCE_WINDOWS + 1)]
+    return [[cuts[k] + 1, cuts[k + 1]] for k in range(ENDURANCE_WINDOWS)]
+
+
+def windows_reason(units: int, excluded: int) -> str:
+    """Pourquoi une charge n'a pas de fenêtres régulières."""
+    return (f"{max(units - excluded, 0)} unité(s) hors préchauffage, moins que les {ENDURANCE_WINDOWS} fenêtres "
+            "régulières")
+
+
+def endurance_windows(events: Iterable[dict], scenario: str, warmup: int) -> dict:
+    """Fenêtres d'endurance d'un run observé (§ X1.4 point 3), sur la phase run de sa trace : chaque unité, dans
+    l'ordre des étapes, avec sa durée et son sample, point après nettoyage (unité finie, bail rendu). La fenêtre
+    préchauffage (WARMUP_WINDOW) tient les excluded_units premières, publiées mais hors de la dérive ; les
+    suivantes forment les fenêtres régulières (window_bounds). Chaque fenêtre donne ses unités, sa durée
+    (span_us, de la fin la plus tardive des unités qui la précèdent à celle des siennes ; aucune pour le
+    préchauffage, ni quand les unités qui la précèdent finissent après les siennes) et son débit, les percentiles
+    de ses unités, la médiane basse et le maximum de ses points après nettoyage, son plus haut pic et, pour un
+    worker, ses connexions prêtées au plus. drift compare la médiane de la
+    dernière fenêtre à celle de la première fenêtre stable, sans la juger (X1.5). Moins d'unités que de
+    fenêtres : ni fenêtre ni dérive, avec la raison."""
+    unit, workers = UNIT_SCOPES[scenario], scenario in WORKER_SCENARIOS
+    excluded = excluded_units(scenario, warmup)
+    durations: dict[int, int] = {}
+    points: dict[int, dict] = {}
+    for event in events:
+        if event["phase"] != "run":
+            continue
+        if event["event"] == "measure" and event["data"]["scope"] == unit:
+            durations[event["step"]] = event["data"]["elapsed_us"]
+        elif event["event"] == "sample":
+            points[event["step"]] = event["data"]
+    steps = sorted(durations)
+    bounds = window_bounds(len(steps), excluded)
+    if bounds is None:
+        return {"unit": unit, "warmup": None, "windows": None, "drift": None,
+                "reason": windows_reason(len(steps), excluded)}
+
+    def ends(first: int, last: int) -> list[int]:
+        return [points[step]["at_us"] for step in steps[first - 1:last] if step in points]
+
+    def window(first: int, last: int, after: int | None) -> dict:
+        chosen = steps[first - 1:last]
+        found = [points[step] for step in chosen if step in points]
+        rss = [point["rss_bytes"] for point in found]
+        end = max(ends(first, last), default=None)
+        span = end - after if end is not None and after is not None and end > after else None
+        return {"units": [first, last], "span_us": span,
+                "units_per_s": round((last - first + 1) * 1_000_000 / span, 3) if span else None,
+                "unit_us": percentiles([durations[step] for step in chosen]),
+                "rss_bytes": {"median": statistics.median_low(rss), "max": max(rss)} if rss else None,
+                "peak_bytes": max((point["peak_bytes"] for point in found), default=None),
+                "leased_max": max((point["leased"] for point in found), default=None) if workers else None}
+
+    windows = [{"index": index, **window(first, last, max(ends(1, first - 1), default=None))}
+               for index, (first, last) in enumerate(bounds, start=1)]
+    low, high = (windows[0]["rss_bytes"] or {}).get("median"), (windows[-1]["rss_bytes"] or {}).get("median")
+    drift = None
+    if low is not None and high is not None:
+        drift = {"from": 1, "to": ENDURANCE_WINDOWS, "from_median_bytes": low, "to_median_bytes": high,
+                 "delta_bytes": high - low, "ratio": round(high / low, 6) if low else None}
+    return {"unit": unit, "warmup": {"name": WARMUP_WINDOW, **window(1, excluded, None)}, "windows": windows,
+            "drift": drift, "reason": None}
+
+
+def manifest_windows(scenario: str, parameters: Mapping[str, Any], warmup: int) -> dict:
+    """Fenêtres d'endurance annoncées par le manifeste, calculées sur le profil : unité, nombre de fenêtres
+    régulières, unités exclues (préchauffage nommé), bornes ou raison de leur absence, et les règles des
+    points, de la dérive et des percentiles."""
+    total, excluded = unit_count(scenario, parameters), excluded_units(scenario, warmup)
+    bounds = window_bounds(total, excluded)
+    return {"unit": UNIT_SCOPES[scenario], "regular": ENDURANCE_WINDOWS,
+            "excluded": {"name": WARMUP_WINDOW, "units": excluded,
+                         "covers": "démarrage à froid et préchauffage" if excluded else "aucune unité"},
+            "bounds": bounds, "reason": None if bounds is not None else windows_reason(total, excluded),
+            "points": "sample de fin d'unité : point après nettoyage (unité finie, bail rendu)",
+            "drift": "médiane basse des points après nettoyage, dernière fenêtre contre la première fenêtre stable "
+                     "(fenêtre 1)",
+            "percentiles": "rang le plus proche, hors démarrage à froid et préchauffage"}
+
+
 def endurance_pair(out: pathlib.Path, index: int, order: list[str], reports: Mapping[str, dict],
                    entries: Mapping[str, dict], scenario: str, warmup: int) -> dict:
     """Une répétition : ses deux runs (run_entry), leur identité (witness_identity) et, si la paire est
-    comparable seulement, les durées de leurs unités."""
+    comparable seulement, les durées de leurs unités, leurs indicateurs (ceux de leur rapport) et leurs fenêtres
+    d'endurance (endurance_windows)."""
 
     def events(driver: str) -> Iterable[dict]:
         trace = entries[driver]["trace"]
@@ -2471,6 +2714,10 @@ def endurance_pair(out: pathlib.Path, index: int, order: list[str], reports: Map
         "identity": {name: identity[name] for name in ("identical", "diverging", "first_diff")},
         "units": ({driver: run_units(events(driver), scenario, warmup) for driver in LOAD_DRIVERS}
                   if reason is None else None),
+        "indicators": ({driver: reports[driver].get("indicators") for driver in LOAD_DRIVERS}
+                       if reason is None else None),
+        "windows": ({driver: endurance_windows(events(driver), scenario, warmup) for driver in LOAD_DRIVERS}
+                    if reason is None else None),
     }
 
 
@@ -2505,9 +2752,10 @@ def endurance(args: argparse.Namespace) -> int:
     """Rejoue un profil versionné en --runs répétitions appariées, doctrust et témoin SQLx dans l'ordre tiré de
     --seed, sur un build release (§ X1.4, points 1 et 4). Chaque run passe par load, dans runs/<ii>-<pilote>,
     et garde ses bruts. Une paire n'est comparable que si ses deux runs sont conformes et leurs traces
-    identiques ; seule une paire comparable reporte les durées de ses unités. Chaque run est observé (load
+    identiques ; seule une paire comparable reporte les durées de ses unités, leurs indicateurs et leurs fenêtres
+    d'endurance. Chaque run est observé (load
     --observe, § X1.4 point 2) : un système sans relevé mémoire rend 3 avant le manifeste. manifest.json consigne
-    la série avant le premier run ; report.json, ses paires."""
+    la série avant le premier run, fenêtres d'endurance comprises (manifest_windows) ; report.json, ses paires."""
     secrets = environment_secrets(os.environ)
     if any(contains_secret(arg, secrets) for arg in [args.program, *args.program_arg]):
         return fail("un DSN, mot de passe ou jeton ne passe jamais par l'argv : le fournir par "
@@ -2579,6 +2827,7 @@ def endurance(args: argparse.Namespace) -> int:
         "memory": {"launcher": {"source": memory_source(), "interval_s": SAMPLE_INTERVAL_S,
                                 "max_gap_ms": MAX_SAMPLE_GAP_MS},
                    "program": {"event": "sample", "after": OBSERVED_AFTER[scenario], "source": program_source()}},
+        "windows": manifest_windows(scenario, parameters, warmup),
         "environment": environment,
         "timeout_s": args.timeout,
         "max_line_bytes": args.max_line_bytes,
@@ -2608,7 +2857,7 @@ def endurance(args: argparse.Namespace) -> int:
         if aborted is not None:
             # La paire interrompue garde ses runs déjà faits : leurs bruts restent dans runs/.
             pairs.append({"index": index, "order": drivers, "status": "aborted", "reason": aborted,
-                          "runs": entries, "identity": None, "units": None})
+                          "runs": entries, "identity": None, "units": None, "indicators": None, "windows": None})
             break
         pairs.append(endurance_pair(out, index, drivers, reports, entries, scenario, warmup))
 

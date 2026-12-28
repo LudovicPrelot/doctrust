@@ -30,8 +30,10 @@
 //!
 //! Les lots se terminent dans un ordre variable ; leurs événements sont émis ensuite, dans
 //! l'ordre des lots : la trace est déterministe, hors durées et état du pool. Par étape
-//! `n - 1` : `error` pour l'insertion refusée, `lot`, `measure` (`scope: lot`, du départ à
-//! la fin du lot), `measure` (`scope: lag`, retard du départ sur l'instant prévu). À
+//! `n - 1` : `error` pour l'insertion refusée, `lot`, `measure` (`scope: first_row`, du
+//! début de la lecture du lot, emprunt compris, à sa première ligne, si elle en a lu
+//! une), `measure` (`scope: lot`, du départ à la fin du lot), `measure` (`scope: lag`,
+//! retard du départ sur l'instant prévu). À
 //! l'étape `--requests` : `measure` (`scope: run`, durée de la section mesurée), `pool`
 //! (`size`, `open`, `idle`, `peak` : lots simultanés au plus, `opened` : sessions
 //! ouvertes par le pilote) puis `db_state`.
@@ -200,6 +202,8 @@ struct Outcome {
     errors: Vec<DbError>,
     /// Contrôle interne en échec (abandon non signalé, nouvel emprunt faux).
     problem: Option<String>,
+    /// Du début de la lecture, emprunt compris, à sa première ligne ; aucune sans ligne lue.
+    first_row: Option<Duration>,
     /// Du départ du lot à sa fin.
     elapsed: Duration,
     /// Retard du départ sur l'instant prévu (`Worker::offset`) : attente d'une place.
@@ -490,6 +494,13 @@ impl Worker {
                 emitter.emit(step, "error", observe::error_data(platform, error))?;
             }
             emitter.emit(step, "lot", outcome.lot.to_json())?;
+            if let Some(first_row) = outcome.first_row {
+                emitter.emit(
+                    step,
+                    "measure",
+                    json!({"scope": "first_row", "elapsed_us": micros(first_row)}),
+                )?;
+            }
             emitter.emit(
                 step,
                 "measure",
@@ -649,7 +660,8 @@ async fn run_lot<A: Access>(
             Err(stop) => stopped(stop, &mut errors),
         }
     }
-    if let Err(stop) = read(access, sql, &plan, worker.delay(), &mut lot).await {
+    let mut first_row = None;
+    if let Err(stop) = read(access, sql, &plan, worker.delay(), &mut lot, &mut first_row).await {
         stopped(stop, &mut errors);
     }
     if lot.read != "complete" {
@@ -662,6 +674,7 @@ async fn run_lot<A: Access>(
         lot,
         errors,
         problem,
+        first_row,
         elapsed: begun.elapsed(),
         lag,
         sample: None,
@@ -690,14 +703,19 @@ async fn write<A: Access>(access: &A, sql: &Sql, plan: &LotPlan) -> Result<(), D
 }
 
 /// Lit la tranche du lot dans `lot` ; l'abandonne après 5 lignes si le lot l'exige, et
-/// vérifie alors que le pilote signale la session à remettre en état.
+/// vérifie alors que le pilote signale la session à remettre en état. `first_row` reçoit
+/// le temps écoulé du début de la lecture, emprunt compris, à sa première ligne, relevé
+/// avant l'attente du consommateur lent.
 async fn read<A: Access>(
     access: &A,
     sql: &Sql,
     plan: &LotPlan,
     delay: Option<Duration>,
     lot: &mut Lot,
+    first_row: &mut Option<Duration>,
 ) -> Result<(), Stop> {
+    // Horloge de Tokio, la même que std hors des tests à horloge virtuelle.
+    let begun = tokio::time::Instant::now();
     let mut lease = access.acquire().await?;
     {
         let params = vec![int(plan.after), int(SLICE)];
@@ -708,6 +726,9 @@ async fn read<A: Access>(
                 break;
             };
             pushed?;
+            if first_row.is_none() {
+                *first_row = Some(begun.elapsed());
+            }
             if let Some(delay) = delay {
                 tokio::time::sleep_until(started + paced(delay, lot.rows)).await;
             }
@@ -915,6 +936,7 @@ mod tests {
             lot: worker.expected_lot(n),
             errors,
             problem: None,
+            first_row: None,
             elapsed: Duration::ZERO,
             lag: Duration::ZERO,
             sample: None,
@@ -982,9 +1004,9 @@ mod tests {
         assert_eq!(paced(Duration::MAX, 2), Duration::MAX);
     }
 
-    /// Pool dont la session rend sa tranche sans attendre : seule l'attente du consommateur
-    /// lent fait avancer l'horloge.
-    struct ReadyAccess;
+    /// Pool dont l'emprunt prend la durée donnée et dont la session rend sa tranche sans
+    /// attendre : seuls l'emprunt et l'attente du consommateur lent font avancer l'horloge.
+    struct ReadyAccess(Duration);
     struct ReadySession;
     struct ReadyRows(u64);
     struct NoTransaction;
@@ -996,6 +1018,7 @@ mod tests {
             Self: 'a;
 
         async fn acquire(&self) -> Result<Self::Lease<'_>, DbError> {
+            tokio::time::sleep(self.0).await;
             Ok(ReadySession)
         }
 
@@ -1072,7 +1095,8 @@ mod tests {
         // Horloge virtuelle : la durée ne dépend ni de la machine ni du tic de l'horloge
         // système. Tokio arrondit chaque échéance au tic de 1 ms suivant, compté depuis le
         // démarrage du runtime ; l'horloge en pause part d'un tic. Une attente relative de
-        // 500 µs par ligne ferait donc 64 ms, des échéances absolues 500 µs × SLICE = 32 ms.
+        // 500 µs par ligne ferait donc 64 ms, des échéances absolues 500 µs × SLICE = 32 ms,
+        // après l'emprunt d'un tic entier (1 ms).
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .start_paused(true)
@@ -1093,14 +1117,20 @@ mod tests {
         };
         let sql = Sql::new(Platform::Sqlite);
         let delay = Some(Duration::from_micros(500));
+        let acquire = Duration::from_millis(1);
+        let mut first_row = None;
         let (outcome, elapsed) = rt.block_on(async {
             let started = tokio::time::Instant::now();
-            let outcome = read(&ReadyAccess, &sql, &plan, delay, &mut lot).await;
+            let access = ReadyAccess(acquire);
+            let outcome = read(&access, &sql, &plan, delay, &mut lot, &mut first_row).await;
             (outcome, started.elapsed())
         });
         outcome.expect("lecture");
         assert_eq!((lot.read, lot.rows), ("complete", SLICE));
-        assert_eq!(elapsed, Duration::from_micros(500 * SLICE));
+        assert_eq!(elapsed, acquire + Duration::from_micros(500 * SLICE));
+        // La première ligne est relevée à son arrivée, emprunt compris, avant l'attente du
+        // consommateur.
+        assert_eq!(first_row, Some(acquire));
     }
 
     #[test]

@@ -321,7 +321,7 @@ fn the_worker_recovers_after_each_fault_and_gets_every_session_back() {
     // 100 000 lots par seconde, quatre à la fois : les lots attendent une place et partent
     // en retard sur leur instant prévu.
     let late = (0..100)
-        .filter(|&step| measured(&run.events, step, "lag") > 0)
+        .filter(|&step| elapsed_at(&run.events, step, "lag") > 0)
         .count();
     assert!(late > 0, "aucun lot en retard");
     assert_eq!(
@@ -346,16 +346,6 @@ fn the_worker_keeps_its_fixed_rate() {
     load.check(&run.events, DUPLICATE);
     let elapsed = number(&run.events, 11, "measure", "elapsed_us");
     assert!(elapsed >= 1_000_000, "{elapsed} µs");
-}
-
-/// Durée en µs de la mesure `scope` de l'étape `step`.
-fn measured(events: &[serde_json::Value], step: u64, scope: &str) -> u64 {
-    let found: Vec<_> = at(events, step, "measure")
-        .into_iter()
-        .filter(|m| m["scope"] == scope)
-        .collect();
-    assert_eq!(found.len(), 1, "étape {step}, {scope} : {found:?}");
-    found[0]["elapsed_us"].as_u64().expect("entier")
 }
 
 #[test]
@@ -396,13 +386,13 @@ fn the_slow_consumer_reads_every_row_while_writes_go_on() {
     // Tokio (worker::tests). Les lots se chevauchent : leurs durées cumulées font plus du
     // double de celle de la charge.
     let lots: Vec<u64> = (0..40)
-        .map(|step| measured(&run.events, step, "lot"))
+        .map(|step| elapsed_at(&run.events, step, "lot"))
         .collect();
     for (n, elapsed) in (1..).zip(&lots) {
         assert!(*elapsed >= 32_000, "lot {n} : {elapsed} µs");
     }
     let total: u64 = lots.iter().sum();
-    let run_us = measured(&run.events, 40, "run");
+    let run_us = elapsed_at(&run.events, 40, "run");
     assert!(total > 2 * run_us, "lots {total} µs, charge {run_us} µs");
 }
 
