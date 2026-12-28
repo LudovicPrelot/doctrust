@@ -149,8 +149,8 @@ else
   in_step "le rapport PostgreSQL est publié même en échec" postgres "Preuves du run" '^[[:space:]]*if:[[:space:]]*always\(\)[[:space:]]*$'
   # X1.3 : run.py load rejoue writes, reads, le témoin buffered, le worker durable, le
   # consommateur lent et la croissance des entrées, et run.py witness rejoue le worker sur
-  # doctrust et sur le témoin SQLx, sur le vrai programme, dans le job SQLite, même si le
-  # rejeu X1.2 diverge, mais pas sans programme compilé.
+  # doctrust et sur le témoin SQLx, sous --observe (X1.4.b), sur le vrai programme, dans le
+  # job SQLite, même si le rejeu X1.2 diverge, mais pas sans programme compilé.
   in_step "le job SQLite compile le programme de charge" conformance "Programme de charge" 'cargo build --locked -p doctrust-load[[:space:]]*$'
   in_step "la compilation du programme de charge porte un id" conformance "Programme de charge" '^[[:space:]]*id:[[:space:]]*load-build[[:space:]]*$'
   in_step "le programme de charge est compilé même si le rejeu X1.2 diverge" conformance "Programme de charge" '^[[:space:]]*if:[[:space:]]*\$\{\{ !cancelled\(\) \}\}[[:space:]]*$'
@@ -177,7 +177,8 @@ else
   in_step "la croissance garde son rapport" conformance "croissance des entrées sqlite" '^[[:space:]]*--out artifacts/X1\.3/sqlite-growth[[:space:]]*$'
   in_step "le témoin rejoue le worker sur doctrust et sur SQLx" conformance "témoin sqlx worker sqlite" '^[[:space:]]*-- python3 -I tools/bench/run\.py witness --engine sqlite --scenario worker[[:space:]]*$'
   in_step "le témoin injecte les fautes du worker" conformance "témoin sqlx worker sqlite" '^[[:space:]]*--requests 400 --concurrency 4 '
-  in_step "le témoin garde ses deux runs" conformance "témoin sqlx worker sqlite" '--out artifacts/X1\.3/sqlite-witness-worker[[:space:]]*$'
+  in_step "le témoin relève la mémoire de ses deux runs (X1.4.b)" conformance "témoin sqlx worker sqlite" ' --corpus 1000 --observe[[:space:]]*$'
+  in_step "le témoin garde ses deux runs" conformance "témoin sqlx worker sqlite" '^[[:space:]]*--out artifacts/X1\.3/sqlite-witness-worker[[:space:]]*$'
   others=$(grep -Eo 'rust:[0-9][^[:space:]"]*' "$WF" | grep -Fxv "rust:$CHANNEL-bookworm" || true)
   if [ -z "$others" ]; then ok "toute mention d'image Rust suit le canal"
   else ko "toute mention d'image Rust suit le canal" "$(printf '%s' "$others" | tr '\n' ' ')"; fi

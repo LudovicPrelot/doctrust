@@ -6,7 +6,7 @@
         [--case <id>]... [--known-gaps <fichier>] [--timeout <secondes>] [--max-line-bytes <octets>]
     python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario writes --rows <n>
         --batch-size <n> [--incomplete-batch <indice>] --out <dossier> [--program <exécutable>]
-        [--program-arg=<arg>]... [--timeout <secondes>] [--max-line-bytes <octets>]
+        [--program-arg=<arg>]... [--timeout <secondes>] [--max-line-bytes <octets>] [--observe]
     python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario reads --roots <n>
         --fanout <n> --chunk <n> [--mode <stream|buffered>] --out <dossier> [...]
     python -I tools/bench/run.py load --engine <sqlite|postgres> --scenario worker --requests <n>
@@ -39,14 +39,25 @@ Seule une paire comparable reporte les coûts des deux runs ; aucun écart n'est
 sur des sorties différentes. Il rend 0 pour une paire comparable, 1 sinon
 (tools/bench/README.md § Témoin pilote direct).
 
+`load --observe` et `witness --observe` (X1.4.b) suivent la mémoire du programme de charge.
+Le lanceur relève le RSS et son pic sur le PID exact du processus lancé, au moins chaque
+seconde, du lancement à la fin du flux (/proc/<pid>/status sous Linux,
+K32GetProcessMemoryInfo sous Windows). Le programme, lancé avec --observe, désigne son PID
+par l'événement engine, puis émet un sample après chaque fin d'unité (paquet, lecture ou
+lot). Le rapport garde la série (run.memory) et son contrôle (observation) : un PID
+étranger, une unité sans échantillon ou une série trouée de plus d'une seconde rendent la
+charge anormale, comme un relevé impossible. Hors Linux et Windows, --observe rend 3 sans
+rien lancer. Le relevé du programme n'entre pas dans la durée de l'unité qu'il suit ; il
+entre dans celle de la charge (run) et, pour le worker, dans le retard des lots suivants (lag).
+
 `endurance` (X1.4) rejoue un profil de tools/bench/profiles.json en --runs répétitions
 appariées doctrust et témoin SQLx, dans un ordre équilibré tiré de --seed, sur le build
 release (target/release/doctrust-load par défaut ; un build debug rend 3). Chaque run
-passe par `load` dans <out>/runs/<ii>-<pilote> et garde ses bruts. Une paire n'est
+passe par `load --observe` dans <out>/runs/<ii>-<pilote> et garde ses bruts. Une paire n'est
 comparable que si ses deux runs sont conformes et leurs traces identiques ; seule une
 paire comparable reporte le démarrage à froid, le préchauffage et le régime établi de ses
 unités. manifest.json consigne la série (profil, build, graine, ordre, schéma, transport,
-réglages, pool, processus mesuré) avant le premier run ; report.json, ses paires. Il rend
+réglages, pool, processus mesuré, relevés mémoire) avant le premier run ; report.json, ses paires. Il rend
 0 si toutes les paires sont comparables, 1 sinon, 3 si l'environnement interrompt la
 série (tools/bench/README.md § Endurance).
 
@@ -88,7 +99,7 @@ connu, chaque écart connu du moteur est retrouvé et le rapport couvre tout le 
 moteur ; 1 au moins une trace anormale ou divergente hors écart connu, un écart connu
 non retrouvé, ou un rapport incomplet (dont un --case qui ne couvre pas tout le corpus du
 moteur) ; 2 usage invalide ; 3 environnement absent (programme, fixtures, URL PostgreSQL,
-liste d'écarts connus) ; 4 commande ou couche non disponible ; 70 erreur interne du
+liste d'écarts connus, relevé mémoire de --observe hors Linux et Windows) ; 4 commande ou couche non disponible ; 70 erreur interne du
 lanceur. Python standard uniquement.
 """
 
@@ -264,7 +275,8 @@ class TraceChecker:
     def __init__(self, case_id: str, secrets: list[str], checks: Mapping[str, Any] | None = None) -> None:
         self.case_id = case_id
         self.secrets = secrets
-        # Types d'événements admis : ceux des cas par défaut, LOAD_CHECKS pour une charge.
+        # Types d'événements admis : ceux des cas par défaut, LOAD_CHECKS pour une charge, LOAD_OBSERVED_CHECKS
+        # pour une charge observée.
         self.checks = DATA_CHECKS if checks is None else checks
         self.count = 0
         self.phase = 0
@@ -797,6 +809,213 @@ def pump_stderr(stream: IO[bytes], log: IO[bytes], counter: list[int]) -> None:
         pass
 
 
+# Relevé mémoire de --observe (X1.4.b) : celui du lanceur sur le PID exact du fils, et celui que le programme de
+# charge annonce sur lui-même (crates/load/src/memory.rs), par système.
+LAUNCHER_SOURCES = {"linux": "/proc/<pid>/status", "win32": "K32GetProcessMemoryInfo"}
+PROGRAM_SOURCES = {"linux": "/proc/self/status", "win32": "K32GetProcessMemoryInfo"}
+SAMPLE_INTERVAL_S = 0.25  # période de la série du lanceur, lue à chaque lancement
+MAX_SAMPLE_GAP_MS = 1000  # § X1.4 point 2 : un relevé au moins chaque seconde, du lancement à la fin du flux
+
+
+def memory_source() -> str | None:
+    """Ce que la série du lanceur lit sur ce système ; None hors Linux et Windows."""
+    return LAUNCHER_SOURCES.get(sys.platform)
+
+
+def program_source() -> str | None:
+    """Ce que le programme de charge lit sur lui-même sur ce système, annoncé par son événement engine."""
+    return PROGRAM_SOURCES.get(sys.platform)
+
+
+class MemoryReadError(Exception):
+    """Relevé impossible sur un processus qui n'est pas prouvé fini : la série est en défaut, pas terminée."""
+
+
+def parse_proc_status(text: str) -> tuple[int, int] | None:
+    """RSS (VmRSS) et pic (VmHWM) d'un /proc/<pid>/status, en octets. None sans VmRSS : le noyau n'écrit ces lignes
+    que tant que le processus a sa mémoire, qu'il rend en se terminant (zombie compris). Lève MemoryReadError sur
+    un texte sans ligne State, qui n'est pas un status, ou sur des compteurs présents mais illisibles."""
+    if re.search(r"^State:", text, re.MULTILINE) is None:
+        raise MemoryReadError("/proc/<pid>/status sans ligne State")
+    if re.search(r"^VmRSS:", text, re.MULTILINE) is None:
+        return None
+    values = []
+    for key in ("VmRSS", "VmHWM"):
+        match = re.search(rf"^{key}:[ \t]+([0-9]+) kB$", text, re.MULTILINE)
+        if match is None:
+            raise MemoryReadError(f"{key} illisible dans /proc/<pid>/status")
+        values.append(int(match.group(1)) * 1024)
+    return values[0], values[1]
+
+
+class ProcStatusReader:
+    """Relevé Linux : /proc/<pid>/status, relu à chaque relevé. Le fils n'est attendu qu'après la série : tant
+    qu'elle court, son PID ne peut désigner aucun autre processus. Le fichier absent (ENOENT) ou le processus
+    disparu pendant la lecture (ESRCH) prouvent sa fin ; toute autre erreur lève MemoryReadError."""
+
+    def __init__(self, pid: int) -> None:
+        self.path = f"/proc/{pid}/status"
+
+    def read(self) -> tuple[int, int] | None:
+        try:
+            with open(self.path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except (FileNotFoundError, ProcessLookupError):
+            return None
+        except OSError as exc:
+            raise MemoryReadError(f"{self.path} illisible : {exc.strerror or exc}") from None
+        return parse_proc_status(text)
+
+    def close(self) -> None:
+        pass
+
+
+class WindowsMemoryReader:
+    """Relevé Windows : K32GetProcessMemoryInfo sur un handle ouvert juste après le lancement, qui désigne le
+    même processus tant qu'il n'est pas fermé. WorkingSetSize et PeakWorkingSetSize sont le RSS et son pic. Seul
+    le handle signalé (WAIT_OBJECT_0) prouve la fin du processus ; un handle refusé, une attente en échec ou un
+    relevé refusé sur un processus vivant lèvent MemoryReadError, avec le code de GetLastError."""
+
+    ACCESS = 0x1000 | 0x0010 | 0x0010_0000  # PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, SYNCHRONIZE
+    WAIT_OBJECT_0, WAIT_TIMEOUT = 0, 0x102
+
+    def __init__(self, pid: int) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS (psapi.h)
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        *((name, ctypes.c_size_t) for name in (
+                            "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                            "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage",
+                            "PeakPagefileUsage"))]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.K32GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
+        kernel32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+        kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        self.ctypes, self.kernel32, self.counters = ctypes, kernel32, Counters
+        self.handle = kernel32.OpenProcess(self.ACCESS, False, pid) or None
+        # Refusé : la série le dira au premier relevé, sans arrêter le lancement.
+        self.refused = None if self.handle else f"OpenProcess refusé (erreur {ctypes.get_last_error()})"
+
+    def ended(self) -> bool:
+        state = self.kernel32.WaitForSingleObject(self.handle, 0)
+        if state == self.WAIT_OBJECT_0:
+            return True
+        if state == self.WAIT_TIMEOUT:
+            return False
+        raise MemoryReadError(f"WaitForSingleObject rend {state:#x} (erreur {self.ctypes.get_last_error()})")
+
+    def read(self) -> tuple[int, int] | None:
+        if self.handle is None:
+            raise MemoryReadError(self.refused or "handle du processus déjà fermé")
+        if self.ended():
+            return None  # un processus fini garde son handle, plus sa mémoire : la série s'arrête là
+        counters = self.counters()
+        counters.cb = self.ctypes.sizeof(counters)
+        if not self.kernel32.K32GetProcessMemoryInfo(self.handle, self.ctypes.byref(counters), counters.cb):
+            error = self.ctypes.get_last_error()
+            if self.ended():
+                return None  # fini entre l'attente et le relevé
+            raise MemoryReadError(f"K32GetProcessMemoryInfo refusé (erreur {error})")
+        return counters.WorkingSetSize, counters.PeakWorkingSetSize
+
+    def close(self) -> None:
+        if self.handle is not None:
+            self.kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
+def open_memory_reader(pid: int) -> ProcStatusReader | WindowsMemoryReader | None:
+    """Lecteur mémoire du processus pid sur ce système ; None hors Linux et Windows."""
+    if sys.platform == "linux":
+        return ProcStatusReader(pid)
+    if sys.platform == "win32":
+        return WindowsMemoryReader(pid)
+    return None
+
+
+def max_gap_ms(began: float, times: list[float], ended: float) -> int | None:
+    """Plus long intervalle sans relevé, en millisecondes : du lancement au premier relevé, entre deux relevés,
+    du dernier à la fin. None sans aucun relevé."""
+    if not times:
+        return None
+    bounds = [began, *times, ended]
+    return round(max(later - earlier for earlier, later in zip(bounds, bounds[1:])) * 1000)
+
+
+class MemoryWatch:
+    """Série du lanceur : un fil relève par reader le RSS et son pic toutes les interval secondes
+    (SAMPLE_INTERVAL_S, lu à la création, par défaut), jusqu'à stop(), à la première lecture vide (processus
+    prouvé fini) ou au premier relevé impossible (failure, une série en défaut), puis ferme reader. clock date
+    chaque relevé ; began est l'instant où le processus est lancé, juste après spawn."""
+
+    def __init__(self, reader: Any, began: float, interval: float | None = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.reader, self.began, self.clock = reader, began, clock
+        self.interval = SAMPLE_INTERVAL_S if interval is None else interval
+        self.samples: list[tuple[float, int, int]] = []
+        self.ended: float | None = None
+        self.failure: str | None = None
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+
+    def start(self) -> MemoryWatch:
+        self.thread.start()
+        return self
+
+    def watch(self) -> None:
+        try:
+            while True:
+                try:
+                    value = self.reader.read()
+                except Exception as exc:  # MemoryReadError, ou défaut imprévu du lecteur : la série n'est plus sûre
+                    self.failure = str(exc) if isinstance(exc, MemoryReadError) else f"{type(exc).__name__} : {exc}"
+                    self.ended = self.clock()
+                    return
+                now = self.clock()
+                if value is None:
+                    self.ended = now
+                    return
+                self.samples.append((now, *value))
+                if self.stopping.wait(self.interval):
+                    return
+        finally:
+            self.reader.close()
+
+    def join(self) -> None:
+        self.thread.join()
+
+    def stop(self) -> None:
+        """Arrête la série ; l'instant de l'arrêt la clôt si le processus ne l'a pas déjà fait."""
+        self.stopping.set()
+        self.thread.join()
+        if self.ended is None:
+            self.ended = self.clock()
+
+    def report(self, pid: int) -> dict:
+        """La série relevée sur pid, en millisecondes depuis le lancement (t_ms), et son défaut : un relevé
+        impossible, aucun relevé, ou un intervalle sans relevé de plus de MAX_SAMPLE_GAP_MS."""
+        if self.ended is None:
+            self.stop()
+        gap = max_gap_ms(self.began, [at for at, _, _ in self.samples], self.ended)
+        problem = (f"relevé impossible : {self.failure}" if self.failure is not None
+                   else "aucun relevé du processus" if gap is None
+                   else f"{gap} ms sans relevé, au-delà de {MAX_SAMPLE_GAP_MS} ms" if gap > MAX_SAMPLE_GAP_MS
+                   else None)
+        return {"pid": pid, "source": memory_source(), "interval_ms": round(self.interval * 1000),
+                "samples": [{"t_ms": round((at - self.began) * 1000), "rss_bytes": rss, "peak_bytes": peak}
+                            for at, rss, peak in self.samples],
+                "peak_bytes": max((peak for _, _, peak in self.samples), default=None),
+                "max_gap_ms": gap, "problem": problem}
+
+
 def spawn(argv: list[str], env: Mapping[str, str] | None = None) -> subprocess.Popen:
     # Groupe ou session propre : l'arrêt forcé atteint aussi les descendants.
     isolation: dict[str, Any] = (
@@ -834,9 +1053,13 @@ def run_case(case_id: str, case_path: pathlib.Path, rel: str, args: argparse.Nam
 
 
 def run_program(argv: list[str], checker: TraceChecker, out: pathlib.Path, timeout: float, limit: int,
-                secrets: list[str], env: Mapping[str, str] | None = None) -> dict:
+                secrets: list[str], env: Mapping[str, str] | None = None,
+                memory: Callable[[int], Any] | None = None) -> dict:
     """Lance argv et valide son JSONL au fil de l'eau : traces/<cas>.jsonl, stderr/<cas>.log. env remplace
-    l'environnement hérité."""
+    l'environnement hérité. memory (open_memory_reader, sous --observe) ouvre le lecteur mémoire du PID lancé :
+    la série (MemoryWatch) court du lancement à la fin du flux et s'arrête avant que le processus soit tué ou
+    attendu, donc tant que son PID ne peut désigner aucun autre processus ; le résultat la reporte sous memory,
+    datée depuis le retour de spawn, quand le processus existe."""
     case_id = checker.case_id
     status: str | None = None
     problem: dict | None = None
@@ -847,8 +1070,12 @@ def run_program(argv: list[str], checker: TraceChecker, out: pathlib.Path, timeo
     stderr_path = out / "stderr" / f"{case_id}.log"
     began = time.monotonic()
     proc = spawn(argv, env)
+    launched = time.monotonic()
     readers: list[threading.Thread] = []
+    watch: MemoryWatch | None = None
     try:
+        if memory is not None:
+            watch = MemoryWatch(memory(proc.pid), launched).start()
         with open(out / "traces" / f"{case_id}.jsonl", "wb") as trace, open(stderr_path, "wb") as err_log:
             items: queue.Queue = queue.Queue(maxsize=QUEUE_LINES)
             readers = [
@@ -865,6 +1092,8 @@ def run_program(argv: list[str], checker: TraceChecker, out: pathlib.Path, timeo
                     if timed_out:
                         break  # un descendant hors d'atteinte garde stdout ouvert
                     timed_out = True
+                    if watch is not None:
+                        watch.stop()  # avant kill_tree, qui peut récolter le processus et libérer son PID
                     kill_tree(proc)
                     deadline = time.monotonic() + KILL_GRACE_S
                     continue
@@ -889,6 +1118,8 @@ def run_program(argv: list[str], checker: TraceChecker, out: pathlib.Path, timeo
                     status, problem = "oversized", {"line": line_no, "reason": f"ligne de plus de {limit} octets"}
                 else:
                     status, problem = "truncated", {"line": line_no, "reason": "dernière ligne sans fin de ligne"}
+            if watch is not None:
+                watch.stop()  # fin du flux : la série s'arrête avant que le processus soit attendu
             if eof and not timed_out:
                 try:
                     proc.wait(timeout=max(deadline - time.monotonic(), 0))
@@ -899,6 +1130,8 @@ def run_program(argv: list[str], checker: TraceChecker, out: pathlib.Path, timeo
                 reader.join(timeout=READER_JOIN_S)
             pipes_held = any(reader.is_alive() for reader in readers)
     finally:
+        if watch is not None:
+            watch.stop()
         # Jamais d'orphelin, même sur exception : l'arbre restant est tué puis attendu.
         if POSIX or proc.poll() is None:
             kill_tree(proc)
@@ -940,6 +1173,7 @@ def run_program(argv: list[str], checker: TraceChecker, out: pathlib.Path, timeo
         "duration_ms": int((time.monotonic() - began) * 1000),
         "stderr_bytes": stderr_bytes[0],
         "problem": problem,
+        **({"memory": watch.report(proc.pid)} if watch is not None else {}),
     }
 
 
@@ -1292,9 +1526,12 @@ LOAD_TIMEOUT_S = 600.0
 LOAD_REPORT_VERSION = 1
 LOAD_DRIVERS = ("doctrust", "sqlx")  # sqlx : témoin pilote direct, référence de coût (crates/load/README.md)
 WITNESS_REPORT_VERSION = 1
-# Propre à chaque pilote : le pool, jugé par chaque run (pool_rule). Les mesures, elles, n'entrent dans
-# l'identité que par leur portée (witness_identity) : leurs durées sont le coût comparé.
-WITNESS_IGNORED = frozenset({"pool"})
+# Sous --observe (X1.4.b) : l'événement qui désigne le processus mesuré et les échantillons de fin d'unité.
+OBSERVED_EVENTS = frozenset({"engine", "sample"})
+# Propre à chaque pilote : le pool, jugé par chaque run (pool_rule), et l'observation, jugée par chaque run
+# (check_observation) : PID et mémoire diffèrent toujours. Les mesures, elles, n'entrent dans l'identité que par
+# leur portée (witness_identity) : leurs durées sont le coût comparé.
+WITNESS_IGNORED = frozenset({"pool", *OBSERVED_EVENTS})
 LOAD_CASES = {"growth": "load.growth", "reads": "load.reads", "slow-consumer": "load.slow-consumer",
               "worker": "load.worker", "writes": "load.writes"}
 WORKER_OPTIONS = ("requests", "concurrency", "rate", "keys", "corpus")
@@ -1315,6 +1552,11 @@ VERSION_LINE = re.compile(r"(doctrust-load \S+) \((release|debug)\)")  # crates/
 WARMUP_MAX = 100  # lots de préchauffage d'un worker, ou 10 % de ses demandes s'il en compte moins de 1 000
 # Unité d'une charge : celle dont le programme mesure chaque exemplaire (measure, portée).
 UNIT_SCOPES = {"writes": "batch", "growth": "batch", "reads": "query", "worker": "lot", "slow-consumer": "lot"}
+# Mesure qu'un sample suit immédiatement, à l'étape de son unité : la durée d'un paquet ou d'une lecture, le retard
+# qui clôt un lot (crates/load/src/worker.rs).
+OBSERVED_AFTER = {"writes": "batch", "growth": "batch", "reads": "query", "worker": "lag", "slow-consumer": "lag"}
+SAMPLE_KEYS = {"at_us", "rss_bytes", "peak_bytes", "in_flight", "leased"}
+ENGINE_KEYS = {"pid", "engine", "embedded", "source"}
 ACQUIRE_TIMEOUT_S = 5  # crates/load/src/harness.rs, ACQUIRE_TIMEOUT
 # Schéma et index que crates/load crée pour chaque scénario (writes.rs, reads.rs, worker.rs).
 WORKER_SCHEMA = ["CREATE TABLE slot (id BIGINT PRIMARY KEY, hits BIGINT NOT NULL)",
@@ -1329,8 +1571,6 @@ LOAD_SCHEMAS = {
     "worker": WORKER_SCHEMA,
     "slow-consumer": WORKER_SCHEMA,
 }
-MEASURED_PROCESS = ("doctrust-load seul : client, doctrust-dbal, pilote et SQLite embarqué ; le serveur "
-                    "PostgreSQL n'est pas compté")
 # Réglages des pilotes de doctrust, repris par le témoin (crates/driver-sqlite/src/Driver/SQLite3/Driver.rs,
 # crates/driver-postgres/src/Driver/PgSQL/Driver.rs, crates/load/src/direct.rs) ; test_endurance les y retrouve.
 ENGINE_SETTINGS = {
@@ -1434,8 +1674,34 @@ def check_pool(kind: str, data: dict) -> None:
             raise TraceError(f"pool : {key} est un entier positif ou nul")
 
 
+def check_sample(kind: str, data: dict) -> None:
+    """Échantillon de fin d'unité (--observe) : instant depuis le début de la charge, RSS et pic du processus en
+    octets, lots en vol et connexions prêtées ; des entiers seuls, jamais de valeur liée ni de message."""
+    exact_keys(kind, data, SAMPLE_KEYS)
+    for key in sorted(SAMPLE_KEYS):
+        if not is_int(data[key]) or data[key] < 0:
+            raise TraceError(f"sample : {key} est un entier positif ou nul")
+    if data["peak_bytes"] < data["rss_bytes"]:
+        raise TraceError("sample : peak_bytes est au moins rss_bytes")
+
+
+def check_engine(kind: str, data: dict) -> None:
+    """Processus mesuré (--observe) : son PID, le moteur, s'il l'embarque, et ce qu'il lit pour se relever."""
+    exact_keys(kind, data, ENGINE_KEYS)
+    if not is_int(data["pid"]) or data["pid"] <= 0:
+        raise TraceError("engine : pid est un entier strictement positif")
+    if data["engine"] not in ENGINES:
+        raise TraceError(f"engine : engine parmi {', '.join(ENGINES)}")
+    if not isinstance(data["embedded"], bool):
+        raise TraceError("engine : embedded est un booléen")
+    if data["source"] not in PROGRAM_SOURCES.values():
+        raise TraceError(f"engine : source parmi {', '.join(sorted(set(PROGRAM_SOURCES.values())))}")
+
+
 # Une charge émet aussi ses durées, ses lectures, ses lots et son pool ; une trace de cas les refuse toujours.
 LOAD_CHECKS = {**DATA_CHECKS, "measure": check_measure, "read": check_read, "lot": check_lot, "pool": check_pool}
+# Sous --observe seulement, le processus mesuré et ses échantillons ; sans, ce sont des événements inconnus.
+LOAD_OBSERVED_CHECKS = {**LOAD_CHECKS, "sample": check_sample, "engine": check_engine}
 
 
 def fnv1a(value: int, data: bytes) -> int:
@@ -1721,6 +1987,69 @@ def summarize(values: list[int]) -> dict | None:
     return {"min": min(values), "median": statistics.median_low(values), "max": max(values)} if values else None
 
 
+def observation_problem() -> str:
+    """Pourquoi --observe est refusé sur ce système."""
+    return (f"--observe : relevé mémoire non pris en charge sur {sys.platform} (Linux par /proc, Windows par "
+            "K32GetProcessMemoryInfo)")
+
+
+def check_observation(events: Iterable[dict], scenario: str, engine: str, memory: dict) -> dict:
+    """Contrôle d'une charge observée, sur les lignes valides de sa trace et la série du lanceur (memory) : un
+    seul événement engine, juste après lifecycle start, qui désigne le processus échantillonné (même PID), le
+    moteur lancé, ce qu'il embarque et le relevé de ce système ; exactement un sample par unité, juste après la
+    mesure qui la clôt (OBSERVED_AFTER), et aucun ailleurs ; une série sans défaut. Rend le PID et l'engine
+    annoncés, le nombre d'échantillons et le premier problème, suivi du nombre des autres (None sans problème)."""
+    after = OBSERVED_AFTER[scenario]
+    announced: dict | None = None
+    identity: list[str] = []
+    units: list[str] = []
+    engines = samples = 0
+    pending: int | None = None  # étape dont la mesure attend son échantillon
+    for index, event in enumerate(events):
+        kind = event["event"]
+        if pending is not None and kind != "sample":
+            units.append(f"étape {pending} : aucun échantillon après sa mesure {after}")
+            pending = None
+        if kind == "engine":
+            engines += 1
+            if engines > 1:
+                identity.append("engine répété : un seul processus est mesuré")
+                continue
+            announced = event["data"]
+            if index != 1 or event["phase"] != "setup":
+                identity.append("engine suit directement lifecycle start, en setup")
+        elif kind == "sample":
+            samples += 1
+            if pending is None or event["phase"] != "run" or event["step"] != pending:
+                place = f"étape {event['step']}" if event["phase"] == "run" else event["phase"]
+                units.append(f"{place} : échantillon hors de la fin d'une unité")
+            pending = None
+        elif kind == "measure" and event["phase"] == "run" and event["data"]["scope"] == after:
+            pending = event["step"]
+    if pending is not None:
+        units.append(f"étape {pending} : aucun échantillon après sa mesure {after}")
+    if announced is None:
+        identity.insert(0, "aucun événement engine : le processus mesuré n'est pas désigné")
+    else:
+        if announced["pid"] != memory["pid"]:
+            identity.insert(0, f"engine désigne le PID {announced['pid']}, qui n'est pas le processus échantillonné "
+                               f"(PID {memory['pid']})")
+        if announced["engine"] != engine:
+            identity.append(f"engine annonce le moteur {announced['engine']} au lieu de {engine}")
+        if announced["embedded"] != (engine == "sqlite"):
+            identity.append(f"engine : embedded vaut {json.dumps(announced['embedded'])} sous {engine} (seul SQLite "
+                            "est embarqué dans le processus)")
+        if announced["source"] != program_source():
+            identity.append(f"engine : relevé {announced['source']} au lieu de {program_source()} sur {sys.platform}")
+    series = [f"série du lanceur : {memory['problem']}"] if memory["problem"] is not None else []
+    problems = [*identity, *units, *series]
+    problem = None
+    if problems:
+        problem = problems[0] + (f" (et {len(problems) - 1} autre(s) problème(s))" if len(problems) > 1 else "")
+    return {"pid": announced["pid"] if announced else None, "engine": announced, "samples": samples,
+            "problem": problem}
+
+
 def load(args: argparse.Namespace) -> int:
     secrets = environment_secrets(os.environ)
     if any(contains_secret(arg, secrets) for arg in [args.program, *args.program_arg]):
@@ -1734,6 +2063,8 @@ def load(args: argparse.Namespace) -> int:
     out = pathlib.Path(args.out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         return fail(f"--out doit être absent ou vide : {out}", EXIT_USAGE)
+    if args.observe and memory_source() is None:
+        return fail(observation_problem(), EXIT_ENVIRONMENT)
     if args.engine == "postgres" and not os.environ.get(DSN_ENV[0], "").strip():
         return fail(f"--engine postgres exige {DSN_ENV[0]} dans l'environnement "
                     "(sh tools/db/postgres-test.sh env, passé par --env-file)", EXIT_ENVIRONMENT)
@@ -1752,7 +2083,8 @@ def load(args: argparse.Namespace) -> int:
     driver = [] if args.driver == "doctrust" else ["--driver", args.driver]
     argv = [program, *args.program_arg, "--engine", args.engine, "--scenario", args.scenario, *driver,
             *(arg for name, value in parameters.items() if value is not None
-              for arg in (f"--{name.replace('_', '-')}", str(value)))]
+              for arg in (f"--{name.replace('_', '-')}", str(value))),
+            *(["--observe"] if args.observe else [])]
     expected: dict
     if args.scenario in ("writes", "growth"):
         steps, state = writes_expectation(args.rows, args.batch_size, args.incomplete_batch, args.engine,
@@ -1779,6 +2111,7 @@ def load(args: argparse.Namespace) -> int:
         "engine": args.engine,
         "scenario": args.scenario,
         "driver": args.driver,
+        "observe": args.observe,
         "parameters": parameters,
         "diagnostic": diagnostic,
         "program": [args.program, *args.program_arg],
@@ -1793,25 +2126,34 @@ def load(args: argparse.Namespace) -> int:
     # Dossier temporaire à lui : une base SQLite laissée par un programme tué part avec lui.
     scratch = pathlib.Path(tempfile.mkdtemp(prefix="doctrust-load-"))
     env = {**os.environ, **{name: str(scratch) for name in ("TMPDIR", "TMP", "TEMP")}}
+    checks = LOAD_OBSERVED_CHECKS if args.observe else LOAD_CHECKS
     try:
-        result = run_program(argv, TraceChecker(case_id, secrets, LOAD_CHECKS), out, args.timeout,
-                             args.max_line_bytes, secrets, env)
+        result = run_program(argv, TraceChecker(case_id, secrets, checks), out, args.timeout,
+                             args.max_line_bytes, secrets, env, open_memory_reader if args.observe else None)
     except LaunchError as exc:
         shutil.rmtree(scratch, ignore_errors=True)
-        report.update(status="abnormal", aborted=str(exc), run=None, comparison=None, measures=None,
-                      leftover=None)
+        report.update(status="abnormal", aborted=str(exc), run=None, comparison=None, observation=None,
+                      measures=None, leftover=None)
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return fail(str(exc), EXIT_ENVIRONMENT)
     shutil.rmtree(scratch, ignore_errors=True)
     trace = out / "traces" / f"{case_id}.jsonl"
-    comparison = compare_load(expectation, read_trace(trace), secrets)
+    # L'attente ne porte que sur la charge : l'observation est jugée à part, et la trace reste celle de X1.3.
+    comparison = compare_load(expectation, (event for event in read_trace(trace)
+                                            if event["event"] not in OBSERVED_EVENTS), secrets)
+    observation = (check_observation(read_trace(trace), args.scenario, args.engine, result["memory"])
+                   if args.observe else None)
     status = "abnormal" if result["trace"] != "complete" else comparison["verdict"]
+    if observation is not None and observation["problem"] is not None:
+        status = "abnormal"
     leftover = load_leftover(result, out / "stderr" / f"{case_id}.log", scratch)
-    report.update(status=status, aborted=None, run=result, comparison=comparison,
+    report.update(status=status, aborted=None, run=result, comparison=comparison, observation=observation,
                   measures=load_measures(read_trace(trace), args.scenario), leftover=leftover)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     first = comparison["first_diff"]
     notes = [f"premier écart : {first['path']} ({first['status']})"] if first else []
+    if observation is not None and observation["problem"] is not None:
+        notes.insert(0, f"observation : {observation['problem']}")
     if result["trace"] != "complete":
         notes.insert(0, f"trace {result['trace']} : {(result['problem'] or {}).get('reason')}")
     if diagnostic:
@@ -2132,6 +2474,16 @@ def endurance_pair(out: pathlib.Path, index: int, order: list[str], reports: Map
     }
 
 
+def measured_process(engine: str) -> dict:
+    """Processus mesuré d'une série (§ X1.4 point 2) : doctrust-load seul, désigné par son PID ; SQLite y est
+    embarqué, le serveur PostgreSQL non."""
+    embedded = engine == "sqlite"
+    return {"program": "doctrust-load",
+            "pid": "celui du processus lancé, vérifié par l'événement engine de chaque run",
+            "includes": ["client", "doctrust-dbal", "pilote", *(["SQLite embarqué"] if embedded else [])],
+            "excludes": [] if embedded else ["serveur PostgreSQL"]}
+
+
 def series_break(report: dict | None, code: int, program_sha256: str | None) -> tuple[str | None, int]:
     """Ce qui interrompt une série après un run, et le code rendu : un refus de load (2) ou un programme non
     lançable (3), un run sans rapport, un programme sorti en 2 ou 3 (charge refusée, base ou URL perdue : la
@@ -2153,8 +2505,9 @@ def endurance(args: argparse.Namespace) -> int:
     """Rejoue un profil versionné en --runs répétitions appariées, doctrust et témoin SQLx dans l'ordre tiré de
     --seed, sur un build release (§ X1.4, points 1 et 4). Chaque run passe par load, dans runs/<ii>-<pilote>,
     et garde ses bruts. Une paire n'est comparable que si ses deux runs sont conformes et leurs traces
-    identiques ; seule une paire comparable reporte les durées de ses unités. manifest.json consigne la série
-    avant le premier run ; report.json, ses paires."""
+    identiques ; seule une paire comparable reporte les durées de ses unités. Chaque run est observé (load
+    --observe, § X1.4 point 2) : un système sans relevé mémoire rend 3 avant le manifeste. manifest.json consigne
+    la série avant le premier run ; report.json, ses paires."""
     secrets = environment_secrets(os.environ)
     if any(contains_secret(arg, secrets) for arg in [args.program, *args.program_arg]):
         return fail("un DSN, mot de passe ou jeton ne passe jamais par l'argv : le fournir par "
@@ -2167,6 +2520,8 @@ def endurance(args: argparse.Namespace) -> int:
     out = pathlib.Path(args.out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         return fail(f"--out doit être absent ou vide : {out}", EXIT_USAGE)
+    if memory_source() is None:
+        return fail(observation_problem(), EXIT_ENVIRONMENT)
     try:
         profiles = load_profiles(args.profiles)
     except ProfileError as exc:
@@ -2220,7 +2575,10 @@ def endurance(args: argparse.Namespace) -> int:
         "settings": ENGINE_SETTINGS[args.engine],
         "pool": {"size": parameters["concurrency"] if scenario in WORKER_SCENARIOS else 1,
                  "acquire_timeout_s": ACQUIRE_TIMEOUT_S, "doctrust": POOL_DOCTRUST, "witness": POOL_WITNESS},
-        "process": MEASURED_PROCESS,
+        "process": measured_process(args.engine),
+        "memory": {"launcher": {"source": memory_source(), "interval_s": SAMPLE_INTERVAL_S,
+                                "max_gap_ms": MAX_SAMPLE_GAP_MS},
+                   "program": {"event": "sample", "after": OBSERVED_AFTER[scenario], "source": program_source()}},
         "environment": environment,
         "timeout_s": args.timeout,
         "max_line_bytes": args.max_line_bytes,
@@ -2237,7 +2595,8 @@ def endurance(args: argparse.Namespace) -> int:
             folder = out / "runs" / f"{index:02d}-{driver}"
             code = load(argparse.Namespace(**vars(profile_arguments(profile)), engine=args.engine, driver=driver,
                                            out=str(folder), program=args.program, program_arg=args.program_arg,
-                                           timeout=args.timeout, max_line_bytes=args.max_line_bytes))
+                                           timeout=args.timeout, max_line_bytes=args.max_line_bytes,
+                                           observe=True))
             path = folder / "report.json"
             report = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
             entries[driver] = run_entry(out, folder, case_id, report, code)
@@ -2312,6 +2671,9 @@ def add_load_arguments(charge: argparse.ArgumentParser) -> None:
                         help="délai de la charge, en secondes (de chaque run sous witness)")
     charge.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
                         help="taille maximale d'une ligne d'événement")
+    charge.add_argument("--observe", action="store_true",
+                        help="relève la mémoire du programme : série du lanceur sur son PID au moins chaque seconde, "
+                             "et un échantillon du programme après chaque unité (Linux et Windows seulement)")
 
 
 def build_parser() -> argparse.ArgumentParser:

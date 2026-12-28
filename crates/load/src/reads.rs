@@ -332,6 +332,8 @@ impl Reads {
             let outcome = rt.block_on(perform(access, platform, shape, read));
             let elapsed = begun.elapsed();
             total += elapsed;
+            // Hors de la durée mesurée : la lecture est finie, et son bail aussi.
+            let sample = emitter.sample(0, access.leased());
             let stop = match outcome {
                 Ok(tally) => {
                     emitter.emit(step, "read", tally.to_json(read, shape.mode))?;
@@ -348,6 +350,7 @@ impl Reads {
                 "measure",
                 json!({"scope": "query", "elapsed_us": micros(elapsed)}),
             )?;
+            emitter.emit_sample(step, sample)?;
             if let Some(reason) = stop {
                 return Err(Failure::Stopped(reason));
             }

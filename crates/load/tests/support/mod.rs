@@ -8,7 +8,7 @@
 use serde_json::{json, Value as Json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_doctrust-load");
@@ -66,6 +66,8 @@ pub struct Run {
     pub stdout: String,
     pub stderr: String,
     pub events: Vec<Json>,
+    /// PID du programme lancé.
+    pub pid: u32,
 }
 
 /// Lance le programme avec `args`, dossier temporaire `tmp`. `env` ajoute (`Some`) ou
@@ -76,14 +78,19 @@ pub fn run(args: &[&str], tmp: &Path, env: &[(&str, Option<&str>)]) -> Run {
         .args(args)
         .env("TMPDIR", tmp)
         .env("TMP", tmp)
-        .env("TEMP", tmp);
+        .env("TEMP", tmp)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     for (name, value) in env {
         match value {
             Some(value) => command.env(name, value),
             None => command.env_remove(name),
         };
     }
-    let output = command.output().expect("lancement du programme");
+    let child = command.spawn().expect("lancement du programme");
+    let pid = child.id();
+    let output = child.wait_with_output().expect("fin du programme");
     let stdout = String::from_utf8(output.stdout).expect("stdout en UTF-8");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let events = stdout
@@ -97,7 +104,75 @@ pub fn run(args: &[&str], tmp: &Path, env: &[(&str, Option<&str>)]) -> Run {
         stdout,
         stderr,
         events,
+        pid,
     }
+}
+
+/// Événements qu'ajoute `--observe`, absents sinon.
+pub const OBSERVED: [&str; 2] = ["engine", "sample"];
+
+/// Champs d'un échantillon, recopiés de `crates/load/README.md`.
+const SAMPLE_FIELDS: [&str; 5] = ["at_us", "rss_bytes", "peak_bytes", "in_flight", "leased"];
+
+/// `args` sous observation (`--observe`).
+pub fn observed(args: &[String]) -> Vec<String> {
+    let mut args = args.to_vec();
+    args.push("--observe".to_owned());
+    args
+}
+
+/// La trace sans ce qu'ajoute `--observe`.
+pub fn without_observation(events: &[Json]) -> Vec<Json> {
+    events
+        .iter()
+        .filter(|e| !OBSERVED.contains(&e["event"].as_str().unwrap_or("")))
+        .cloned()
+        .collect()
+}
+
+/// Vérifie ce qu'ajoute `--observe` à la trace de `run` sur `engine` : l'événement
+/// `engine` juste après `lifecycle start`, au PID du programme lancé, puis un `sample`
+/// juste après chaque mesure de portée `after` (fin d'unité), à la même étape, et nulle
+/// part ailleurs. Rend les échantillons, dans l'ordre de la trace.
+pub fn check_observation(run: &Run, engine: &str, after: &str) -> Vec<Json> {
+    let events = &run.events;
+    let source = if cfg!(windows) {
+        "K32GetProcessMemoryInfo"
+    } else {
+        "/proc/self/status"
+    };
+    let engines: Vec<&Json> = events.iter().filter(|e| e["event"] == "engine").collect();
+    assert_eq!(engines.len(), 1, "{engines:?}");
+    assert_eq!(events[1]["event"], json!("engine"), "{}", events[1]);
+    assert_eq!(events[1]["phase"], json!("setup"), "{}", events[1]);
+    assert_eq!(
+        events[1]["data"],
+        json!({"pid": run.pid, "engine": engine, "embedded": engine == "sqlite", "source": source})
+    );
+    let closes = |event: &Json| event["event"] == "measure" && event["data"]["scope"] == after;
+    let mut samples = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        if closes(event) {
+            let next = &events[index + 1];
+            assert_eq!(next["event"], json!("sample"), "sans échantillon : {event}");
+            assert_eq!(next["step"], event["step"], "{next}");
+        }
+        if event["event"] != "sample" {
+            continue;
+        }
+        assert!(closes(&events[index - 1]), "échantillon isolé : {event}");
+        let data = event["data"].as_object().expect("objet");
+        let mut keys: Vec<&str> = data.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let mut expected = SAMPLE_FIELDS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(keys, expected, "{event}");
+        assert!(data.values().all(Json::is_u64), "{event}");
+        let (rss, peak) = (data["rss_bytes"].as_u64(), data["peak_bytes"].as_u64());
+        assert!(rss > Some(0) && peak >= rss, "{event}");
+        samples.push(event["data"].clone());
+    }
+    samples
 }
 
 /// Arguments du scénario `writes`.

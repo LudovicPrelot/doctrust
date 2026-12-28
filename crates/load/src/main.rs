@@ -13,14 +13,21 @@
 //! `--version`, seul, affiche `doctrust-load <version> (<release|debug>)` : `run.py endurance`
 //! (X1.4) ne mesure qu'un build release.
 //!
+//! `--observe`, sans valeur, ajoute à la trace ce qu'en relève le programme lui-même
+//! (docs/reference-php-et-memoire.md § X1.4, point 2) : l'événement `engine` après
+//! `lifecycle start`, puis un `sample` après chaque fin de lot, de paquet ou de lecture
+//! ([`memory`]). Sans lui, la trace est celle de X1.3. Sur un système dont la mémoire ne
+//! se relève pas (ni Linux ni Windows), il est refusé avant le premier événement (code 3).
+//!
 //! `--driver sqlx` (défaut `doctrust`) exécute la section mesurée directement par SQLx :
 //! c'est le témoin de coût ([`direct`]), mêmes instructions, mêmes paramètres et mêmes
 //! transactions ; initialisation et vérification restent celles de doctrust.
 //!
 //! Il crée une base fraîche, y exécute la charge par l'API publique de `doctrust-dbal`,
 //! vérifie ce qu'elle a observé et écrit sur stdout un événement JSONL par observation
-//! (format v1 de `tools/bench/README.md`, plus les événements `measure`, `read`, `lot` et
-//! `pool`). Diagnostics sur stderr. Codes de sortie : voir [`Failure`].
+//! (format v1 de `tools/bench/README.md`, plus les événements `measure`, `read`, `lot`,
+//! `pool` et, sous `--observe`, `engine` et `sample`). Diagnostics sur stderr. Codes de
+//! sortie : voir [`Failure`].
 
 mod access;
 mod direct;
@@ -28,6 +35,7 @@ mod entries;
 mod events;
 mod fresh;
 mod harness;
+mod memory;
 mod observe;
 mod reads;
 mod worker;
@@ -35,6 +43,7 @@ mod writes;
 
 use access::Driver;
 use entries::Plan;
+use events::Observer;
 use fresh::Engine;
 use reads::{Mode, Shape};
 use std::ffi::OsString;
@@ -50,7 +59,8 @@ const USAGE: &str = "usage : doctrust-load --engine <sqlite|postgres> [--driver 
                      | --scenario worker --requests <n> --concurrency <n> --rate <n> --keys <n> --corpus <n> \
                      | --scenario slow-consumer --requests <n> --concurrency <n> --rate <n> --keys <n> \
                      --corpus <n> --consumer-delay-us <n> \
-                     | --scenario growth --rows <n> --batch-size <n> --payload <octets>)\n\
+                     | --scenario growth --rows <n> --batch-size <n> --payload <octets>) \
+                     [--observe]\n\
                      ou : doctrust-load --version";
 
 /// Raison d'un arrêt, et code de sortie du programme.
@@ -60,7 +70,7 @@ pub enum Failure {
     Stopped(String),
     /// Usage invalide : code 2.
     Usage(String),
-    /// Environnement absent (DSN, base) : code 3.
+    /// Environnement absent (DSN, base, relevé mémoire) : code 3.
     Environment(String),
 }
 
@@ -108,7 +118,12 @@ struct Args {
     engine: Engine,
     driver: Driver,
     scenario: Scenario,
+    /// `--observe` : relevé du programme par lui-même (X1.4, point 2).
+    observe: bool,
 }
+
+/// Drapeau sans valeur de l'observation.
+const OBSERVE: &str = "--observe";
 
 /// Options de la charge du worker.
 const WORKER_FLAGS: [&str; 5] = [
@@ -149,8 +164,16 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
         }
     }
     let mut values: Vec<Option<OsString>> = vec![None; names.len()];
+    let mut observe = false;
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
+        if flag == OBSERVE {
+            if observe {
+                return Err(usage(format!("{OBSERVE} répété")));
+            }
+            observe = true;
+            continue;
+        }
         let Some(index) = flag
             .to_str()
             .and_then(|text| names.iter().position(|name| *name == text))
@@ -276,6 +299,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, Failure>
         engine,
         driver,
         scenario,
+        observe,
     })
 }
 
@@ -296,6 +320,16 @@ fn asks_version(args: &[OsString]) -> bool {
     matches!(args, [only] if only == "--version")
 }
 
+/// Observation demandée par `--observe` : un premier relevé doit réussir, sinon le
+/// système n'est pas pris en charge (code 3, stdout vide).
+fn observer(observe: bool) -> Result<Option<Observer>, Failure> {
+    if !observe {
+        return Ok(None);
+    }
+    memory::read().map_err(|reason| Failure::Environment(format!("{OBSERVE} : {reason}")))?;
+    Ok(Some(Observer::start()))
+}
+
 fn main() {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if asks_version(&args) {
@@ -303,13 +337,15 @@ fn main() {
         return;
     }
     let outcome = parse_args(args).and_then(|args| {
+        let observer = observer(args.observe)?;
         let out = std::io::stdout().lock();
+        let (engine, driver) = (args.engine, args.driver);
         match args.scenario {
-            Scenario::Writes(writes) => harness::run(args.engine, args.driver, &writes, out),
+            Scenario::Writes(writes) => harness::run(engine, driver, &writes, out, observer),
             Scenario::Reads(shape) => {
-                harness::run(args.engine, args.driver, &reads::Reads(shape), out)
+                harness::run(engine, driver, &reads::Reads(shape), out, observer)
             }
-            Scenario::Worker(worker) => harness::run(args.engine, args.driver, &worker, out),
+            Scenario::Worker(worker) => harness::run(engine, driver, &worker, out, observer),
         }
     });
     if let Err(failure) = outcome {
@@ -358,6 +394,32 @@ mod tests {
     }
 
     #[test]
+    fn observing_is_a_flag_without_value_given_once() {
+        let observe = |list: &[&str]| args(list).map(|parsed| parsed.observe);
+        assert_eq!(observe(&WORKER), Ok(false));
+        let first: Vec<&str> = ["--observe"].iter().chain(&WORKER).copied().collect();
+        assert_eq!(observe(&first), Ok(true));
+        let mut middle = WORKER.to_vec();
+        middle.insert(4, "--observe");
+        assert_eq!(observe(&middle), Ok(true));
+        let mut last = WORKER.to_vec();
+        last.push("--observe");
+        assert_eq!(observe(&last), Ok(true));
+        last.push("--observe");
+        assert!(matches!(
+            observe(&last),
+            Err(Failure::Usage(reason)) if reason.starts_with("--observe répété")
+        ));
+        // Sans valeur : ce qui le suit est lu comme le drapeau suivant.
+        let mut valued = WORKER.to_vec();
+        valued.extend(["--observe", "yes"]);
+        assert!(matches!(
+            observe(&valued),
+            Err(Failure::Usage(reason)) if reason.starts_with("argument inconnu : yes")
+        ));
+    }
+
+    #[test]
     fn the_arguments_are_read() {
         assert_eq!(
             args(&[
@@ -378,6 +440,7 @@ mod tests {
                 scenario: Scenario::Writes(Writes::records(
                     Plan::new(20_000, 500, Some(3)).expect("plan")
                 )),
+                observe: false,
             })
         );
         assert_eq!(
@@ -413,6 +476,7 @@ mod tests {
                 engine: Engine::Sqlite,
                 driver: Driver::Doctrust,
                 scenario: Scenario::Reads(Shape::new(1_000, 50, 250, Mode::Stream).expect("forme")),
+                observe: false,
             })
         );
         assert_eq!(

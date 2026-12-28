@@ -458,3 +458,134 @@ fn the_sqlx_witness_replays_every_load_with_the_same_trace() {
     let run = same_as_witness(ENGINE, &slow.args(ENGINE), SLOW_CASE, &[]);
     slow.check(&run.events, DUPLICATE);
 }
+
+/// Charges observées : arguments, cas, portée de la mesure qui clôt une unité, unités.
+fn observed_loads() -> Vec<(Vec<String>, &'static str, &'static str, u64)> {
+    let worker = small_worker();
+    let slow = WorkerLoad {
+        requests: 20,
+        delay_us: Some(200),
+        ..small_worker()
+    };
+    vec![
+        (
+            writes_args(ENGINE, 2_000, 500, Some(1)),
+            WRITES_CASE,
+            "batch",
+            4,
+        ),
+        (
+            growth_args(ENGINE, 300, 100, 2_048),
+            GROWTH_CASE,
+            "batch",
+            3,
+        ),
+        (
+            reads_args(ENGINE, 250, 3, 100, None),
+            READS_CASE,
+            "query",
+            3,
+        ),
+        (worker.args(ENGINE), WORKER_CASE, "lag", worker.requests),
+        (slow.args(ENGINE), SLOW_CASE, "lag", slow.requests),
+    ]
+}
+
+#[test]
+fn observing_adds_the_engine_and_one_sample_after_each_unit() {
+    for (args, case, after, units) in observed_loads() {
+        let plain = load_ok(ENGINE, &args, case, &[]);
+        let run = load_ok(ENGINE, &observed(&args), case, &[]);
+        let samples = check_observation(&run, ENGINE, after);
+        assert_eq!(samples.len() as u64, units, "{case}");
+        // Hors de ce qu'ajoute l'observation, la trace reste celle de X1.3.
+        assert_eq!(
+            without_measures_and_pool(&without_observation(&run.events)),
+            without_measures_and_pool(&plain.events),
+            "{case}"
+        );
+        assert_eq!(without_observation(&plain.events), plain.events, "{case}");
+        check_leases(&samples, after, case);
+    }
+}
+
+/// Valeur entière `name` d'un échantillon.
+fn field(sample: &serde_json::Value, name: &str) -> u64 {
+    sample[name].as_u64().expect(name)
+}
+
+/// Lots en vol et baux d'échantillons de la même charge, quel que soit le pilote.
+fn check_leases(samples: &[serde_json::Value], after: &str, case: &str) {
+    if after == "lag" {
+        // Lots simultanés : un lot finit alors qu'un autre est encore en vol. Un lot tient
+        // au plus un bail, et celui qui vient de finir a rendu le sien.
+        let width = small_worker().concurrency;
+        assert!(
+            samples.iter().all(|s| field(s, "in_flight") < width),
+            "{case}"
+        );
+        assert!(
+            samples
+                .iter()
+                .all(|s| field(s, "leased") <= field(s, "in_flight")),
+            "{case} : {samples:?}"
+        );
+        assert!(samples.iter().any(|s| field(s, "in_flight") > 0), "{case}");
+    } else {
+        // Unités successives : rien en vol, et le bail de l'unité finie est rendu.
+        for sample in samples {
+            assert_eq!(
+                (field(sample, "in_flight"), field(sample, "leased")),
+                (0, 0),
+                "{case}"
+            );
+        }
+        let at: Vec<u64> = samples.iter().map(|s| field(s, "at_us")).collect();
+        let peaks: Vec<u64> = samples.iter().map(|s| field(s, "peak_bytes")).collect();
+        assert!(at.is_sorted() && peaks.is_sorted(), "{case} : {samples:?}");
+    }
+}
+
+#[test]
+fn observing_a_long_worker_does_not_grow_the_memory_it_measures() {
+    // Le worker garde l'échantillon de chaque lot jusqu'à la fin de la charge : s'il
+    // allouait, la mémoire relevée croîtrait avec le nombre de lots (environ 0,8 Kio par lot
+    // pour un JSON gardé, soit près de 2,4 Mo ici). Sans allocation, il ne croît pas d'une
+    // page sur 6 000 lots.
+    let load = WorkerLoad {
+        requests: 3_000,
+        concurrency: 1,
+        ..small_worker()
+    };
+    let run = load_ok(ENGINE, &observed(&load.args(ENGINE)), WORKER_CASE, &[]);
+    let samples = check_observation(&run, ENGINE, "lag");
+    let (first, last) = (
+        field(&samples[0], "rss_bytes"),
+        field(&samples[2_999], "rss_bytes"),
+    );
+    assert!(
+        last.saturating_sub(first) < 1 << 20,
+        "RSS de {first} octets au premier lot, {last} au dernier"
+    );
+}
+
+#[test]
+fn the_sqlx_witness_is_observed_the_same_way() {
+    for (args, case, after, units) in observed_loads() {
+        let args = observed(&args);
+        let doctrust = load_ok(ENGINE, &args, case, &[]);
+        let sqlx = load_ok(ENGINE, &witness(&args), case, &[]);
+        for run in [&doctrust, &sqlx] {
+            let samples = check_observation(run, ENGINE, after);
+            assert_eq!(samples.len() as u64, units, "{case}");
+            // Les baux se comptent de même sous SQLx, qui rend pourtant ses connexions
+            // par une tâche à part.
+            check_leases(&samples, after, case);
+        }
+        assert_eq!(
+            without_measures_and_pool(&without_observation(&doctrust.events)),
+            without_measures_and_pool(&without_observation(&sqlx.events)),
+            "{case}"
+        );
+    }
+}
