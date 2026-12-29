@@ -2,9 +2,9 @@
 //!
 //! Chaque module calqué garde le chemin relatif, la casse et le nom de base de sa
 //! source PHP et il est déclaré par `#[path]`. `#[allow(non_snake_case)]` est posé sur
-//! le module calqué et s’hérite de tout son contenu : quand de vrais symboles y
-//! seront portés, il sera ramené à eux (§ K1.2 point 2). Ce `lib.rs` est de
-//! l’infrastructure de build.
+//! le module calqué et s’hérite de tout son contenu : le compilateur n’y signale donc
+//! pas un ajout du projet écrit en camelCase. Ce `lib.rs` est de l’infrastructure de
+//! build.
 
 #[allow(non_snake_case)]
 #[path = "EntityManager.rs"]
@@ -18,3 +18,18 @@ pub mod Internal {
         pub mod ObjectHydrator;
     }
 }
+
+#[allow(non_snake_case)]
+pub mod Mapping {
+    // lib.rs est un fichier mod-rs : les chemins se résolvent dans src/Mapping/.
+    #[path = "ClassMetadata.rs"]
+    pub mod ClassMetadata;
+    #[path = "FieldMapping.rs"]
+    pub mod FieldMapping;
+    #[path = "MappingException.rs"]
+    pub mod MappingException;
+}
+
+pub mod message;
+
+pub use message::ErrorMessage;

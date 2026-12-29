@@ -317,10 +317,12 @@
       "requires": [
         "R3.2"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "completion": "Registre immuable, validation des clés et relations, fixtures de mapping valides et invalides.",
-      "evidence": [],
-      "note": null
+      "evidence": [
+        "R4.1.a (DOCT-135) miroirs ported src/Mapping/{ClassMetadata,FieldMapping,MappingException}.rs : ClassMetadata::new (table ou schéma.table), mapField, getFieldMapping, hasField, getFieldNames, getColumnName, getColumnNames, getFieldForColumn, getTypeOfField, isNullable, getName, getTableName, getSchemaName ; ajouts insertable_columns et updatable_columns (champ et colonne) ; refus sans effet sur la métadonnée : champ ou colonne en double (casse ASCII ignorée pour une colonne), nom mal formé (bornes en octets, contrôles, U+2028 et U+2029, accent grave isolé), type hors de la matrice ; fichier propre crates/orm/src/message.rs (clés orm.mapping.*), sur la macro catalogue! désormais partagée par le DBAL, dont les tests ne changent pas ; 5 tests de ClassMetadataTest portés, premiers tests reliés dans file-map.json ; 30 mutations sur 30 détectées ; runs artifacts/R4.1/ : rouge 20261229T211742Z-c84ec07 (17 échecs), rouge après relecture 20261229T214036Z-c84ec07 (5 échecs), fmt et clippy 20261229T214233Z-c84ec07, tests du workspace 20261229T214247Z-c84ec07 (478 réussis) ; check-map ok"
+      ],
+      "note": "Restent la clé (DOCT-136), les relations (DOCT-137), le registre (DOCT-138), la configuration JSON et les fixtures (DOCT-139)."
     },
     {
       "id": "R4.2",
@@ -489,7 +491,7 @@
       "status": "todo",
       "completion": "Appels PHP d’origine délégués au Rust, signatures exactes et durée de vie de connexion et d’entités vérifiées.",
       "evidence": [],
-      "note": null
+      "note": "Horodatages, dates et JSON n'ont pas encore de type dans la matrice des valeurs (R2.1), et le mapping les refuse (R4.1). Ils couvrent 96 des 282 colonnes de Caracal, traits compris (relevé du 29 décembre 2026) : à ajouter avant de faire tourner cette application."
     },
     {
       "id": "K1.4",

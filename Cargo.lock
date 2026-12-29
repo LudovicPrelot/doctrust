@@ -237,6 +237,9 @@ dependencies = [
 [[package]]
 name = "doctrust-orm"
 version = "0.1.0"
+dependencies = [
+ "doctrust-dbal",
+]
 
 [[package]]
 name = "dotenvy"
