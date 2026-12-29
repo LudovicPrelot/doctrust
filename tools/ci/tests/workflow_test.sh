@@ -179,6 +179,27 @@ else
   in_step "le témoin injecte les fautes du worker" conformance "témoin sqlx worker sqlite" '^[[:space:]]*--requests 400 --concurrency 4 '
   in_step "le témoin relève la mémoire de ses deux runs (X1.4.b)" conformance "témoin sqlx worker sqlite" ' --corpus 1000 --observe[[:space:]]*$'
   in_step "le témoin garde ses deux runs" conformance "témoin sqlx worker sqlite" '^[[:space:]]*--out artifacts/X1\.3/sqlite-witness-worker[[:space:]]*$'
+  # X1.4.e : la CI construit aussi le binaire release et rejoue sur SQLite un essai d'endurance
+  # court, par la commande de la campagne. Elle contrôle la commande, pas les durées : à deux
+  # répétitions, le lanceur marque ses ratios incertains sans échouer.
+  in_step "le job SQLite compile le programme de charge en release" conformance "Programme de charge release" '^[[:space:]]*run:[[:space:]]*cargo build --release --locked -p doctrust-load[[:space:]]*$'
+  in_step "la compilation release porte un id" conformance "Programme de charge release" '^[[:space:]]*id:[[:space:]]*load-release[[:space:]]*$'
+  in_step "le programme release est compilé même si un rejeu précédent diverge" conformance "Programme de charge release" '^[[:space:]]*if:[[:space:]]*\$\{\{ !cancelled\(\) \}\}[[:space:]]*$'
+  count_in_job "le job SQLite rejoue un seul essai X1.4" conformance 'tools/evidence/run\.sh --task X1\.4 ' 1
+  count_in_job "aucun job serveur ne rejoue d'essai X1.4" postgres 'tools/evidence/run\.sh --task X1\.4 ' 0
+  in_step "l'essai court a lieu même si un rejeu précédent diverge, pas sans binaire release" conformance "endurance courte sqlite" "^[[:space:]]*if:[[:space:]]*\\\$\\{\\{ !cancelled\\(\\) && steps\\.load-release\\.outcome == 'success' \\}\\}[[:space:]]*\$"
+  in_step "l'essai court passe par l'enregistreur" conformance "endurance courte sqlite" 'sh tools/evidence/run\.sh --task X1\.4 '
+  in_step "l'essai court rejoue le profil smoke en deux répétitions" conformance "endurance courte sqlite" '^[[:space:]]*-- python3 -I tools/bench/run\.py endurance --profile smoke --engine sqlite --runs 2[[:space:]]*$'
+  in_step "l'essai court garde sa série" conformance "endurance courte sqlite" '^[[:space:]]*--out artifacts/X1\.4/sqlite-endurance-smoke[[:space:]]*$'
+  # Placé avant sa compilation, l'essai serait sauté sans bruit : sa condition lit un résultat encore vide.
+  order=$(job_block conformance | sed -n 's/^      - name: //p' \
+    | grep -Fx -e "Programme de charge release" -e "endurance courte sqlite" | tr '\n' '|')
+  if [ "$order" = "Programme de charge release|endurance courte sqlite|" ]; then ok "l'essai court suit la compilation release"
+  else ko "l'essai court suit la compilation release" "ordre lu : $order"; fi
+  last_step=$(job_block conformance | sed -n 's/^      - name: //p' | tail -n 1)
+  if [ "$last_step" = "Preuves du run" ]; then ok "les preuves du job SQLite sont publiées après le dernier essai"
+  else ko "les preuves du job SQLite sont publiées après le dernier essai" "dernière étape : $last_step"; fi
+  has_not "aucune étape ne masque son échec" '^[^#]*(continue-on-error:|\|\|[[:space:]]*(true|:)([[:space:]]|$))'
   others=$(grep -Eo 'rust:[0-9][^[:space:]"]*' "$WF" | grep -Fxv "rust:$CHANNEL-bookworm" || true)
   if [ -z "$others" ]; then ok "toute mention d'image Rust suit le canal"
   else ko "toute mention d'image Rust suit le canal" "$(printf '%s' "$others" | tr '\n' ' ')"; fi

@@ -509,3 +509,49 @@ python -I tools/bench/run.py compare --baseline artifacts/X1.4/baseline --candid
   - 70 : erreur interne.
 
 Aucun résultat n'est jugé : les seuils relèvent de X1.5.
+
+## Campagne
+
+Une campagne relève, pour chaque moteur et chaque profil hors `smoke`, deux séries de dix répétitions du même binaire, puis leur `compare`. La série a donne les ratios doctrust / SQLx, la série b dit s'ils se reproduisent, et le `compare` A/A donne le bruit de la machine. Les résultats de la première campagne sont dans docs/reference-php-et-memoire.md § X1.4.
+
+```sh
+# Script sh, lancé depuis un worktree propre au commit à mesurer. SERIES : dossier absolu, hors de ce worktree.
+IMAGE=rust:1.99.1-bookworm
+SERVEUR=
+mkdir -p "$SERIES" || exit 1
+preuve() {
+  sh tools/evidence/run.sh --task X1.4 --seed 1 --toolchain "$IMAGE" ${SERVEUR:+--server "$SERVEUR"} -- "$@"
+}
+banc() {
+  preuve docker run --rm --user "$(id -u):$(id -g)" $RESEAU -v doctrust-target-campagne:/target:ro -v "$PWD":/w:ro \
+    -v "$SERIES":/series -w /w "$IMAGE" python3 -I tools/bench/run.py "$@"
+}
+preuve docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target-campagne:/target \
+  -v doctrust-cargo:/usr/local/cargo/registry -v "$PWD":/w:ro -w /w "$IMAGE" \
+  cargo build --release --locked -p doctrust-load || exit 1
+sleep 20  # la machine se calme après la compilation
+for moteur in sqlite postgres; do
+  RESEAU="--network none"
+  if [ "$moteur" = postgres ]; then
+    sh tools/db/postgres-test.sh up || exit 1
+    RESEAU="--network doctrust-test --env-file $(sh tools/db/postgres-test.sh env)"
+    SERVEUR="PostgreSQL 18.3"
+  fi
+  for profil in reads-fanout-2 reads-fanout-50 growth-64k writes-100k slow-consumer worker-long; do
+    for serie in a b; do
+      banc endurance --profile "$profil" --engine "$moteur" --runs 10 \
+        --program /target/release/doctrust-load --out "/series/$moteur-$profil-$serie"
+    done
+    banc compare --baseline "/series/$moteur-$profil-a" --candidate "/series/$moteur-$profil-b" \
+      --out "/series/$moteur-$profil-compare"
+  done
+done
+sh tools/db/postgres-test.sh down
+```
+
+- **Durée.** Environ 2 h 25 pour les 24 séries : 24 min par série de `worker-long`, 7 min pour `slow-consumer`, 2 à 4 min pour `writes-100k`, moins de 2 min pour les autres. Une série de `worker-long` occupe environ 400 Mio.
+- **Machine.** Une seule charge à la fois, sans build, test, calcul ni autre session de travail à côté. Un lanceur resté plus d'une seconde sans relever la mémoire fait écarter la répétition, et un `compare` A/A éloigné de 1 signale une machine instable.
+- **Binaire.** Le volume cargo est propre à la campagne. Un binaire reconstruit pendant une série l'interrompt (code 3).
+- **Preuves.** Chaque commande passe par `tools/evidence/run.sh`, qui note le commit et l'état du worktree, d'où un worktree propre.
+- **Série à rejouer.** Une série incomplète (code 1), ou pendant laquelle autre chose a tourné, est rejouée, puis son `compare` est refait. Toutes les séries sont gardées, et le résultat le dit. Une série n'est jamais choisie pour ses chiffres.
+- **CI.** Le job `conformance (sqlite)` construit le binaire release et rejoue `endurance --profile smoke --engine sqlite --runs 2`. Il contrôle la commande et ne mesure rien : à deux répétitions, les ratios sont marqués incertains.

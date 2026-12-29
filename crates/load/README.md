@@ -14,10 +14,10 @@ target/debug/doctrust-load --engine sqlite --scenario worker --requests 2000 --c
 cargo test --locked -p doctrust-load                           # unitaires et SQLite
 cargo test --locked -p doctrust-load --features test-postgres  # + PostgreSQL réel
 cargo build --release --locked -p doctrust-load
-target/release/doctrust-load --version                        # doctrust-load 0.0.0 (release)
+target/release/doctrust-load --version                        # doctrust-load 0.1.0 (release)
 ```
 
-`--version`, seul argument, affiche `doctrust-load <version du crate> (<release|debug>)` et sort en 0. Le profil se lit à la compilation (`debug_assertions`). `tools/bench/run.py endurance` (X1.4) le lit avant tout run et refuse un build debug : les mesures exigent `cargo build --release --locked`. Accompagné d'un autre argument, `--version` est un argument inconnu (code 2).
+`--version`, seul argument, affiche `doctrust-load <version du crate> (<release|debug>)` et sort en 0. Le profil se lit à la compilation (`debug_assertions`). `tools/bench/run.py endurance` (X1.4) le lit avant tout run et refuse un build debug : les mesures exigent `cargo build --release --locked`. Accompagné d'un autre argument, `--version` est un argument inconnu (code 2). Les résultats de la campagne release sont dans docs/reference-php-et-memoire.md § X1.4.
 
 Les tests PostgreSQL demandent `ORM_TEST_POSTGRES_URL` (`sh tools/db/postgres-test.sh up`, puis `--env-file`). Sans la feature, ils sont compilés mais ignorés. En CI, `sh tools/ci/check.sh postgres` les lance avec ceux du pilote PostgreSQL.
 

@@ -243,6 +243,20 @@ jobs:
           -- python3 -I tools/bench/run.py witness --engine sqlite --scenario worker
           --requests 400 --concurrency 4 --rate 500 --keys 64 --corpus 1000 --observe
           --out artifacts/X1.3/sqlite-witness-worker
+      # Essai d'endurance court (X1.4.e) : la campagne se relève en local, sur une machine
+      # sans autre charge (tools/bench/README.md § Campagne). Ici, le binaire release et la
+      # commande sont contrôlés, pas les durées : deux répétitions ne concluent rien.
+      - name: Programme de charge release
+        id: load-release
+        if: ${{ !cancelled() }}
+        run: cargo build --release --locked -p doctrust-load
+      - name: endurance courte sqlite
+        if: ${{ !cancelled() && steps.load-release.outcome == 'success' }}
+        run: >-
+          DOCTRUST_ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+          sh tools/evidence/run.sh --task X1.4 --toolchain "rust:1.99.1-bookworm"
+          -- python3 -I tools/bench/run.py endurance --profile smoke --engine sqlite --runs 2
+          --out artifacts/X1.4/sqlite-endurance-smoke
       - name: Preuves du run
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

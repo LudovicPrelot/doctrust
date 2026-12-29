@@ -200,6 +200,113 @@ python tools/bench/run.py endurance --profile worker-long --engine sqlite --runs
 python tools/bench/run.py compare --baseline artifacts/X1.4/baseline --candidate artifacts/X1.4/sqlite --out artifacts/X1.5/sqlite
 ```
 
+Livré par DOCT-31 au niveau DBAL (sous-tâches DOCT-129 à DOCT-133). La story a été limitée au DBAL le 2026-12-24 : les mesures de l'ORM reviennent à X1.4.f (DOCT-134). Les options, les rapports et les codes de sortie sont décrits dans `tools/bench/README.md`, aux § Observation mémoire, Endurance, Comparaison de séries et Campagne.
+
+- **Point 1, build et répétitions** (DOCT-129). `endurance` refuse un build debug. Il rejoue un profil en répétitions appariées, doctrust et le témoin SQLx, dans un ordre équilibré tiré de la graine. `manifest.json` consigne le build, le schéma, les réglages, le transport et le pooling avant le premier run. Le démarrage à froid et le préchauffage sont relevés à part.
+- **Point 2, ressources** (DOCT-130). Le lanceur relève la mémoire du processus toutes les 250 ms, et le programme relève la sienne après chaque lot. SQLite, embarqué, est compris dans la mesure ; le serveur PostgreSQL ne l'est pas. Linux et Windows sont couverts.
+- **Point 3, indicateurs et endurance** (DOCT-131). Chaque run publie, selon sa charge, son temps jusqu'à la première ligne, ses p50 et p95, son débit, le retard de ses lots, son pic RSS, ses lots en vol, ses connexions prêtées, ses annulations, ses erreurs et ses transactions. Les charges d'au moins dix unités donnent aussi l'évolution du RSS après nettoyage, sur dix fenêtres régulières, préchauffage exclu.
+- **Point 4, ratios et comparaison** (DOCT-132). Un ratio n'est calculé que sur une paire aux sorties identiques. Chaque série publie la médiane de ses ratios et son intervalle bootstrap à 95 %. `compare` confronte deux séries.
+- **Résultat** (DOCT-133, build release de 046b193, programme d'empreinte `dc9d9d382b73…`, le même dans toutes les séries). Six profils ont été relevés sur SQLite et sur PostgreSQL 18.3, chacun en deux séries de dix répétitions, de graine 1. Les 240 paires publiées sont comparables. Les rapports sont dans `artifacts/X1.4/campagne-133/<moteur>-<profil>-<a, b ou compare>/report.json`, et les runs sont listés dans `docs/taches.json`. Rien n'est jugé ici : les seuils relèvent de X1.5.
+
+  Pic RSS du processus. Les valeurs de doctrust et de SQLx sont les médianes de la série a. Chaque ratio est suivi de son intervalle à 95 % ; sous 1, doctrust consomme moins. La colonne A/A compare doctrust à lui-même et donne le bruit de la machine.
+
+  | Moteur | Profil | doctrust | SQLx | doctrust / SQLx, série a | doctrust / SQLx, série b | A/A doctrust, b / a |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | SQLite | `worker-long` | 13,0 Mio | 13,3 Mio | 0,991 [0,963 ; 1,000] | 1,005 [0,986 ; 1,019] | 1,005 [0,981 ; 1,024] |
+  | SQLite | `slow-consumer` | 7,4 Mio | 7,7 Mio | 0,952 [0,936 ; 0,983] | 0,959 [0,929 ; 0,992] | 0,992 [0,967 ; 1,034] |
+  | SQLite | `writes-100k` | 9,6 Mio | 8,5 Mio | 1,143 [0,985 ; 1,185] | 1,180 [1,030 ; 1,212] | 0,994 [0,908 ; 1,152] |
+  | SQLite | `reads-fanout-2` | 6,6 Mio | 7,0 Mio | 0,938 [0,886 ; 0,982] | 0,927 [0,895 ; 0,964] | 0,982 [0,944 ; 1,020] |
+  | SQLite | `reads-fanout-50` | 8,9 Mio | 9,4 Mio | 0,941 [0,922 ; 0,961] | 0,932 [0,906 ; 0,953] | 0,986 [0,959 ; 1,014] |
+  | SQLite | `growth-64k` | 11,1 Mio | 9,3 Mio | 1,179 [1,130 ; 1,207] | 1,157 [1,150 ; 1,208] | 0,995 [0,967 ; 1,045] |
+  | PostgreSQL | `worker-long` | 11,2 Mio | 11,4 Mio | 0,989 [0,973 ; 1,000] | 0,978 [0,957 ; 1,000] | 1,000 [0,978 ; 1,011] |
+  | PostgreSQL | `slow-consumer` | 5,8 Mio | 5,9 Mio | 0,969 [0,948 ; 1,000] | 1,000 [0,959 ; 1,022] | 1,011 [0,978 ; 1,022] |
+  | PostgreSQL | `writes-100k` | 5,1 Mio | 5,1 Mio | 1,000 [0,965 ; 1,024] | 1,000 [0,952 ; 1,012] | 1,000 [0,976 ; 1,012] |
+  | PostgreSQL | `reads-fanout-2` | 5,2 Mio | 5,4 Mio | 0,977 [0,953 ; 1,012] | 1,000 [0,977 ; 1,024] | 1,000 [0,976 ; 1,024] |
+  | PostgreSQL | `reads-fanout-50` | 5,2 Mio | 5,3 Mio | 0,955 [0,953 ; 1,012] | 0,989 [0,976 ; 1,024] | 1,024 [0,989 ; 1,048] |
+  | PostgreSQL | `growth-64k` | 5,6 Mio | 5,4 Mio | 1,047 [1,000 ; 1,057] | 1,012 [0,978 ; 1,048] | 1,011 [0,978 ; 1,023] |
+
+  p95 de la durée d'une unité, lot ou paquet, avec la même lecture. Le retard d'un lot à son départ n'y est pas compté. Les profils `reads`, de trois lectures, n'ont pas de p95.
+
+  | Moteur | Profil | doctrust | SQLx | doctrust / SQLx, série a | doctrust / SQLx, série b | A/A doctrust, b / a |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | SQLite | `worker-long` | 5,5 ms | 9,4 ms | 0,553 [0,487 ; 0,660] | 0,527 [0,510 ; 0,605] | 0,973 [0,919 ; 1,123] |
+  | SQLite | `slow-consumer` | 36,8 ms | 36,8 ms | 1,000 [0,999 ; 1,004] | 1,002 [0,996 ; 1,004] | 1,001 [0,994 ; 1,005] |
+  | SQLite | `writes-100k` | 35,7 ms | 36,0 ms | 0,977 [0,917 ; 1,111] | 1,021 [0,924 ; 1,104] | 0,984 [0,894 ; 1,102] |
+  | SQLite | `growth-64k` | 75,3 ms | 65,1 ms | 1,216 [0,893 ; 1,269] | 1,140 [0,980 ; 1,292] | 0,936 [0,818 ; 1,112] |
+  | PostgreSQL | `worker-long` | 1,6 ms | 1,3 ms | 1,192 [1,159 ; 1,211] | 1,234 [1,165 ; 1,311] | 1,078 [0,986 ; 1,153] |
+  | PostgreSQL | `slow-consumer` | 34,7 ms | 34,8 ms | 0,996 [0,995 ; 0,997] | 0,997 [0,996 ; 0,998] | 1,000 [1,000 ; 1,001] |
+  | PostgreSQL | `writes-100k` | 68,9 ms | 66,9 ms | 1,034 [1,011 ; 1,080] | 1,023 [0,990 ; 1,059] | 0,993 [0,950 ; 1,031] |
+  | PostgreSQL | `growth-64k` | 69,6 ms | 69,8 ms | 0,979 [0,943 ; 1,066] | 0,988 [0,979 ; 1,020] | 1,038 [0,985 ; 1,070] |
+
+  Pour ces deux mesures, un écart n'est retenu que si les intervalles des deux séries excluent 1 du même côté :
+  - p95 de `worker-long` : sous SQLite, 45 à 47 % de moins que SQLx ; sous PostgreSQL, 19 à 23 % de plus, soit 0,25 à 0,35 ms, à p50 égal ;
+  - pic RSS de `growth-64k` sous SQLite : 16 à 18 % de plus, soit 1,6 à 1,7 Mio ;
+  - pic RSS de `slow-consumer`, `reads-fanout-2` et `reads-fanout-50` sous SQLite : 4 à 7 % de moins, soit moins de 1 Mio ;
+  - p95 de `slow-consumer` sous PostgreSQL : 0,3 à 0,4 % de moins, sans portée pratique.
+
+  Les autres écarts de ces deux mesures ne sont pas établis. Certains penchent pourtant contre doctrust, de plus de 1 %, dans les deux séries :
+  - sous SQLite, le pic RSS de `writes-100k` (1,143 et 1,180) et le p95 de `growth-64k` (1,216 et 1,140) ;
+  - sous PostgreSQL, le pic RSS de `growth-64k` (1,047 et 1,012) et le p95 de `writes-100k` (1,034 et 1,023).
+
+  Le p50, le débit et la première ligne ne font pas partie de la statistique annoncée par le manifeste. Lus avec la même règle, ils montrent aussi un coût de doctrust :
+  - `growth-64k` sous SQLite : p50 plus haut de 18 à 19 %, débit plus bas de 11 à 14 % ;
+  - `writes-100k` : sous SQLite, p50 plus haut de 5 % et débit plus bas de 2 à 4 % ; sous PostgreSQL, environ 2,5 % pour chacun ;
+  - `reads-fanout-50` sous SQLite : débit plus bas de 11 à 13 %.
+
+  Et des écarts en sa faveur :
+  - `reads-fanout-2` sous PostgreSQL : débit plus haut de 38 à 47 % ;
+  - `worker-long` sous SQLite : p50 plus bas de 2 à 3 % ;
+  - première ligne : plus tôt de 5 à 69 %, partout où un écart est retenu.
+
+  Débit et retard de `worker-long`, pour 500 lots par seconde demandés pendant 60 s : médiane des dix répétitions, puis minimum et maximum.
+
+  | Moteur | Pilote | Lots par seconde, série a | Lots par seconde, série b | Retard médian en ms, série a | Retard médian en ms, série b |
+  | --- | --- | --- | --- | --- | --- |
+  | SQLite | doctrust | 495,9 [439,9 ; 499,8] | 499,1 [476,7 ; 499,7] | 225,2 [7,5 ; 4 516,6] | 41,6 [19,0 ; 3 368,5] |
+  | SQLite | SQLx | 487,1 [405,9 ; 497,9] | 489,9 [486,1 ; 493,0] | 1 070,6 [582,6 ; 8 617,1] | 996,2 [747,8 ; 1 314,5] |
+  | PostgreSQL | doctrust | 499,9 [499,9 ; 499,9] | 499,9 [499,9 ; 499,9] | 0,8 [0,6 ; 1,2] | 0,9 [0,5 ; 1,5] |
+  | PostgreSQL | SQLx | 500,0 [499,9 ; 500,0] | 500,0 [499,9 ; 500,0] | 1,0 [0,5 ; 1,4] | 1,2 [0,7 ; 1,5] |
+
+  X1.3 avait relevé ce débit en build debug, où doctrust ne le tenait sur aucun des deux moteurs. En release, il le tient sous PostgreSQL. Sous SQLite, il le tient presque, mais des répétitions prennent plusieurs secondes de retard, avec les deux pilotes.
+
+  RSS après nettoyage de `worker-long`, en Mio, sur les dix fenêtres de la série a (médiane des répétitions).
+
+  | Moteur | Pilote | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | SQLite | doctrust | 12,7 | 12,8 | 12,8 | 12,9 | 12,9 | 12,9 | 12,9 | 13,0 | 13,0 | 13,0 |
+  | SQLite | SQLx | 13,2 | 13,2 | 13,2 | 13,2 | 13,2 | 13,2 | 13,3 | 13,3 | 13,3 | 13,3 |
+  | PostgreSQL | doctrust | 11,1 | 11,1 | 11,1 | 11,1 | 11,1 | 11,1 | 11,1 | 11,2 | 11,2 | 11,2 |
+  | PostgreSQL | SQLx | 11,2 | 11,3 | 11,3 | 11,4 | 11,4 | 11,4 | 11,4 | 11,4 | 11,4 | 11,4 |
+
+  Entre la première fenêtre et la dernière, sur les 20 répétitions des deux séries :
+  - sous SQLite, doctrust monte à chaque fois, de 0,12 à 0,63 Mio ; SQLx monte 10 fois, de 0,38 Mio au plus ;
+  - sous PostgreSQL, doctrust monte 14 fois et SQLx 13 fois, de 0,50 Mio au plus.
+
+  Une minute d'essai ne dit pas si cette hausse se stabilise.
+
+- **Limites.**
+  - La campagne a tourné sur un poste de développement (WSL2, AMD Ryzen 7 5800H), pas sur une machine réservée. Une autre session de travail y a construit des images et lancé des conteneurs et des scripts pendant au moins cinq séries publiées. Les durées ne valent que pour ce poste.
+  - La graine 1 tire un ordre en deux blocs : cinq répétitions commencent par SQLx, puis cinq par doctrust. L'équilibre est respecté, mais un effet d'ordre ne s'y distingue pas d'une dérive de la machine. Les écarts retenus vont dans le même sens dans les deux blocs.
+  - Le p95 d'un lot ne compte pas son retard au départ. Retard compris, aucun des deux écarts de p95 de `worker-long` n'est retenu : 0,576 [0,217 ; 1,229] et 0,512 [0,373 ; 1,064] sous SQLite, 1,085 [1,044 ; 1,184] et 1,046 [0,958 ; 1,196] sous PostgreSQL.
+  - `growth-64k` n'a que neuf paquets après le démarrage à froid : son p95 est le plus lent des neuf.
+  - Une répétition de `worker-long` sous PostgreSQL a été écartée : le lanceur est resté 2,6 s sans relever la mémoire, pour une limite d'une seconde. Le programme mesuré, lui, n'a pas été suspendu. Des calculs de contrôle tournaient à ce moment sur la machine, sans que le lien soit établi. La série a est donc la série rejouée, `postgres-worker-long-a-rejouee`.
+  - Des commandes de contrôle ont aussi tourné pendant quatre séries SQLite. Leurs trois profils (`reads-fanout-50`, `growth-64k`, `writes-100k`) ont été rejoués en entier. Le critère était l'horaire de ces commandes, mais la décision a été prise après une première lecture des résultats, et la machine n'était pas plus calme pendant la reprise. Une seule conclusion a changé : le p95 de `growth-64k`, retenu dans les séries remplacées (1,170 et 1,162), ne l'est plus. Ses médianes restent du même ordre ; ce sont ses intervalles qui se sont élargis. Les séries remplacées sont gardées sous les noms `*-perturbee`.
+- **CI.** Le job `conformance (sqlite)` construit le programme de charge en release et rejoue un essai court, `endurance --profile smoke --runs 2`, par l'enregistreur de preuves. Il contrôle la commande, sans en faire une mesure. `tools/ci/tests/workflow_test.sh` contrôle ces étapes.
+
+**Reporté.** Chaque partie nomme la tâche qui la reprend.
+
+- **Lectures relationnelles, sessions gérées, suppressions et transaction globale** (points 1 et 3) → X1.4.f (DOCT-134), une fois R4.5 livrée. Le DBAL n'a ni relation déclarée, ni session.
+- **Seuils, budget p95 et ligne de base** → X1.5, sur une machine réservée. À prévoir :
+  - une graine à l'ordre mieux alterné, donc une référence rejouée, car `compare` exige la même graine ;
+  - plus de répétitions pour les écarts non établis ;
+  - le choix du p95 d'un lot, avec ou sans son retard au départ ;
+  - un essai plus long, pour savoir si la hausse du RSS sous SQLite se stabilise.
+- **Trames en vol** (point 3) → D5.2, dont l'essai X1 sur un flux long relève les octets en vol et le pic mémoire du service HTTP. Le DBAL n'a que des lots en vol.
+- **Comparaison PHP optimisée** → P1.3, comme en X1.3.
+- **macOS et campagne sous Windows** (point 2) → D6.2. Le relevé mémoire reste à écrire pour macOS, où `load --observe` rend 3. Sous Windows, la CI teste le relevé, mais aucune série n'y a été jouée.
+
+Les reprises sont aussi inscrites dans les notes de X1.5 et D6.2 de `docs/taches.json`.
+
 ### X1.5 Figer les seuils et publier la décision
 
 1. **Fonctionnel.** Aucun cas obligatoire ignoré sur les moteurs annoncés, aucune divergence par rapport aux attentes, aucune modification persistée après un rollback exigé. Après clôture du lot, les compteurs d’entités et de curseurs concernés reviennent au niveau attendu. Après une erreur, la connexion est saine ou écartée, et une nouvelle connexion peut travailler.
