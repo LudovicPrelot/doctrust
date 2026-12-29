@@ -2210,8 +2210,29 @@
                     "name": "Doctrine\\ORM\\Mapping\\ClassMetadata"
                 }
             ],
-            "status": "pending",
-            "tests": []
+            "status": "ported",
+            "tests": [
+                {
+                    "rust": "crates/orm/tests/class_metadata.rs::a_field_is_nullable_only_when_it_says_so",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testFieldIsNullable"
+                },
+                {
+                    "rust": "crates/orm/tests/class_metadata.rs::a_column_shared_by_two_fields_is_refused_whatever_its_case",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testDuplicateColumnNameThrowsMappingException"
+                },
+                {
+                    "rust": "crates/orm/tests/class_metadata.rs::an_unknown_field_is_an_error_that_names_it",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testMappingNotFound"
+                },
+                {
+                    "rust": "crates/orm/tests/class_metadata.rs::a_field_without_a_name_is_refused",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testEmptyFieldNameThrowsException"
+                },
+                {
+                    "rust": "crates/orm/tests/class_metadata.rs::the_columns_of_given_fields_follow_the_requested_order",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testGetColumnNamesWithGivenFieldNames"
+                }
+            ]
         },
         {
             "package": "doctrine/orm",
@@ -2646,7 +2667,7 @@
                     "name": "Doctrine\\ORM\\Mapping\\FieldMapping"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -3034,7 +3055,7 @@
                     "name": "Doctrine\\ORM\\Mapping\\MappingException"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -14817,6 +14838,10 @@
         {
             "rust_target": "crates/dbal/src/message.rs",
             "reason": "catalogue unique des messages d'erreur à clé stable et gabarit paramétré, sans source Doctrine (docs/moteur-rust.md § R2.3, DOCT-99)"
+        },
+        {
+            "rust_target": "crates/orm/src/message.rs",
+            "reason": "catalogue des messages d'erreur de l'ORM, sur la macro et les règles de celui du DBAL, sans source Doctrine (docs/moteur-rust.md § R4.1, DOCT-135)"
         }
     ],
     "driver_crates": [

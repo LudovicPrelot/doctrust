@@ -24,6 +24,10 @@
 
 use std::fmt::{self, Display};
 
+/// Déclare l'enum `ErrorMessage` d'un catalogue. Interne au projet, partagée avec
+/// `doctrust-orm`, dont les clés commencent par `orm.` (docs/moteur-rust.md § R4.1).
+#[doc(hidden)]
+#[macro_export]
 macro_rules! catalogue {
     ($($case:ident => ($key:literal, $template:literal, $arity:literal),)+) => {
         /// Message d'erreur du catalogue.
@@ -36,7 +40,7 @@ macro_rules! catalogue {
             /// Tous les cas, dans l'ordre de déclaration.
             pub const ALL: &'static [ErrorMessage] = &[$(ErrorMessage::$case,)+];
 
-            /// Clé stable, `dbal.<domaine>.<cas>`.
+            /// Clé stable, `<paquet>.<domaine>.<cas>`.
             pub fn key(self) -> &'static str {
                 match self {
                     $(ErrorMessage::$case => $key,)+
@@ -55,6 +59,38 @@ macro_rules! catalogue {
                 match self {
                     $(ErrorMessage::$case => $arity,)+
                 }
+            }
+
+            /// Écrit le message, ses `%s` remplacés dans l'ordre par `args`.
+            pub fn write(
+                self,
+                out: &mut impl ::std::fmt::Write,
+                args: &[&dyn ::std::fmt::Display],
+            ) -> ::std::fmt::Result {
+                debug_assert_eq!(
+                    args.len(),
+                    self.arity(),
+                    "{} attend {} paramètre(s)",
+                    self.key(),
+                    self.arity()
+                );
+                $crate::message::write_template(out, self.template(), args)
+            }
+
+            /// Message rendu dans une chaîne.
+            pub fn render(self, args: &[&dyn ::std::fmt::Display]) -> String {
+                let mut out = String::new();
+                // Écrire dans une String n'échoue que si un paramètre échoue lui-même.
+                let _ = self.write(&mut out, args);
+                out
+            }
+        }
+
+        impl ::std::fmt::Display for ErrorMessage {
+            /// Gabarit brut, marqueurs compris (`%%` rendu `%`) : le libellé d'un cas sans
+            /// paramètre. Pour un cas paramétré, passer par [`ErrorMessage::write`].
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                $crate::message::write_template(f, self.template(), &[])
             }
         }
     };
@@ -125,36 +161,6 @@ catalogue! {
     FetchUntypedColumn => ("dbal.fetch.untyped_column", "colonne %s sans type attendu ni déclaré : schéma attendu requis", 1),
     FetchUnsupportedColumn => ("dbal.fetch.unsupported_column", "colonne %s : type %s %s non pris en charge", 3),
     AcquireInvalidDsn => ("dbal.acquire.invalid_dsn", "DSN %s illisible", 1),
-}
-
-impl ErrorMessage {
-    /// Écrit le message, ses `%s` remplacés dans l'ordre par `args`.
-    pub fn write(self, out: &mut impl fmt::Write, args: &[&dyn Display]) -> fmt::Result {
-        debug_assert_eq!(
-            args.len(),
-            self.arity(),
-            "{} attend {} paramètre(s)",
-            self.key(),
-            self.arity()
-        );
-        write_template(out, self.template(), args)
-    }
-
-    /// Message rendu dans une chaîne.
-    pub fn render(self, args: &[&dyn Display]) -> String {
-        let mut out = String::new();
-        // Écrire dans une String n'échoue que si un paramètre échoue lui-même.
-        let _ = self.write(&mut out, args);
-        out
-    }
-}
-
-impl Display for ErrorMessage {
-    /// Gabarit brut, marqueurs compris (`%%` rendu `%`) : le libellé d'un cas sans
-    /// paramètre. Pour un cas paramétré, passer par [`ErrorMessage::write`].
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_template(f, self.template(), &[])
-    }
 }
 
 /// Paramètre d'un message : un libellé du catalogue (traduisible par sa clé) ou un

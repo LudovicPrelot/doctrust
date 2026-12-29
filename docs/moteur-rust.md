@@ -219,6 +219,28 @@ Livré par DOCT-23 (sous-tâches DOCT-105 à DOCT-109).
 
 Créer `crates/orm`, nommée `orm-mapper`, avec `src/lib.rs`, `src/Mapping/ClassMetadata.rs` et les auxiliaires de clés nécessaires. Commencer par des métadonnées explicites pour une table par entité et une clé primaire scalaire. Le mapping déclare la table, la clé, la conversion, la nullité, les colonnes modifiables et la relation propriétaire. Valider à l’enregistrement les doublons de noms, les références de colonnes et la cohérence des cardinalités. Prévoir un registre de métadonnées immuables chargé depuis une configuration bornée. Sélectionner une fixture `Customer` / `Order` / `OrderLine` qui exerce une relation obligatoire et une collection vide.
 
+**Table et champs.** Livré par DOCT-135 dans `crates/orm/src/Mapping/{ClassMetadata,FieldMapping,MappingException}.rs` (miroirs `ported`). Une entité se déclare avec les noms de Doctrine :
+
+```rust
+let mut customer = ClassMetadata::new("Customer", "customer")?;
+customer.mapField(FieldMapping::new(ValueType::Integer, "id", "id"))?;
+customer.mapField(FieldMapping {
+    nullable: true,
+    ..FieldMapping::new(ValueType::Text, "note", "note")
+})?;
+```
+
+- **Table.** Elle se donne à la construction : une entité sans table n’est pas représentable. `schéma.table` est coupé au premier point, comme dans `setPrimaryTable` ; un second point est refusé. Une métadonnée n’est liée à aucun moteur : un schéma est accepté, mais SQLite y lit le nom d’une base attachée, et n’échoue qu’à la première requête si elle manque.
+- **Champs.** Ils gardent l’ordre de leur déclaration. Chacun donne sa colonne, son type (`ValueType`, § R2.1), sa nullité (`nullable`) et, s’il y a lieu, les écritures dont il est exclu (`notInsertable`, `notUpdatable`). `insertable_columns` et `updatable_columns`, propres au projet, rendent les colonnes qu’une insertion ou une mise à jour écrit, chacune avec le nom de son champ.
+- **Refus.** `mapField` refuse un champ déclaré deux fois, une colonne prise par deux champs, un nom mal formé et un type que la matrice des valeurs ne couvre pas pour les deux moteurs. La métadonnée reste alors inchangée.
+- **Noms.** Une table, un schéma ou une colonne suit `Identifier` (1 à 63 octets, § R3.2), sans accent grave. Un nom d’entité ou de champ fait au plus 255 octets. Aucun ne contient de caractère de contrôle ni de séparateur de ligne Unicode. Un nom refusé pour sa forme n’est pas repris dans le message.
+- **Écarts avec Doctrine.**
+  - Le mapping est explicite : aucune stratégie de nommage ne déduit une table ou une colonne.
+  - Deux colonnes qui ne diffèrent que par la casse ASCII sont en double. SQLite les confond et refuserait de créer la table.
+  - Les accents graves autour d’un nom, qui demandent son échappement chez Doctrine, sont retirés, ceux du schéma compris : le SQL généré échappe tous les noms. Sous PostgreSQL, la casse d’un nom compte donc toujours, alors que Doctrine laisse le moteur mettre en minuscules un nom sans accents graves.
+- **Types absents.** Une date ou un UUID est refusé à la déclaration, et non à la première requête. Un horodatage, une heure ou du JSON n’a pas encore de `ValueType`. Ces types couvrent 96 des 282 colonnes de Caracal, traits compris (relevé du 29 décembre 2026) : ils devront entrer dans la matrice avant K1.3.
+- **Messages.** `crates/orm/src/message.rs` (fichier propre) est le catalogue de l’ORM. Il partage la macro et les règles de celui du DBAL (§ R2.3), avec des clés `orm.<domaine>.<cas>`. Le cas d’une clé `orm.mapping.*` est le nom du constructeur de `MappingException` chez Doctrine, en snake_case, quand il existe. Un nom demandé par l’appelant, à `getFieldMapping` par exemple, n’a pas été contrôlé : l’erreur le garde exact, son message le borne et le tient sur une ligne.
+
 ### R4.2 — Réutiliser l’IdentityMap dans une session bornée
 
 Conserver l’implémentation `IdentityMap` du socle et lui fournir une clé composée du type et de la clé primaire dans la session. Le gestionnaire appartient à une connexion logique de R2. Représenter les références d’entité par des handles propres à la session afin que les associations bidirectionnelles puissent former un graphe sans créer de cycles de possession. Rendre un handle périmé détectable après `clear`. Les entités nouvelles utilisent une identité temporaire reconnue du `UnitOfWork`. Une clé réelle retournée par la base ne devient canonique qu’au point de validation de la transaction concernée.
