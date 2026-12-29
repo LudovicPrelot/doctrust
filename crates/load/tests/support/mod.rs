@@ -309,6 +309,31 @@ pub fn at(events: &[Json], step: u64, kind: &str) -> Vec<Json> {
         .collect()
 }
 
+/// Suite des événements de l'étape `step`, hors observation : leur type, et leur portée
+/// pour une mesure (`measure:<portée>`).
+pub fn sequence_at(events: &[Json], step: u64) -> Vec<String> {
+    events
+        .iter()
+        .filter(|e| e["phase"] == "run" && e["step"] == json!(step))
+        .filter(|e| !OBSERVED.contains(&e["event"].as_str().unwrap_or("")))
+        .map(|e| match e["event"].as_str().expect("type") {
+            "measure" => format!("measure:{}", e["data"]["scope"].as_str().expect("portée")),
+            kind => kind.to_owned(),
+        })
+        .collect()
+}
+
+/// Durée en µs de la seule mesure `scope` de l'étape `step`.
+pub fn elapsed_at(events: &[Json], step: u64, scope: &str) -> u64 {
+    let found: Vec<u64> = at(events, step, "measure")
+        .iter()
+        .filter(|m| m["scope"] == scope)
+        .map(|m| m["elapsed_us"].as_u64().expect("entier"))
+        .collect();
+    assert_eq!(found.len(), 1, "étape {step}, {scope} : {found:?}");
+    found[0]
+}
+
 /// La trace sans ses mesures de durée, seule partie qui varie d'un lancement à l'autre.
 pub fn without_measures(events: &[Json]) -> Vec<Json> {
     events
@@ -491,8 +516,9 @@ pub fn expected_reads(engine: &str, roots: u64, fanout: u64, chunk: u64, mode: &
     ]
 }
 
-/// Vérifie la trace d'un scénario `reads` réussi : à chaque étape, sa lecture attendue
-/// et sa durée, sans erreur ; puis la durée de la charge, à l'étape qui suit.
+/// Vérifie la trace d'un scénario `reads` réussi : à chaque étape, sa lecture attendue,
+/// sans erreur, le temps jusqu'à sa première ligne puis sa durée, de même origine (le
+/// premier au plus égal à la seconde) ; puis la durée de la charge, à l'étape qui suit.
 pub fn check_reads(events: &[Json], engine: &str, roots: u64, fanout: u64, chunk: u64, mode: &str) {
     let expected = expected_reads(engine, roots, fanout, chunk, mode);
     for (index, read) in (0u64..).zip(&expected) {
@@ -501,19 +527,25 @@ pub fn check_reads(events: &[Json], engine: &str, roots: u64, fanout: u64, chunk
             vec![read.clone()],
             "étape {index}"
         );
-        assert!(at(events, index, "error").is_empty(), "étape {index}");
-        let measures = at(events, index, "measure");
-        assert_eq!(measures.len(), 1, "étape {index} : {measures:?}");
-        assert_eq!(measures[0]["scope"], json!("query"));
-        assert!(measures[0]["elapsed_us"].is_u64(), "{measures:?}");
+        assert_eq!(
+            sequence_at(events, index),
+            ["read", "measure:first_row", "measure:query"],
+            "étape {index}"
+        );
+        let first_row = elapsed_at(events, index, "first_row");
+        let query = elapsed_at(events, index, "query");
+        assert!(first_row <= query, "étape {index} : {first_row} > {query}");
     }
     let last = expected.len() as u64;
     let measures = at(events, last, "measure");
     assert_eq!(measures.len(), 1, "{measures:?}");
     assert_eq!(measures[0]["scope"], json!("run"));
     assert!(measures[0]["elapsed_us"].is_u64(), "{measures:?}");
-    let run: Vec<&Json> = events.iter().filter(|e| e["phase"] == "run").collect();
-    assert_eq!(run.len(), 3 * 2 + 1, "{run:?}");
+    let run: Vec<&Json> = events
+        .iter()
+        .filter(|e| e["phase"] == "run" && !OBSERVED.contains(&e["event"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(run.len(), 3 * 3 + 1, "{run:?}");
     let kinds: Vec<&Json> = events.iter().map(|e| &e["event"]).collect();
     assert!(
         kinds
@@ -699,17 +731,15 @@ impl WorkerLoad {
                 vec![self.expected_lot(n)],
                 "lot {n}"
             );
-            let measures = at(events, step, "measure");
-            let scopes: Vec<_> = measures.iter().map(|m| m["scope"].clone()).collect();
-            assert_eq!(
-                scopes,
-                [json!("lot"), json!("lag")],
-                "lot {n} : {measures:?}"
-            );
-            assert!(
-                measures.iter().all(|m| m["elapsed_us"].is_u64()),
-                "{measures:?}"
-            );
+            let mut sequence = vec!["error"; usize::from(violation)];
+            sequence.extend(["lot", "measure:first_row", "measure:lot", "measure:lag"]);
+            assert_eq!(sequence_at(events, step), sequence, "lot {n}");
+            // Même lecture abandonnée, le lot a lu des lignes : la première est relevée,
+            // depuis le début de sa lecture, donc dans la durée du lot.
+            let first_row = elapsed_at(events, step, "first_row");
+            let lot = elapsed_at(events, step, "lot");
+            assert!(first_row <= lot, "lot {n} : {first_row} > {lot}");
+            elapsed_at(events, step, "lag");
         }
         let last = self.requests;
         let measures = at(events, last, "measure");

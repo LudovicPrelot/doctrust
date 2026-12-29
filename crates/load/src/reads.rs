@@ -30,8 +30,9 @@
 //! texte), empreinte FNV-1a 64 bits des lignes `"<v1>\t<v2>…\n"`.
 //!
 //! Événements par étape : `read`, `error` si la lecture échoue, `measure`
-//! (`scope: query`). À l'étape qui suit : `measure` (`scope: run`, somme des durées des
-//! lectures).
+//! (`scope: first_row`, du début de la lecture, emprunt compris, à sa première ligne
+//! consommée, si elle en a lu une), `measure` (`scope: query`, de même origine). À
+//! l'étape qui suit : `measure` (`scope: run`, somme des durées des lectures).
 
 use crate::access::{cells, Access, Cell, Dbal, Driver, Rows, Session};
 use crate::entries::{fnv1a, FNV_OFFSET};
@@ -329,7 +330,8 @@ impl Reads {
         for (index, read) in (0u64..).zip(READS) {
             let step = Phase::Run(index);
             let begun = Instant::now();
-            let outcome = rt.block_on(perform(access, platform, shape, read));
+            let mut first_row = None;
+            let outcome = rt.block_on(perform(access, platform, shape, read, &mut first_row));
             let elapsed = begun.elapsed();
             total += elapsed;
             // Hors de la durée mesurée : la lecture est finie, et son bail aussi.
@@ -345,6 +347,13 @@ impl Reads {
                 }
                 Err(Stop::Shape(reason)) => Some(format!("lecture {} : {reason}", read.name())),
             };
+            if let Some(at) = first_row {
+                emitter.emit(
+                    step,
+                    "measure",
+                    json!({"scope": "first_row", "elapsed_us": micros(at.duration_since(begun))}),
+                )?;
+            }
             emitter.emit(
                 step,
                 "measure",
@@ -531,12 +540,14 @@ pub async fn insert<C: Connector, T: Timer>(
     Ok(())
 }
 
-/// Exécute la lecture `read` et rend ses compteurs.
+/// Exécute la lecture `read` et rend ses compteurs ; `first_row` reçoit l'instant de sa
+/// première ligne consommée.
 async fn perform<A: Access>(
     access: &A,
     platform: Platform,
     shape: &Shape,
     read: Read,
+    first_row: &mut Option<Instant>,
 ) -> Result<Tally, Stop> {
     let mut lease = access.acquire().await?;
     let mut tally = Tally::default();
@@ -552,6 +563,7 @@ async fn perform<A: Access>(
                 params,
                 mode,
                 PAGE,
+                first_row,
             )
             .await?;
         }
@@ -560,7 +572,16 @@ async fn perform<A: Access>(
             let mut after = 0;
             loop {
                 let params = vec![Value::from(after), int(shape.chunk)];
-                let rows = fetch(&mut lease, &mut tally, &sql, params, mode, shape.chunk).await?;
+                let rows = fetch(
+                    &mut lease,
+                    &mut tally,
+                    &sql,
+                    params,
+                    mode,
+                    shape.chunk,
+                    first_row,
+                )
+                .await?;
                 if rows < shape.chunk {
                     break;
                 }
@@ -578,6 +599,7 @@ async fn perform<A: Access>(
                 params,
                 mode,
                 bound,
+                first_row,
             )
             .await?;
         }
@@ -586,7 +608,9 @@ async fn perform<A: Access>(
 }
 
 /// Envoie une instruction et consomme son résultat selon `mode` ; rend ses lignes.
-/// `bound` borne la lecture complète du mode `buffered`.
+/// `bound` borne la lecture complète du mode `buffered`. `first_row` reçoit l'instant de
+/// la première ligne consommée, s'il est encore vide : en `buffered`, celle-ci n'arrive
+/// qu'une fois le résultat gardé.
 async fn fetch<S: Session>(
     lease: &mut S,
     tally: &mut Tally,
@@ -594,13 +618,20 @@ async fn fetch<S: Session>(
     params: Vec<Value>,
     mode: Mode,
     bound: u64,
+    first_row: &mut Option<Instant>,
 ) -> Result<u64, Stop> {
     tally.statement(sql);
     let mut result = lease.query(sql, params).await?;
+    let mut consume = |cells: &[Cell<'_>]| {
+        if first_row.is_none() {
+            *first_row = Some(Instant::now());
+        }
+        tally.row(cells);
+    };
     match mode {
         Mode::Stream => {
             let mut rows = 0;
-            while result.next(|cells| tally.row(cells)).await?.is_some() {
+            while result.next(&mut consume).await?.is_some() {
                 rows += 1;
             }
             Ok(rows)
@@ -609,7 +640,7 @@ async fn fetch<S: Session>(
             let bound = usize::try_from(bound).unwrap_or(usize::MAX);
             result
                 .all(bound, |cells| {
-                    tally.row(cells);
+                    consume(cells);
                     Ok(())
                 })
                 .await
@@ -771,6 +802,107 @@ mod tests {
         assert!(resume_after(100, None).is_err());
     }
 
+    /// Session dont le résultat rend trois lignes, chacune 1 ms après l'appel à `next` qui
+    /// la demande ; `given` garde l'instant où chaque ligne est rendue.
+    struct Stamped {
+        given: Vec<Instant>,
+    }
+    struct StampedRows<'a> {
+        left: u64,
+        given: &'a mut Vec<Instant>,
+    }
+    struct NoTransaction;
+
+    impl Session for Stamped {
+        type Transaction<'a>
+            = NoTransaction
+        where
+            Self: 'a;
+        type Rows<'a>
+            = StampedRows<'a>
+        where
+            Self: 'a;
+
+        async fn begin(&mut self) -> Result<Self::Transaction<'_>, DbError> {
+            unreachable!("la lecture n'ouvre pas de transaction")
+        }
+
+        async fn query(
+            &mut self,
+            _sql: &str,
+            _params: Vec<Value>,
+        ) -> Result<Self::Rows<'_>, DbError> {
+            Ok(StampedRows {
+                left: 3,
+                given: &mut self.given,
+            })
+        }
+
+        fn needs_reset(&self) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    impl crate::access::Transaction for NoTransaction {
+        async fn exec(&mut self, _sql: &str, _params: Vec<Value>) -> Result<u64, DbError> {
+            unreachable!("la lecture n'écrit pas")
+        }
+
+        async fn commit(self) -> Result<(), DbError> {
+            unreachable!("la lecture n'ouvre pas de transaction")
+        }
+
+        async fn rollback_after(self, error: DbError) -> DbError {
+            error
+        }
+    }
+
+    impl Rows for StampedRows<'_> {
+        async fn next<O>(&mut self, row: impl FnOnce(&[Cell<'_>]) -> O) -> Result<Option<O>, Stop> {
+            if self.left == 0 {
+                return Ok(None);
+            }
+            self.left -= 1;
+            std::thread::sleep(Duration::from_millis(1));
+            self.given.push(Instant::now());
+            Ok(Some(row(&[Cell::Int(1), Cell::Text("ligne")])))
+        }
+
+        async fn all(
+            self,
+            _bound: usize,
+            _row: impl FnMut(&[Cell<'_>]) -> Result<(), String>,
+        ) -> Result<u64, Stop> {
+            unreachable!("la lecture se fait en flux")
+        }
+    }
+
+    #[test]
+    fn the_first_row_is_stamped_when_it_arrives() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("Tokio");
+        let mut session = Stamped { given: Vec::new() };
+        let mut tally = Tally::default();
+        let mut first_row = None;
+        let rows = rt
+            .block_on(fetch(
+                &mut session,
+                &mut tally,
+                "SELECT ?",
+                Vec::new(),
+                Mode::Stream,
+                3,
+                &mut first_row,
+            ))
+            .expect("lecture");
+        assert_eq!((rows, tally.rows), (3, 3));
+        let at = first_row.expect("première ligne");
+        // Relevée à la première ligne, avant que la deuxième ne soit rendue.
+        let given = &session.given;
+        assert!(given[0] <= at && at < given[1], "{at:?} hors de {given:?}");
+    }
+
     #[test]
     fn the_buffered_witness_keeps_whole_results_within_their_bound() {
         use crate::fresh::SqliteFile;
@@ -795,20 +927,31 @@ mod tests {
             sql: &str,
             mode: Mode,
             bound: u64,
-        ) -> (Result<u64, Stop>, u64) {
+        ) -> (Result<u64, Stop>, u64, bool) {
             let mut lease = access.acquire().await.expect("emprunt");
             let mut tally = Tally::default();
+            let mut first_row = None;
             let params = vec![Value::from(0i64), int(5)];
-            let outcome = fetch(&mut lease, &mut tally, sql, params, mode, bound).await;
-            (outcome, tally.rows)
+            let outcome = fetch(
+                &mut lease,
+                &mut tally,
+                sql,
+                params,
+                mode,
+                bound,
+                &mut first_row,
+            )
+            .await;
+            (outcome, tally.rows, first_row.is_some())
         }
-        let check = |runs: [(Result<u64, Stop>, u64); 3], driver: &str| {
-            // Cinq lignes : le flux ignore la borne, le résultat complet la respecte.
+        let check = |runs: [(Result<u64, Stop>, u64, bool); 3], driver: &str| {
+            // Cinq lignes : le flux ignore la borne, le résultat complet la respecte. Une
+            // lecture qui n'a consommé aucune ligne n'a pas de première ligne.
             let [stream, whole, bounded] = runs;
-            assert!(matches!(stream, (Ok(5), 5)), "{driver} : {stream:?}");
-            assert!(matches!(whole, (Ok(5), 5)), "{driver} : {whole:?}");
+            assert!(matches!(stream, (Ok(5), 5, true)), "{driver} : {stream:?}");
+            assert!(matches!(whole, (Ok(5), 5, true)), "{driver} : {whole:?}");
             match bounded {
-                (Err(Stop::Db(error)), 0) => {
+                (Err(Stop::Db(error)), 0, false) => {
                     assert_eq!(error.kind(), doctrust_dbal::DbErrorKind::BoundExceeded)
                 }
                 other => panic!("{driver} : borne dépassée attendue, lu {other:?}"),

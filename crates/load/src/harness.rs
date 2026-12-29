@@ -20,6 +20,14 @@ use tokio::runtime::Runtime;
 /// Délai d'emprunt d'une session.
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Attente d'un écrivain concurrent par les sessions SQLite de la charge, sous les deux
+/// pilotes. Un `COMMIT` tient le verrou d'écriture pendant son `fsync` (WAL, `synchronous`
+/// FULL) ; sur un disque chargé, ce `fsync` peut se bloquer plusieurs secondes, et les
+/// autres écrivains épuiseraient le délai par défaut du pilote (5 s). Le gel se voit alors
+/// dans les mesures (durée et retard des lots) sans arrêter la charge. 60 s : le délai par
+/// défaut de PDO SQLite.
+pub const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Charge exécutée sur une base fraîche.
 pub trait Load {
     /// Identifiant de la charge dans les événements (`case`).

@@ -1,6 +1,6 @@
 """Tests de la sous-commande endurance de tools/bench/run.py (docs/reference-php-et-memoire.md § X1.4, points 1
-et 4) : build release, profils versionnés, répétitions appariées dans un ordre tiré d'une graine, préchauffage,
-démarrage à froid, manifeste et résultats bruts.
+à 4) : build release, profils versionnés, répétitions appariées dans un ordre tiré d'une graine, préchauffage,
+démarrage à froid, indicateurs et fenêtres d'endurance des paires comparables, manifeste et résultats bruts.
 
 Lancement : sh tools/bench/tests/run_test.sh (Python standard en conteneur).
 Chaque test lance le lanceur en processus avec tools/bench/tests/fake_load.py comme programme de charge, sur un
@@ -29,6 +29,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE)]  # run, puis hermetic, même lancé
 
 import run  # noqa: E402
 import hermetic  # noqa: E402
+import fake_load  # noqa: E402
 
 DSN = run.DSN_ENV[0]
 # URL synthétique, sans serveur derrière : ni son utilisateur ni son mot de passe ne doivent apparaître dans une sortie.
@@ -162,7 +163,7 @@ class EnduranceTest(unittest.TestCase):
         for pair in report["pairs"]:
             self.assertEqual(pair["status"], "not_comparable")
             self.assertIn("sqlx divergent", pair["reason"])
-            self.assertIsNone(pair["units"])
+            self.assertEqual((pair["units"], pair["indicators"], pair["windows"]), (None, None, None))
 
     def test_a_pair_whose_traces_differ_enters_no_calculation(self) -> None:
         code, err = self.launch("sqlx-swapped", runs=2)
@@ -175,7 +176,7 @@ class EnduranceTest(unittest.TestCase):
             self.assertIn("sorties différentes", pair["reason"])
             self.assertFalse(pair["identity"]["identical"])
             self.assertIsNotNone(pair["identity"]["first_diff"])
-            self.assertIsNone(pair["units"])
+            self.assertEqual((pair["units"], pair["indicators"], pair["windows"]), (None, None, None))
 
     def test_a_debug_build_is_refused(self) -> None:
         code, err = self.launch("debug-build")
@@ -277,6 +278,47 @@ class EnduranceTest(unittest.TestCase):
         # Une page, un export et une jointure : trois lectures différentes, aucune série à résumer.
         self.assertEqual(self.report()["pairs"][0]["units"]["sqlx"], {
             "unit": "query", "cold_start": {"first_us": fake_us("sqlx", 0)}, "warmup": None, "steady": None})
+
+    def test_each_comparable_pair_publishes_the_indicators_and_the_windows_of_its_runs(self) -> None:
+        code, err = self.launch(runs=2)
+        self.assertEqual(code, 0, err)
+        # 40 lots, dont 4 de préchauffage : 36 lots en 10 fenêtres de 3 ou 4, la dernière finit sur le lot 40.
+        bounds = [[5, 7], [8, 11], [12, 14], [15, 18], [19, 22], [23, 25], [26, 29], [30, 32], [33, 36], [37, 40]]
+        windows = self.manifest()["windows"]
+        self.assertEqual({key: windows[key] for key in ("unit", "regular", "excluded", "bounds", "reason")}, {
+            "unit": "lot", "regular": 10, "bounds": bounds, "reason": None,
+            "excluded": {"name": "préchauffage", "units": 4, "covers": "démarrage à froid et préchauffage"}})
+        self.assertTrue(all(isinstance(windows[key], str) for key in ("points", "drift", "percentiles")), windows)
+        for pair in self.report()["pairs"]:
+            for driver in run.LOAD_DRIVERS:
+                with self.subTest(pair=pair["index"], driver=driver):
+                    own = json.loads((self.out / pair["runs"][driver]["report"]).read_text(encoding="utf-8"))
+                    self.assertEqual(pair["indicators"][driver], own["indicators"])
+                    published = pair["windows"][driver]
+                    self.assertEqual((published["unit"], published["reason"]), ("lot", None))
+                    self.assertEqual((published["warmup"]["name"], published["warmup"]["units"]),
+                                     ("préchauffage", [1, 4]))
+                    self.assertEqual([window["units"] for window in published["windows"]], bounds)
+                    self.assertEqual([window["index"] for window in published["windows"]], list(range(1, 11)))
+
+                    def median(first: int, last: int) -> int:
+                        return statistics.median_low(fake_load.sample_data(unit - 1, driver == "sqlx")["rss_bytes"]
+                                                     for unit in range(first, last + 1))
+
+                    low, high = median(5, 7), median(37, 40)
+                    self.assertEqual(published["drift"], {"from": 1, "to": 10, "from_median_bytes": low,
+                                                          "to_median_bytes": high, "delta_bytes": high - low,
+                                                          "ratio": round(high / low, 6)})
+
+    def test_a_profile_shorter_than_ten_windows_publishes_none(self) -> None:
+        code, err = self.launch(profile="writes-small", runs=2)
+        self.assertEqual(code, 0, err)
+        windows = self.manifest()["windows"]
+        self.assertEqual((windows["unit"], windows["excluded"]["units"], windows["bounds"]), ("batch", 1, None))
+        self.assertIn("2 unité(s) hors préchauffage", windows["reason"])
+        published = self.report()["pairs"][0]["windows"]["doctrust"]
+        self.assertEqual((published["windows"], published["drift"]), (None, None))
+        self.assertEqual(published["reason"], windows["reason"])
 
     def test_the_manifest_records_the_series_without_any_secret(self) -> None:
         code, err = self.launch(runs=2, engine="postgres", pg_url=SECRET_DSN)
@@ -432,9 +474,15 @@ class EnduranceTest(unittest.TestCase):
         for source in (sqlite, direct):
             self.assertIn(".journal_mode(SqliteJournalMode::Wal)", source)
             self.assertIn(".foreign_keys(true)", source)
-            self.assertIn(".busy_timeout(DEFAULT_BUSY_TIMEOUT)", source)
+        # Attente d'un écrivain concurrent : celle du programme de charge, pour ses deux pilotes, et non le
+        # défaut du pilote SQLite (5 s), qu'un fsync bloqué pendant un COMMIT épuise.
+        harness = (crates / "load/src/harness.rs").read_text(encoding="utf-8")
+        fresh = (crates / "load/src/fresh.rs").read_text(encoding="utf-8")
         busy, rows = settings["sqlite"]["busy_timeout_s"], settings["sqlite"]["row_buffer"]
-        self.assertIn(f"DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs({busy});", sqlite)
+        self.assertEqual(busy, 60)
+        self.assertIn(f"pub const BUSY_TIMEOUT: Duration = Duration::from_secs({busy});", harness)
+        self.assertIn("SqliteDriver::file(&self.path).with_busy_timeout(BUSY_TIMEOUT)", fresh)
+        self.assertIn(".busy_timeout(BUSY_TIMEOUT)", direct)
         self.assertIn(f"DEFAULT_ROW_BUFFER: usize = {rows};", sqlite)
         self.assertIn(".row_buffer_size(DEFAULT_ROW_BUFFER)", direct)
         self.assertIn(f'APPLICATION_NAME: &str = "{settings["postgres"]["application_name"]}";', postgres)
