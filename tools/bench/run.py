@@ -20,7 +20,7 @@
     python -I tools/bench/run.py endurance --profile <nom> --engine <sqlite|postgres> --out <dossier>
         [--runs <2-100>] [--seed <n>] [--profiles <fichier>] [--program <exécutable>]
         [--program-arg=<arg>]... [--timeout <secondes>] [--max-line-bytes <octets>]
-    python -I tools/bench/run.py compare ...   (X1.4 : pas encore disponible)
+    python -I tools/bench/run.py compare --baseline <série> --candidate <série> --out <dossier>
 
 `load` (X1.3) lance une fois le programme de charge (target/debug/doctrust-load par
 défaut), lit sa trace comme `contract`, puis la compare à l'attente qu'il calcule
@@ -65,10 +65,20 @@ paire comparable reporte le démarrage à froid, le préchauffage et le régime 
 unités, les indicateurs de ses deux runs et leurs fenêtres d'endurance : le préchauffage,
 puis dix fenêtres régulières et la dérive de la médiane des points après nettoyage, de la
 première à la dernière. manifest.json consigne la série (profil, build, graine, ordre,
-schéma, transport, réglages, pool, processus mesuré, relevés mémoire, fenêtres) avant le
-premier run ; report.json, ses paires. Il rend
+schéma, transport, réglages, pool, processus mesuré, relevés mémoire, fenêtres,
+statistique) avant le premier run ; report.json, ses paires, puis la médiane de leurs
+ratios doctrust / SQLx de pic RSS et de p95, avec son intervalle bootstrap à 95 %, marquée
+incertaine sous dix paires. Il rend
 0 si toutes les paires sont comparables, 1 sinon, 3 si l'environnement interrompt la
 série (tools/bench/README.md § Endurance).
+
+`compare` (X1.4.d) confronte deux séries d'endurance sans rejouer aucune charge : pour
+chaque pilote, les ratios candidate / référence de pic RSS et de p95, répétition par
+répétition, avec la même statistique. Il ne lit que leur manifest.json et leur report.json.
+Deux séries de charge, de graine ou d'ordre différents sont refusées (2) ; une répétition
+dont les sorties diffèrent, ou non comparable dans l'une des séries, est écartée. Il rend
+0 si toutes les répétitions sont utilisées, 1 sinon, 3 si une série est illisible
+(tools/bench/README.md § Comparaison de séries).
 
 `contract` lance le programme sous test une fois par cas de <fixtures>/<layer>/ prévu
 pour le moteur, sans shell, dans son propre groupe de processus :
@@ -108,7 +118,7 @@ connu, chaque écart connu du moteur est retrouvé et le rapport couvre tout le 
 moteur ; 1 au moins une trace anormale ou divergente hors écart connu, un écart connu
 non retrouvé, ou un rapport incomplet (dont un --case qui ne couvre pas tout le corpus du
 moteur) ; 2 usage invalide ; 3 environnement absent (programme, fixtures, URL PostgreSQL,
-liste d'écarts connus, relevé mémoire de --observe hors Linux et Windows) ; 4 commande ou couche non disponible ; 70 erreur interne du
+liste d'écarts connus, relevé mémoire de --observe hors Linux et Windows) ; 4 couche non disponible ; 70 erreur interne du
 lanceur. Python standard uniquement.
 """
 
@@ -165,9 +175,6 @@ RESULT_KEYS = {"affected", "rows", "key", "connection", "commit_outcome"}
 ERROR_REQUIRED = ("category", "phase")
 ERROR_OPTIONAL = {"constraint", "sql_state", "engine_code", "transient", "message"}
 CASE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-UNAVAILABLE = {
-    "compare": "compare relève de X1.4 (comparaison de séries) : pas encore disponible",
-}
 ORM_UNAVAILABLE = "couche orm indisponible jusqu'à R4.5 : aucun cas ORM n'est rejoué"
 # Capacités (requires des cas) qu'un moteur n'offre pas. Un cas qui en dépend n'est pas lancé :
 # il est ignoré avec cette raison et ne compte jamais comme réussi. La table appartient au
@@ -1561,6 +1568,17 @@ VERSION_LINE = re.compile(r"(doctrust-load \S+) \((release|debug)\)")  # crates/
 WARMUP_MAX = 100  # lots de préchauffage d'un worker, ou 10 % de ses demandes s'il en compte moins de 1 000
 ENDURANCE_WINDOWS = 10  # § X1.4 point 3 : l'évolution sur au moins dix fenêtres régulières
 WARMUP_WINDOW = "préchauffage"  # fenêtre exclue de la dérive, nommée dans le manifeste
+COMPARE_REPORT_VERSION = 1
+RATIO_LABELS = {"peak_rss": "pic RSS", "p95": "p95"}  # § X1.4 point 4 : ratios appariés, et leur nom dans le bilan
+BOOTSTRAP_CONFIDENCE = 95
+BOOTSTRAP_RESAMPLES = 9_999  # bornes à 95 % : la 250e plus petite médiane et la 250e plus grande
+DECISION_PAIRS = 10  # § X1.4 point 1 : dix répétitions appariées pour une comparaison de décision
+SHA256 = re.compile(r"[0-9a-f]{64}")  # toujours avec fullmatch
+# Champs du manifeste qui doivent coïncider entre deux séries comparées : la charge mesurée, et ce qui apparie leurs
+# répétitions (même graine, même nombre, même ordre des pilotes). Les autres peuvent différer, et sont listés.
+SERIES_FIELDS = {"profile.name": "profil", "profile.scenario": "scénario", "profile.parameters": "paramètres",
+                 "engine": "moteur", "seed": "graine", "runs": "répétitions", "order": "ordre des pilotes",
+                 "warmup": "préchauffage", "schema": "schéma SQL"}
 # Unité d'une charge : celle dont le programme mesure chaque exemplaire (measure, portée).
 UNIT_SCOPES = {"writes": "batch", "growth": "batch", "reads": "query", "worker": "lot", "slow-consumer": "lot"}
 # Portées relevées par unité (crates/load/README.md) : celle de l'unité, le temps jusqu'à la première ligne d'une
@@ -2004,17 +2022,19 @@ def summarize(values: list[int]) -> dict | None:
     return {"min": min(values), "median": statistics.median_low(values), "max": max(values)} if values else None
 
 
+def nearest_rank(ordered: list, per_mille: int) -> Any:
+    """Valeur au rang le plus proche d'une liste triée : la ⌈q·n⌉-ième plus petite, q en millièmes, toujours une
+    valeur observée. Rang calculé en entiers."""
+    return ordered[-(-per_mille * len(ordered) // 1000) - 1]
+
+
 def percentiles(values: list[int]) -> dict | None:
-    """Nombre de valeurs, p50 et p95 au rang le plus proche : la ⌈q·n⌉-ième plus petite valeur, toujours une
-    valeur observée (le p50 est la médiane basse). Rang calculé en entiers ; rien sans valeur."""
+    """Nombre de valeurs, p50 et p95 au rang le plus proche (nearest_rank ; le p50 est la médiane basse) ; rien
+    sans valeur."""
     if not values:
         return None
     ordered = sorted(values)
-
-    def rank(percent: int) -> int:
-        return ordered[-(-percent * len(ordered) // 100) - 1]
-
-    return {"count": len(ordered), "p50": rank(50), "p95": rank(95)}
+    return {"count": len(ordered), "p50": nearest_rank(ordered, 500), "p95": nearest_rank(ordered, 950)}
 
 
 def excluded_units(scenario: str, warmup: int) -> int:
@@ -2375,7 +2395,9 @@ def witness_identity(reference: Iterable[dict], witness: Iterable[dict], secrets
     événements différents mismatch. Chaque écart porte son rang (dès 0, pool exclu), la phase, l'étape et le
     type de l'événement doctrust (du témoin s'il manque), et les deux événements en extraits bornés, secrets
     masqués ; seuls les LOAD_DIFFERENCES premiers sont gardés. Passé le premier écart, un événement en plus ou
-    en moins décale tous les rangs suivants."""
+    en moins décale tous les rangs suivants. digest est l'empreinte SHA-256 de ces sorties, un événement par
+    ligne sous sa forme canonique (row_key), ou None si elles diffèrent : deux paires de même empreinte ont lu et
+    écrit la même chose, sans relire leurs traces (compare)."""
     def kept(events: Iterable[dict]) -> Iterator[tuple]:
         for event in events:
             if event["event"] in WITNESS_IGNORED:
@@ -2390,10 +2412,12 @@ def witness_identity(reference: Iterable[dict], witness: Iterable[dict], secrets
         return bound(json.dumps({"phase": phase, "step": step, "event": kind, "data": data}, ensure_ascii=False),
                      secrets)
 
-    checked, diverging, differences = 0, 0, []
+    checked, diverging, differences, digest = 0, 0, [], hashlib.sha256()
     for index, (ours, theirs) in enumerate(itertools.zip_longest(kept(reference), kept(witness))):
         checked += 1
         if ours is not None and theirs is not None and canonical_equal(list(ours), list(theirs)):
+            # « \ud800 » est du JSON valide, que l'UTF-8 strict refuse.
+            digest.update(row_key(list(ours)).encode("utf-8", "surrogatepass") + b"\n")
             continue
         diverging += 1
         if len(differences) < LOAD_DIFFERENCES:
@@ -2402,7 +2426,8 @@ def witness_identity(reference: Iterable[dict], witness: Iterable[dict], secrets
             differences.append({"index": index, "phase": phase, "step": step, "event": kind, "status": status,
                                 "doctrust": excerpt(ours), "sqlx": excerpt(theirs)})
     return {"identical": diverging == 0, "checked": checked, "diverging": diverging,
-            "first_diff": differences[0] if differences else None, "differences": differences}
+            "first_diff": differences[0] if differences else None, "differences": differences,
+            "digest": digest.hexdigest() if diverging == 0 else None}
 
 
 def pair_reason(reports: Mapping[str, dict], identity: dict) -> str | None:
@@ -2695,11 +2720,89 @@ def manifest_windows(scenario: str, parameters: Mapping[str, Any], warmup: int) 
             "percentiles": "rang le plus proche, hors démarrage à froid et préchauffage"}
 
 
+def describe_statistics(ratio: str, seed: int) -> dict:
+    """Statistique des ratios appariés (§ X1.4 point 4), annoncée avant toute mesure : ce que vaut un ratio, sa
+    médiane, son intervalle, et la graine, celle de la série. Aucune option ne la règle : une graine choisie après
+    coup serait un intervalle choisi."""
+    return {
+        "ratio": ratio,
+        "metrics": {"peak_rss": "pic RSS du run (indicators.peak_rss_bytes)",
+                    "p95": "p95 des unités, hors démarrage à froid et préchauffage (indicators.unit_us.p95)"},
+        "estimate": "médiane des ratios ; pour un nombre pair de paires, milieu des deux ratios centraux",
+        "interval": {"method": "bootstrap par percentiles : médiane de chaque rééchantillon des paires, bornes au "
+                               "rang le plus proche",
+                     "confidence": BOOTSTRAP_CONFIDENCE, "resamples": BOOTSTRAP_RESAMPLES, "seed": seed},
+        "decision_pairs": DECISION_PAIRS,
+    }
+
+
+def indicator_ratios(numerator: Mapping[str, Any], denominator: Mapping[str, Any]) -> dict[str, float | None]:
+    """Ratio de chaque mesure de RATIO_LABELS entre les indicateurs de deux runs (load_indicators). None si l'une
+    des deux valeurs manque, est nulle ou n'est pas un entier de 64 bits : reads, par exemple, n'a pas de p95."""
+
+    def values(indicators: Mapping[str, Any]) -> dict[str, Any]:
+        unit = indicators.get("unit_us")
+        return {"peak_rss": indicators.get("peak_rss_bytes"),
+                "p95": unit.get("p95") if isinstance(unit, dict) else None}
+
+    above, below = values(numerator), values(denominator)
+    return {metric: above[metric] / below[metric]
+            if all(is_int(side[metric]) and 0 < side[metric] < 2 ** 63 for side in (above, below)) else None
+            for metric in RATIO_LABELS}
+
+
+def published_ratio(value: float | None) -> float | None:
+    """Ratio arrondi pour un rapport ; les calculs, eux, partent des valeurs entières des indicateurs."""
+    return None if value is None else round(value, 6)
+
+
+def ratio_summary(ratios: list[float], seed: int) -> dict:
+    """Médiane de ratios appariés, dans l'ordre de leurs paires, et son intervalle bootstrap
+    (describe_statistics). Médiane ordinaire, et non basse : sur dix paires, la basse garderait toujours le plus
+    favorable des deux ratios centraux. Une seule paire ne dit rien de la dispersion : aucun intervalle. Sous
+    DECISION_PAIRS paires, le résultat est incertain, avec sa raison."""
+    count, low, high = len(ratios), None, None
+    if count > 1:
+        draw = random.Random(seed).random  # seule suite que Python garantit d'une version à l'autre
+        medians = sorted(statistics.median([ratios[int(draw() * count)] for _ in range(count)])
+                         for _ in range(BOOTSTRAP_RESAMPLES))
+        tail = (100 - BOOTSTRAP_CONFIDENCE) * 5  # moitié du complément, en millièmes
+        low, high = nearest_rank(medians, tail), nearest_rank(medians, 1000 - tail)
+    uncertain = count < DECISION_PAIRS
+    return {"pairs": count, "median": published_ratio(statistics.median(ratios) if ratios else None),
+            "low": published_ratio(low), "high": published_ratio(high), "uncertain": uncertain,
+            "reason": (f"{count} paire(s) valide(s), moins que les {DECISION_PAIRS} d'une comparaison de décision"
+                       if uncertain else None)}
+
+
+def summarize_ratios(pairs: Mapping[int, Mapping[str, float | None]], seed: int) -> dict:
+    """Résumé (ratio_summary) de chaque mesure sur les paires qui en portent le ratio (rang → indicator_ratios) ;
+    missing nomme les autres. Chaque mesure tire sa propre suite de la graine : en ajouter une ne change pas
+    l'intervalle des autres."""
+    return {metric: {**ratio_summary([ratios[metric] for ratios in pairs.values() if ratios[metric] is not None], seed),
+                     "missing": [index for index, ratios in pairs.items() if ratios[metric] is None]}
+            for metric in RATIO_LABELS}
+
+
+def ratios_text(summaries: Mapping[str, dict]) -> str:
+    """Ratios d'une série pour son bilan : médiane et intervalle de chaque mesure, puis celles dont le résultat est
+    incertain, avec la raison."""
+    parts, doubts = [], collections.defaultdict(list)
+    for metric, label in RATIO_LABELS.items():
+        summary = summaries[metric]
+        text = f"{label} : aucun ratio" if summary["median"] is None else f"{label} {summary['median']:.3f}"
+        parts.append(text if summary["low"] is None else f"{text} [{summary['low']:.3f} ; {summary['high']:.3f}]")
+        if summary["uncertain"]:
+            doubts[summary["reason"]].append(label)
+    return ", ".join(parts) + "".join(f" ; {' et '.join(labels)}, résultat incertain : {reason}"
+                                      for reason, labels in doubts.items())
+
+
 def endurance_pair(out: pathlib.Path, index: int, order: list[str], reports: Mapping[str, dict],
                    entries: Mapping[str, dict], scenario: str, warmup: int) -> dict:
     """Une répétition : ses deux runs (run_entry), leur identité (witness_identity) et, si la paire est
-    comparable seulement, les durées de leurs unités, leurs indicateurs (ceux de leur rapport) et leurs fenêtres
-    d'endurance (endurance_windows)."""
+    comparable seulement, les durées de leurs unités, leurs indicateurs (ceux de leur rapport), leurs ratios
+    doctrust / SQLx (indicator_ratios) et leurs fenêtres d'endurance (endurance_windows)."""
 
     def events(driver: str) -> Iterable[dict]:
         trace = entries[driver]["trace"]
@@ -2713,11 +2816,14 @@ def endurance_pair(out: pathlib.Path, index: int, order: list[str], reports: Map
         "status": "comparable" if reason is None else "not_comparable",
         "reason": reason,
         "runs": {driver: entries[driver] for driver in LOAD_DRIVERS},
-        "identity": {name: identity[name] for name in ("identical", "diverging", "first_diff")},
+        "identity": {name: identity[name] for name in ("identical", "diverging", "first_diff", "digest")},
         "units": ({driver: run_units(events(driver), scenario, warmup) for driver in LOAD_DRIVERS}
                   if reason is None else None),
         "indicators": ({driver: reports[driver].get("indicators") for driver in LOAD_DRIVERS}
                        if reason is None else None),
+        "ratios": ({metric: published_ratio(ratio) for metric, ratio in
+                    indicator_ratios(reports["doctrust"]["indicators"], reports["sqlx"]["indicators"]).items()}
+                   if reason is None else None),
         "windows": ({driver: endurance_windows(events(driver), scenario, warmup) for driver in LOAD_DRIVERS}
                     if reason is None else None),
     }
@@ -2757,7 +2863,9 @@ def endurance(args: argparse.Namespace) -> int:
     identiques ; seule une paire comparable reporte les durées de ses unités, leurs indicateurs et leurs fenêtres
     d'endurance. Chaque run est observé (load
     --observe, § X1.4 point 2) : un système sans relevé mémoire rend 3 avant le manifeste. manifest.json consigne
-    la série avant le premier run, fenêtres d'endurance comprises (manifest_windows) ; report.json, ses paires."""
+    la série avant le premier run, fenêtres d'endurance (manifest_windows) et statistique (describe_statistics)
+    comprises ; report.json, ses paires, puis les ratios doctrust / SQLx de celles qui sont comparables, résumés
+    par leur médiane et son intervalle (summarize_ratios). Un résultat incertain est marqué, sans changer le code."""
     secrets = environment_secrets(os.environ)
     if any(contains_secret(arg, secrets) for arg in [args.program, *args.program_arg]):
         return fail("un DSN, mot de passe ou jeton ne passe jamais par l'argv : le fournir par "
@@ -2830,6 +2938,7 @@ def endurance(args: argparse.Namespace) -> int:
                                 "max_gap_ms": MAX_SAMPLE_GAP_MS},
                    "program": {"event": "sample", "after": OBSERVED_AFTER[scenario], "source": program_source()}},
         "windows": manifest_windows(scenario, parameters, warmup),
+        "statistics": describe_statistics("doctrust / sqlx, paire par paire", args.seed),
         "environment": environment,
         "timeout_s": args.timeout,
         "max_line_bytes": args.max_line_bytes,
@@ -2859,12 +2968,16 @@ def endurance(args: argparse.Namespace) -> int:
         if aborted is not None:
             # La paire interrompue garde ses runs déjà faits : leurs bruts restent dans runs/.
             pairs.append({"index": index, "order": drivers, "status": "aborted", "reason": aborted,
-                          "runs": entries, "identity": None, "units": None, "indicators": None, "windows": None})
+                          "runs": entries, "identity": None, "units": None, "indicators": None, "ratios": None,
+                          "windows": None})
             break
         pairs.append(endurance_pair(out, index, drivers, reports, entries, scenario, warmup))
 
     comparable = sum(pair["status"] == "comparable" for pair in pairs)
     status = "aborted" if aborted is not None else "complete" if comparable == args.runs else "incomplete"
+    ratios = summarize_ratios({pair["index"]: indicator_ratios(pair["indicators"]["doctrust"],
+                                                               pair["indicators"]["sqlx"])
+                               for pair in pairs if pair["status"] == "comparable"}, args.seed)
     report = {
         "schema_version": ENDURANCE_REPORT_VERSION,
         "command": "endurance",
@@ -2877,14 +2990,233 @@ def endurance(args: argparse.Namespace) -> int:
         "status": status,
         "aborted": aborted,
         "comparable_pairs": comparable,
+        "ratios": ratios,
         "pairs": pairs,
     }
     report_path = out / "report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"ratios     doctrust / sqlx : {ratios_text(ratios)}")
     print(f"{status:<10} endurance {args.profile} {args.engine} : {comparable}/{args.runs} paires comparables"
           + (f" ; interrompue : {aborted}" if aborted else "") + f" ; rapport : {report_path}")
     if aborted is not None:
         return abort_code
+    return EXIT_OK if status == "complete" else EXIT_ABNORMAL
+
+
+# --- comparaison de deux séries d'endurance (docs/reference-php-et-memoire.md § X1.4, point 4) ---
+
+class SeriesError(Exception):
+    """Série d'endurance absente, illisible ou mal formée (code 3)."""
+
+
+def read_series(folder: pathlib.Path, secrets: list[str]) -> tuple[dict, dict]:
+    """Manifeste et rapport d'une série d'endurance, en JSON strict et vérifiés (series_problem). Aucun autre
+    fichier de la série n'est ouvert, aucun chemin qu'ils contiennent n'est suivi."""
+    documents = []
+    for name in ("manifest.json", "report.json"):
+        path = folder / name
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicates,
+                                  parse_constant=reject_constant)
+            # « \ud800 » est du JSON valide, que le rapport ne pourrait pas recopier en UTF-8 : UnicodeEncodeError.
+            json.dumps(document, ensure_ascii=False).encode("utf-8")
+            documents.append(document)
+        except RecursionError:
+            raise SeriesError(f"{path} illisible : imbrication trop profonde") from None
+        except (OSError, ValueError, TraceError) as exc:  # ValueError : UTF-8, JSON, entier de plus de 4 300 chiffres
+            raise SeriesError(f"{path} illisible : {bound(str(exc), secrets)}") from None
+    problem = series_problem(*documents)
+    if problem is not None:
+        raise SeriesError(f"série {folder} : {bound(problem, secrets)}")
+    return documents[0], documents[1]
+
+
+def series_problem(manifest: Any, report: Any) -> str | None:
+    """Premier défaut qui empêche de lire une série d'endurance, ou None : documents d'une autre commande, d'une
+    autre version ou de deux séries différentes, champ mal formé, paire comparable sans indicateurs ou sans
+    l'empreinte de ses sorties."""
+    for name, document in (("manifest.json", manifest), ("report.json", report)):
+        if not isinstance(document, dict) or document.get("command") != "endurance":
+            return f"{name} n'est pas celui d'une série endurance"
+        versions = document.get("schema_version"), document.get("event_format")
+        if not all(map(is_int, versions)) or versions != (ENDURANCE_REPORT_VERSION, FORMAT_VERSION):
+            return f"{name} : schema_version {ENDURANCE_REPORT_VERSION} et event_format {FORMAT_VERSION} attendus"
+    profile, build = manifest.get("profile"), manifest.get("build")
+    if not isinstance(profile, dict) or not isinstance(profile.get("name"), str):
+        return "manifest.json : profile, un nom attendu"
+    problem = profile_problem({"scenario": profile.get("scenario"), "parameters": profile.get("parameters"),
+                               "description": ""})
+    if problem is not None:
+        return f"manifest.json : profile, {problem}"
+    if manifest.get("engine") not in ENGINES:
+        return f"manifest.json : engine, {' ou '.join(ENGINES)} attendu"
+    seed, runs, order = manifest.get("seed"), manifest.get("runs"), manifest.get("order")
+    low, high = ENDURANCE_RUNS
+    if not is_int(seed) or not is_int(runs) or not low <= runs <= high:
+        return f"manifest.json : seed, un entier, et runs, de {low} à {high}, attendus"
+    turns = [list(LOAD_DRIVERS), list(reversed(LOAD_DRIVERS))]
+    if not isinstance(order, list) or len(order) != runs or any(turn not in turns for turn in order):
+        return "manifest.json : order, un passage des deux pilotes par répétition attendu"
+    warmup, schema = manifest.get("warmup"), manifest.get("schema")
+    if not isinstance(warmup, dict) or not warmup or not isinstance(schema, list) or not schema:
+        return "manifest.json : warmup, une table, et schema, une liste, attendus"
+    sha256 = build.get("sha256") if isinstance(build, dict) else ""
+    if (not isinstance(build, dict) or not isinstance(build.get("version"), str)
+            or sha256 is not None and not (isinstance(sha256, str) and SHA256.fullmatch(sha256))):
+        return "manifest.json : build, version et sha256 attendus"
+    if [report.get(name) for name in ("profile", "engine", "seed", "runs")] != [profile["name"], manifest["engine"],
+                                                                               seed, runs]:
+        return "manifest.json et report.json ne décrivent pas la même série"
+    pairs = report.get("pairs")
+    if (not isinstance(pairs, list) or not all(isinstance(pair, dict) for pair in pairs) or len(pairs) > runs
+            or [pair.get("index") for pair in pairs] != list(range(1, len(pairs) + 1))):
+        return "report.json : pairs, une paire par répétition, numérotées dès 1, attendue"
+    for pair in pairs:
+        where = f"report.json : pairs, répétition {pair['index']}"
+        if pair.get("status") in ("not_comparable", "aborted") and isinstance(pair.get("reason"), str):
+            continue
+        if pair.get("status") != "comparable":
+            return f"{where} : statut inconnu, ou sans raison"
+        identity, indicators = pair.get("identity"), pair.get("indicators")
+        if (not isinstance(indicators, dict)
+                or not all(isinstance(indicators.get(driver), dict) for driver in LOAD_DRIVERS)):
+            return f"{where} : indicateurs des deux pilotes attendus"
+        digest = identity.get("digest") if isinstance(identity, dict) else None
+        if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+            return f"{where} : aucune empreinte des sorties, série produite avant X1.4.d, à rejouer"
+    return None
+
+
+def manifest_leaves(node: Any, path: str = "") -> Iterator[tuple[str, Any]]:
+    """Valeurs d'un manifeste, par chemin pointé (settings.busy_timeout_s). Une table se parcourt ; une liste, ou une
+    table qu'un champ de SERIES_FIELDS compare en entier, est une seule valeur."""
+    if isinstance(node, dict) and path not in SERIES_FIELDS:
+        for name, value in node.items():
+            yield from manifest_leaves(value, f"{path}.{name}" if path else name)
+    else:
+        yield path, node
+
+
+def manifest_changes(baseline: dict, candidate: dict) -> dict[str, tuple[Any, Any]]:
+    """Champs qui diffèrent entre deux manifestes, avec leurs deux valeurs, MISSING pour un champ absent."""
+    left, right = dict(manifest_leaves(baseline)), dict(manifest_leaves(candidate))
+    changes = {}
+    for path in dict.fromkeys([*left, *right]):
+        ours, theirs = left.get(path, MISSING), right.get(path, MISSING)
+        if ours is MISSING or theirs is MISSING or not canonical_equal(ours, theirs):
+            changes[path] = ours, theirs
+    return changes
+
+
+def discard_reason(baseline: dict | None, candidate: dict | None, secrets: list[str]) -> str | None:
+    """Pourquoi une répétition n'entre pas dans la comparaison, ou None : absente ou non comparable dans l'une des
+    séries, ou de sorties différentes d'une série à l'autre. Un ratio n'est calculé que sur des tailles de
+    résultat et un état SQL identiques."""
+    for role, pair in (("référence", baseline), ("candidate", candidate)):
+        if pair is None:
+            return f"{role} : répétition absente, série interrompue"
+        if pair["status"] != "comparable":
+            return f"{role} : {bound(pair['reason'], secrets)}"
+    ours, theirs = baseline["identity"]["digest"], candidate["identity"]["digest"]
+    if ours != theirs:
+        return f"sorties différentes d'une série à l'autre : empreintes {ours[:12]} et {theirs[:12]}"
+    return None
+
+
+def compare(args: argparse.Namespace) -> int:
+    """Confronte deux séries d'endurance (§ X1.4 point 4) : pour chaque pilote, les ratios candidate / référence de
+    pic RSS et de p95, appariés par répétition, avec la statistique d'endurance (summarize_ratios) et la graine des
+    deux séries. Le ratio de doctrust est le résultat ; celui du témoin, qui ne passe pas par doctrust, dit ce qui
+    vient d'ailleurs (machine, SQLx, programme de charge). Deux séries dont un champ de SERIES_FIELDS diffère sont
+    refusées (2) ; les autres différences de leurs manifestes sont listées. Une répétition que l'une des séries ne
+    tient pas pour comparable, ou dont les sorties diffèrent (discard_reason), est écartée : le code vaut alors 1."""
+    secrets = environment_secrets(os.environ)
+
+    def refuse(message: str, code: int) -> int:
+        return fail(redact(message, secrets), code)
+
+    def excerpt(path: str, value: Any) -> str | None:
+        """Valeur d'un champ de manifeste, None s'il est absent. Rien, dans la valeur seule, ne trahit le secret d'un
+        champ comme settings.db_password : son chemin suffit à la masquer."""
+        if value is MISSING:
+            return None
+        return "***" if SECRET_NAME.search(path) else bound(json.dumps(value, ensure_ascii=False), secrets)
+
+    out = pathlib.Path(args.out)
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        return refuse(f"--out doit être absent ou vide : {out}", EXIT_USAGE)
+    if args.baseline.resolve() == args.candidate.resolve():
+        return refuse(f"--baseline et --candidate désignent la même série : {args.baseline}", EXIT_USAGE)
+    try:
+        series = {role: read_series(getattr(args, role), secrets) for role in ("baseline", "candidate")}
+        manifest = series["baseline"][0]
+        changes = manifest_changes(manifest, series["candidate"][0])
+    except SeriesError as exc:
+        return refuse(str(exc), EXIT_ENVIRONMENT)
+    except RecursionError:  # Python 3.13 lit des tables trop imbriquées pour que manifest_leaves les parcoure
+        return refuse("manifest.json illisible dans l'une des séries : imbrication trop profonde", EXIT_ENVIRONMENT)
+
+    refused = [f"{label} {excerpt(path, changes[path][0])} contre {excerpt(path, changes[path][1])}"
+               for path, label in SERIES_FIELDS.items() if path in changes]
+    if refused:
+        return refuse(f"séries incompatibles (référence contre candidate) : {' ; '.join(refused)}", EXIT_USAGE)
+
+    # Tout champ de SERIES_FIELDS vaut désormais pour les deux séries.
+    runs, seed, name = manifest["runs"], manifest["seed"], bound(manifest["profile"]["name"], secrets)
+    held = {role: {pair["index"]: pair for pair in report["pairs"]} for role, (_, report) in series.items()}
+    pairs: list[dict] = []
+    ratios: dict[str, dict[int, dict]] = {driver: {} for driver in LOAD_DRIVERS}
+    for index in range(1, runs + 1):
+        baseline, candidate = held["baseline"].get(index), held["candidate"].get(index)
+        reason = discard_reason(baseline, candidate, secrets)
+        if reason is None:
+            for driver in LOAD_DRIVERS:
+                ratios[driver][index] = indicator_ratios(candidate["indicators"][driver],
+                                                         baseline["indicators"][driver])
+        pairs.append({"index": index, "order": manifest["order"][index - 1],
+                      "status": "used" if reason is None else "discarded", "reason": reason,
+                      "ratios": ({driver: {metric: published_ratio(ratio)
+                                           for metric, ratio in ratios[driver][index].items()}
+                                  for driver in LOAD_DRIVERS} if reason is None else None)})
+    used = sum(pair["status"] == "used" for pair in pairs)
+    status = "complete" if used == runs else "incomplete"
+    builds = [document["build"]["sha256"] for document, _ in series.values()]
+    same_build = builds[0] is not None and builds[0] == builds[1]
+    summaries = {driver: summarize_ratios(ratios[driver], seed) for driver in LOAD_DRIVERS}
+    report = {
+        "schema_version": COMPARE_REPORT_VERSION,
+        "command": "compare",
+        "event_format": FORMAT_VERSION,
+        "profile": {"name": name, "scenario": manifest["profile"]["scenario"],
+                    "parameters": manifest["profile"]["parameters"]},
+        "engine": manifest["engine"],
+        "seed": seed,
+        "runs": runs,
+        **{role: {"path": bound(str(getattr(args, role)), secrets),
+                  "build": {"version": bound(document["build"]["version"], secrets),
+                            "sha256": document["build"]["sha256"]},
+                  "comparable_pairs": sum(pair["status"] == "comparable" for pair in held[role].values())}
+           for role, (document, _) in series.items()},
+        "same_build": same_build,
+        # Le binaire est décrit ci-dessus.
+        "differences": [{"path": bound(path, secrets), "baseline": excerpt(path, ours),
+                         "candidate": excerpt(path, theirs)}
+                        for path, (ours, theirs) in changes.items()
+                        if not path.startswith("build.") and path != "environment.program_sha256"],
+        "statistics": describe_statistics("candidate / référence, répétition par répétition, pour chaque pilote", seed),
+        "status": status,
+        "used_pairs": used,
+        "ratios": summaries,
+        "pairs": pairs,
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    report_path = out / "report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for driver in LOAD_DRIVERS:
+        print(f"{driver:<10} candidate / référence : {ratios_text(summaries[driver])}")
+    print(f"{status:<10} compare {name} {manifest['engine']} : {used}/{runs} répétitions utilisées"
+          + (" ; même binaire (A/A), l'écart mesure le bruit de la machine" if same_build else "")
+          + f" ; rapport : {redact(str(report_path), secrets)}")
     return EXIT_OK if status == "complete" else EXIT_ABNORMAL
 
 
@@ -2975,15 +3307,17 @@ def build_parser() -> argparse.ArgumentParser:
     series.add_argument("--max-line-bytes", type=int, default=DEFAULT_MAX_LINE_BYTES,
                         help="taille maximale d'une ligne d'événement")
     series.set_defaults(handler=endurance)
-    for name, message in UNAVAILABLE.items():
-        commands.add_parser(name, help=message, add_help=False)
+    duel = commands.add_parser("compare", help="confronte deux séries d'endurance compatibles : ratios candidate / "
+                                               "référence, leur médiane et son intervalle bootstrap (X1.4)")
+    duel.add_argument("--baseline", required=True, type=pathlib.Path, help="série de référence : le --out d'endurance")
+    duel.add_argument("--candidate", required=True, type=pathlib.Path, help="série candidate : le --out d'endurance")
+    duel.add_argument("--out", required=True, help="dossier de sortie, absent ou vide")
+    duel.set_defaults(handler=compare)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in UNAVAILABLE:
-        return fail(UNAVAILABLE[argv[0]], EXIT_UNAVAILABLE)
     try:
         args = build_parser().parse_args(argv)
     except SystemExit as exc:
