@@ -2231,6 +2231,10 @@
                 {
                     "rust": "crates/orm/tests/class_metadata.rs::the_columns_of_given_fields_follow_the_requested_order",
                     "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testGetColumnNamesWithGivenFieldNames"
+                },
+                {
+                    "rust": "crates/orm/tests/identifier.rs::an_entity_without_a_key_is_refused",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testGetSingleIdentifierFieldNameNoIdEntityThrowsException"
                 }
             ]
         },
@@ -14838,6 +14842,10 @@
         {
             "rust_target": "crates/dbal/src/message.rs",
             "reason": "catalogue unique des messages d'erreur à clé stable et gabarit paramétré, sans source Doctrine (docs/moteur-rust.md § R2.3, DOCT-99)"
+        },
+        {
+            "rust_target": "crates/orm/src/entity_key.rs",
+            "reason": "clé primaire d'une entité, comparable, hachable et jamais affichée : Doctrine indexe ses entités par la clé convertie en texte, sans type dédié (docs/moteur-rust.md § R4.1, DOCT-136)"
         },
         {
             "rust_target": "crates/orm/src/message.rs",

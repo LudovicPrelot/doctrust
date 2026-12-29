@@ -5,9 +5,14 @@
 //! de Doctrine devient une variante du même nom, et son texte vient du catalogue de
 //! l'ORM (`orm.mapping.*`).
 //!
-//! Variantes propres au projet : `InvalidEntityName`, `InvalidTableName`,
-//! `InvalidFieldName`, `InvalidColumnName` et `UnsupportedType`. Doctrine ne contrôle pas
-//! la forme d'un nom, et un type inconnu n'y échoue qu'à sa première utilisation.
+//! Variantes propres au projet :
+//! - `InvalidEntityName`, `InvalidTableName`, `InvalidFieldName`, `InvalidColumnName` et
+//!   `UnsupportedType` : Doctrine ne contrôle pas la forme d'un nom, et un type inconnu n'y
+//!   échoue qu'à sa première utilisation ;
+//! - `CompositeIdentifier`, `NullableIdentifier`, `InvalidIdentifierType`,
+//!   `InvalidGeneratedIdentifierType` et `IdentifierNotInsertable` : Doctrine accepte une
+//!   clé composite ; à la déclaration, il ne contrôle ni la nullité, ni le type d'une clé,
+//!   ni son exclusion des insertions.
 
 use crate::message::ErrorMessage;
 use crate::Mapping::ClassMetadata::{is_forbidden, MAX_NAME_BYTES};
@@ -55,6 +60,32 @@ pub enum MappingException {
         field: String,
         r#type: ValueType,
     },
+    /// Entité sans clé primaire.
+    IdentifierRequired { entity: String },
+    /// Seconde clé `field`, alors que `other` est déjà la clé.
+    CompositeIdentifier {
+        entity: String,
+        field: String,
+        other: String,
+    },
+    /// Clé qui accepte `NULL`.
+    NullableIdentifier { entity: String, field: String },
+    /// Clé ni entière, ni textuelle, ni en octets.
+    InvalidIdentifierType {
+        entity: String,
+        field: String,
+        r#type: ValueType,
+    },
+    /// Clé générée par la base, mais pas entière.
+    InvalidGeneratedIdentifierType {
+        entity: String,
+        field: String,
+        r#type: ValueType,
+    },
+    /// Clé donnée par l'application, mais exclue des insertions.
+    IdentifierNotInsertable { entity: String, field: String },
+    /// Clé demandée à une entité qui n'en a pas.
+    NoIdDefined { entity: String },
     /// Aucun champ de ce nom dans l'entité.
     MappingNotFound { entity: String, field: String },
     /// Aucun champ pour cette colonne dans l'entité.
@@ -100,6 +131,42 @@ impl MappingException {
                 M::MappingUnsupportedType,
                 vec![shown(entity), shown(field), r#type.to_string()],
             ),
+            Self::IdentifierRequired { entity } => {
+                (M::MappingIdentifierRequired, vec![shown(entity)])
+            }
+            Self::CompositeIdentifier {
+                entity,
+                field,
+                other,
+            } => (
+                M::MappingCompositeIdentifier,
+                vec![shown(entity), shown(field), shown(other)],
+            ),
+            Self::NullableIdentifier { entity, field } => (
+                M::MappingNullableIdentifier,
+                vec![shown(entity), shown(field)],
+            ),
+            Self::InvalidIdentifierType {
+                entity,
+                field,
+                r#type,
+            } => (
+                M::MappingInvalidIdentifierType,
+                vec![shown(entity), shown(field), r#type.to_string()],
+            ),
+            Self::InvalidGeneratedIdentifierType {
+                entity,
+                field,
+                r#type,
+            } => (
+                M::MappingInvalidGeneratedIdentifierType,
+                vec![shown(entity), shown(field), r#type.to_string()],
+            ),
+            Self::IdentifierNotInsertable { entity, field } => (
+                M::MappingIdentifierNotInsertable,
+                vec![shown(entity), shown(field)],
+            ),
+            Self::NoIdDefined { entity } => (M::MappingNoIdDefined, vec![shown(entity)]),
             Self::MappingNotFound { entity, field } => {
                 (M::MappingNotFound, vec![shown(entity), shown(field)])
             }

@@ -1,7 +1,7 @@
 //! Miroir de `src/Mapping/FieldMapping.php` (doctrine/orm @ 243f25157055d553da52d7c4bbe73c4623dadc61).
 //!
 //! Statut `ported` dans `contracts/compat/php/file-map.json`, pour les propriétés que le
-//! moteur utilise (docs/moteur-rust.md § R4.1) : `type`, `fieldName`, `columnName`,
+//! moteur utilise (docs/moteur-rust.md § R4.1) : `type`, `fieldName`, `columnName`, `id`,
 //! `nullable`, `notInsertable` et `notUpdatable`. La précision et l'échelle d'un décimal
 //! font partie de son type. La longueur, l'index, l'unicité et la définition SQL d'une
 //! colonne servent à créer le schéma et ne sont pas portés (C7.1).
@@ -41,6 +41,8 @@ pub struct FieldMapping {
     pub fieldName: String,
     /// Nom de la colonne.
     pub columnName: String,
+    /// Le champ est la clé primaire de l'entité.
+    pub id: bool,
     /// La colonne accepte `NULL` ; non par défaut.
     pub nullable: bool,
     /// Le champ est absent des insertions.
@@ -50,12 +52,13 @@ pub struct FieldMapping {
 }
 
 impl FieldMapping {
-    /// Champ non nul, inséré et mis à jour.
+    /// Champ ordinaire, non nul, inséré et mis à jour.
     pub fn new(r#type: ValueType, fieldName: &str, columnName: &str) -> Self {
         Self {
             r#type,
             fieldName: fieldName.to_owned(),
             columnName: columnName.to_owned(),
+            id: false,
             nullable: false,
             notInsertable: false,
             notUpdatable: false,
