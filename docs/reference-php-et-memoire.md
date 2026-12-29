@@ -109,7 +109,7 @@ La couche ORM est rejouée à partir de R4.5. D'ici là, `--layer orm` rend 4 sa
 
 Livré par DOCT-24 (sous-tâches DOCT-111 à DOCT-115 et DOCT-117). L'usage, le format des événements, les règles de comparaison et les codes de sortie sont décrits dans `tools/bench/README.md`.
 
-- **Lanceur.** `tools/bench/run.py contract`, en Python standard (3.11 ou plus), lit au fil de l'eau le JSONL typé du programme sous test (format v1). Il classe chaque trace : complète, invalide, tronquée, trop longue, hors délai, tuée, en échec ou partielle. Il la compare ensuite aux attentes du cas et garde le premier écart utile, avec des extraits bornés et dont les secrets sont masqués. `compare` rend 4 jusqu'à X1.4.d.
+- **Lanceur.** `tools/bench/run.py contract`, en Python standard (3.11 ou plus), lit au fil de l'eau le JSONL typé du programme sous test (format v1). Il classe chaque trace : complète, invalide, tronquée, trop longue, hors délai, tuée, en échec ou partielle. Il la compare ensuite aux attentes du cas et garde le premier écart utile, avec des extraits bornés et dont les secrets sont masqués.
 - **Programme sous test.** `doctrust-conformance` (`crates/conformance/`) exécute un cas DBAL sur une base fraîche, par l'API publique de `doctrust-dbal`. Sous PostgreSQL, le cas de coupure au `COMMIT` passe par l'injection de panne de R3.3. Sous SQLite, le lanceur l'ignore et en donne la raison.
 - **Rapport.** `report.json` donne :
   - le statut de chaque cas : conforme, divergent, anormal ou ignoré ;
@@ -192,6 +192,8 @@ Les reprises sont aussi inscrites dans les notes de R4.5, X1.4 et D5.2 de `docs/
 4. Vérifier que la taille des résultats et l’état SQL attendu sont identiques avant de calculer des écarts. Conserver les résultats bruts de chaque répétition. Pour les ratios de pic RSS et de p95, produire une médiane des ratios appariés et un intervalle de confiance bootstrap à 95 % avec graine déclarée. Si les données sont insuffisantes pour conclure, relever l’incertitude et augmenter les répétitions ou la stabilité de la machine.
 
 Le profil nommé fixe tous les paramètres de la charge. Il est versionné dans `tools/bench/profiles.json`, et aucune option ne le surcharge (tools/bench/README.md § Endurance).
+
+`compare` confronte deux séries de même profil, moteur, graine et nombre de répétitions, dont celle de référence. Deux séries du même binaire donnent le bruit de la machine, à relever avant d’interpréter un écart entre deux binaires (tools/bench/README.md § Comparaison de séries).
 
 ```sh
 python tools/bench/run.py endurance --profile worker-long --engine sqlite --runs 10 --out artifacts/X1.4/sqlite

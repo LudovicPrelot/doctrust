@@ -1,6 +1,6 @@
 # Lanceur de conformité
 
-`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). `witness` rejoue une charge sur doctrust et sur le témoin SQLx, et n'admet la comparaison que si leurs sorties sont identiques (§ Témoin pilote direct). `endurance` rejoue un profil versionné en répétitions appariées sur un build release (§ Endurance), en observant la mémoire de chaque run (§ Observation mémoire). Le lanceur n'utilise que la bibliothèque standard de Python.
+`tools/bench/run.py` exécute les cas de `contracts/fixtures/` contre un programme sous test, conserve ses traces et les compare à l'attente versionnée de chaque cas (docs/reference-php-et-memoire.md § X1.2). Sa sous-commande `load` exécute les charges de X1.3 et vérifie leur état final (§ Charges). `witness` rejoue une charge sur doctrust et sur le témoin SQLx, et n'admet la comparaison que si leurs sorties sont identiques (§ Témoin pilote direct). `endurance` rejoue un profil versionné en répétitions appariées sur un build release (§ Endurance), en observant la mémoire de chaque run (§ Observation mémoire). `compare` confronte deux séries d'endurance sans rejouer aucune charge (§ Comparaison de séries). Le lanceur n'utilise que la bibliothèque standard de Python.
 
 ```sh
 cargo build --locked -p doctrust-conformance   # programme par défaut : target/debug/doctrust-conformance
@@ -25,7 +25,7 @@ sh tools/db/postgres-test.sh down
 
 Le programme sous test est `doctrust-conformance` (crate `crates/conformance/`, X1.2.b), pris par défaut à `target/debug/doctrust-conformance` ; `--program` en désigne un autre. Il crée une base fraîche par cas et exécute les opérations par l'API publique de `doctrust-dbal`. Son README décrit les événements qu'il émet, ses codes de sortie et ses écarts.
 
-`--layer orm` rend 4 sans rien écrire : aucun programme ne rejoue les cas ORM avant R4.5. `compare` est réservée à X1.4.d et rend 4.
+`--layer orm` rend 4 sans rien écrire : aucun programme ne rejoue les cas ORM avant R4.5.
 
 ## Protocole d'appel
 
@@ -225,7 +225,7 @@ Le premier écart porte :
 | 1 | au moins une trace anormale ou divergente hors écart connu, un écart connu non retrouvé, ou un rapport incomplet, dont un `--case` qui ne couvre pas tout le corpus du moteur |
 | 2 | usage invalide : argument, délai non fini, cas inconnu, `--out` non vide, secret dans l'argv, `.bat` ou `.cmd` sous Windows |
 | 3 | environnement absent : programme introuvable ou non lançable (rapport partiel écrit), `ORM_TEST_POSTGRES_URL` absente sous PostgreSQL, fixtures absentes, illisibles ou mal rangées, cas sans `operations`, `requires` mal formé, `expect` sans la forme lue par le comparateur (voir § Trace et rapport), ou liste `--known-gaps` illisible, mal formée ou contraire au corpus (§ Écarts connus) |
-| 4 | commande ou couche non disponible : `--layer orm` (R4.5), `compare` (X1.4.d) |
+| 4 | couche non disponible : `--layer orm` (R4.5) |
 | 70 | erreur interne du lanceur, distincte d'une trace anormale |
 
 ## Écarts attendus sur le corpus
@@ -388,7 +388,7 @@ python -I tools/bench/run.py witness --engine sqlite --scenario worker --request
   - Il porte son rang (dès 0, pool et observation exclus), la phase, l'étape et le type de l'événement doctrust (ou du témoin, s'il manque), et les deux événements en extraits bornés, secrets masqués. Seuls les 20 premiers écarts sont gardés.
   - Après un événement en plus ou en moins, les rangs suivants sont décalés : seul le premier écart localise la cause.
 - **Comparable.** La paire est `comparable` seulement si les deux runs sont `conforming` et leurs traces identiques. Sinon, elle est `not_comparable`, avec sa raison : un run non conforme, ou des sorties différentes.
-- **Aucun écart sur des sorties différentes.** Seule une paire comparable reporte ses coûts (`costs`). Une paire non comparable n'en reporte aucun. Le calcul des écarts de durée et de ressources relève de X1.4 (`compare`).
+- **Aucun écart sur des sorties différentes.** Seule une paire comparable reporte ses coûts (`costs`). Une paire non comparable n'en reporte aucun. Les ratios de durée et de mémoire sont calculés sur des répétitions, par `endurance` (§ Endurance).
 - **Sorties dans `--out`** (absent ou vide) : `doctrust/` et `sqlx/`, ceux de `load`, puis `report.json` (`schema_version: 1`), qui contient :
   - `command: witness`, `event_format`, `engine`, `scenario`, `parameters` (ceux de `load`) ;
   - `status` : `comparable` ou `not_comparable`, et `reason` (`null` si comparable) ;
@@ -439,6 +439,13 @@ docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctru
   - `windows` : la fenêtre `préchauffage`, puis dix fenêtres régulières. Chaque unité y entre avec sa durée et son `sample`, point après nettoyage : l'unité est finie et son bail rendu. Le `préchauffage` tient les unités exclues des percentiles (démarrage à froid et préchauffage) : il est publié, mais n'entre pas dans la dérive. Les unités suivantes, S en tout, forment les fenêtres 1 à 10, de même nombre d'unités à une près : coupes à ⌊k·S/10⌋, la fenêtre 10 finit sur la dernière unité. Chaque fenêtre donne `index`, `units` (première et dernière, numérotées dès 1), `span_us` (de la fin la plus tardive des unités qui la précèdent à celle des siennes ; `null` pour le préchauffage, et si les unités qui la précèdent finissent après les siennes) et `units_per_s`, `unit_us` (percentiles), `rss_bytes` (`median` basse et `max` de ses points après nettoyage), `peak_bytes` et `leased_max` (`null` hors worker, comme l'indicateur) ;
   - `drift` : `from: 1`, `to: 10`, les médianes des fenêtres 1 (la première stable) et 10, leur différence `delta_bytes` et leur rapport `ratio`. La dérive est publiée sans être jugée : les seuils relèvent de X1.5 ;
   - avec moins de 10 unités hors préchauffage, ni fenêtres ni dérive : `windows` et `drift` valent `null`, et `reason` dit pourquoi. C'est le cas de `growth-64k` (9 paquets) et des profils `reads` (3 lectures). `worker-long` a 10 fenêtres de 2 990 lots, `smoke` de 36, `slow-consumer` de 190, `writes-100k` de 19 ou 20 paquets.
+- **Ratios appariés** (§ X1.4 point 4). Chaque paire comparable donne deux ratios doctrust / SQLx, tirés des `indicators` de ses deux runs : `peak_rss` (`peak_rss_bytes`) et `p95` (`unit_us.p95`). Sous 1, doctrust consomme moins ou va plus vite. La série les résume, mesure par mesure :
+  - `median` : la médiane des ratios. Pour un nombre pair de paires, c'est le milieu des deux ratios centraux, et non la médiane basse des indicateurs, qui garderait toujours le plus favorable ;
+  - `low` et `high` : l'intervalle de confiance à 95 %, par bootstrap. Les paires sont tirées avec remise 9 999 fois, et les bornes sont la 250e plus petite et la 250e plus grande des médianes obtenues. Le tirage part de `--seed` : même graine, même intervalle. Avec moins de deux paires, les bornes valent `null` ;
+  - `pairs` : le nombre de ratios utilisés. `missing` : les répétitions comparables sans ratio, parce qu'une des deux valeurs manque ou est nulle. Les profils `reads`, de trois lectures, n'ont pas de p95 ;
+  - `uncertain` : `true` sous dix ratios, avec sa `reason`. Le code de sortie n'en dépend pas.
+
+  Sur dix paires, l'intervalle est approché : dans la simulation de `test_series.py`, il contient le vrai ratio dans environ 93 % des cas. Un intervalle qui contient 1 ne permet pas de conclure à un écart.
 - **`manifest.json`**, écrit avant le premier run :
   - `profile` : nom, fichier, `version`, scénario, paramètres, description, et `sha256` du profil sérialisé de façon canonique ;
   - `engine`, `seed`, `runs` et `order`, l'ordre des pilotes de chaque répétition ;
@@ -451,12 +458,14 @@ docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctru
   - `process` : le processus mesuré, `doctrust-load` seul (`program`). `pid` dit comment il est désigné : par le PID du processus lancé, vérifié par l'événement `engine` de chaque run. `includes` liste ce qu'il contient : `client`, `doctrust-dbal`, `pilote`, et `SQLite embarqué` sous SQLite. `excludes` liste ce qui n'est pas compté : `serveur PostgreSQL` sous PostgreSQL, rien sous SQLite ;
   - `memory` : les deux relevés. `launcher` donne `source`, `interval_s` et `max_gap_ms` de la série du lanceur. `program` donne l'événement (`sample`), la mesure qu'il suit (`after` : `batch`, `query` ou `lag`) et la `source` que le programme doit annoncer sur ce système ;
   - `windows` : les fenêtres d'endurance, calculées sur le profil avant le premier run. `unit` et `regular` (10). `excluded` nomme la fenêtre exclue de la dérive : `name` (`préchauffage`), `units` (son nombre d'unités) et `covers` (démarrage à froid et préchauffage, ou « aucune unité » pour `reads`). `bounds` donne les bornes des dix fenêtres, ou `null` avec sa `reason`. `points`, `drift` et `percentiles` disent les règles appliquées ;
+  - `statistics` : la statistique des ratios, annoncée avant toute mesure : sens du ratio, mesures, estimation, méthode de l'intervalle, confiance, nombre de rééchantillons, graine et nombre de paires d'une décision ;
   - `environment`, `timeout_s`, `max_line_bytes`.
 - **`report.json`** (`schema_version: 1`) : `command: endurance`, `event_format`, `profile`, `engine`, `seed`, `runs`, `manifest`, puis :
   - `status` : `complete` (toutes les paires comparables), `incomplete` ou `aborted`, et `aborted`, la répétition, le pilote et la cause de l'interruption ;
   - `comparable_pairs` ;
-  - `pairs` : pour chaque répétition, `index`, `order`, `status`, `reason`, `runs` (par pilote, `status`, `exit_code` et les chemins de son `report` et de sa `trace`, relatifs à `--out`), `identity` (`identical`, `diverging`, `first_diff`), puis `units`, `indicators` et `windows`, ou `null` si la paire n'est pas comparable. La paire interrompue vaut `status: aborted`, avec `reason`, ses seuls runs faits, `identity`, `units`, `indicators` et `windows` à `null` ; un chemin manquant vaut `null`.
-- **Bilan.** Les lignes des runs, puis une ligne : statut, profil, moteur, paires comparables, interruption s'il y a lieu, chemin du rapport.
+  - `ratios` : par mesure (`peak_rss`, `p95`), le résumé des ratios appariés ;
+  - `pairs` : pour chaque répétition, `index`, `order`, `status`, `reason`, `runs` (par pilote, `status`, `exit_code` et les chemins de son `report` et de sa `trace`, relatifs à `--out`), `identity` (`identical`, `diverging`, `first_diff`, et `digest`, le SHA-256 des sorties communes aux deux pilotes, `null` si elles diffèrent), puis `units`, `indicators`, `ratios` et `windows`, ou `null` si la paire n'est pas comparable. La paire interrompue vaut `status: aborted`, avec `reason`, ses seuls runs faits, `identity`, `units`, `indicators`, `ratios` et `windows` à `null` ; un chemin manquant vaut `null`.
+- **Bilan.** Les lignes des runs, une ligne de ratios (médiane et intervalle, et la raison d'un résultat incertain), puis une ligne : statut, profil, moteur, paires comparables, interruption s'il y a lieu, chemin du rapport.
 - **Codes.**
   - 0 : toutes les paires sont comparables ;
   - 1 : au moins une paire non comparable ;
@@ -464,4 +473,39 @@ docker run --rm -e CARGO_TARGET_DIR=/target -v doctrust-target:/target -v doctru
   - 3 : système sans relevé mémoire (autre que Linux et Windows), refusé avant le manifeste ; fichier de profils illisible, sans `version` entière ou sans table `profiles`, `ORM_TEST_POSTGRES_URL` absente ou qui ne se décrit pas sans risque sous PostgreSQL, programme introuvable, `--version` illisible, build debug ; ou une série interrompue par l'environnement : programme non lançable, run sans rapport, base ou URL perdue (programme sorti en 3), binaire reconstruit ;
   - 70 : erreur interne.
 
-X1.4.b relève la mémoire de chaque run (§ Observation mémoire) et X1.4.c en tire les indicateurs et les fenêtres, sans rien juger. Les ratios appariés de pic RSS et de p95 et leurs intervalles bootstrap relèvent de X1.4.d, les seuils de X1.5.
+X1.4.b relève la mémoire de chaque run (§ Observation mémoire) et X1.4.c en tire les indicateurs et les fenêtres, sans rien juger. X1.4.d y ajoute les ratios appariés et leurs intervalles. Les seuils relèvent de X1.5.
+
+## Comparaison de séries
+
+`compare` confronte deux séries d'`endurance` déjà enregistrées, par exemple celles de deux binaires (docs/reference-php-et-memoire.md § X1.4, point 4). Il ne lance aucun programme.
+
+```sh
+python -I tools/bench/run.py compare --baseline artifacts/X1.4/baseline --candidate artifacts/X1.4/sqlite \
+  --out artifacts/X1.5/sqlite
+```
+
+- **Options.** Toutes obligatoires : `--baseline` et `--candidate`, les dossiers `--out` de deux séries distinctes, et `--out`, absent ou vide. Rien ne règle la statistique : la graine est celle des deux séries.
+- **Entrées.** Seuls le `manifest.json` et le `report.json` de chaque série sont lus ; le dossier `runs/` peut manquer. Une série enregistrée avant X1.4.d n'a pas d'empreinte de ses sorties (`identity.digest`) : elle est refusée et doit être rejouée.
+- **Séries compatibles.** Doivent coïncider : le nom, le scénario et les paramètres du profil, le moteur, la graine, le nombre de répétitions, l'ordre des pilotes, le préchauffage et le schéma SQL. Sinon les séries sont refusées, et chaque champ en cause est cité avec ses deux valeurs. Les autres différences des manifestes (réglages, système, délais…) n'empêchent pas la comparaison : `differences` les liste, et c'est au lecteur de juger si elles expliquent un écart.
+- **Répétitions.** La répétition i de la candidate est appariée à la répétition i de la référence. Elle est écartée (`discarded`), avec sa raison, si elle manque ou n'est pas comparable dans l'une des séries, ou si ses sorties n'ont pas la même empreinte dans les deux. Les sorties d'une lecture comprennent son texte SQL : si un binaire l'a changé, toutes les répétitions d'un profil `reads` sont écartées.
+- **Ratios.** Pour chaque pilote, candidate / référence, avec la statistique d'`endurance` (§ Endurance, Ratios appariés). Le ratio de `doctrust` est le résultat. Celui de `sqlx`, qui ne passe pas par doctrust, sert de contrôle : s'il s'écarte de 1, la machine, SQLx ou le programme de charge ont changé.
+- **Même binaire (A/A).** Si les deux séries viennent du même binaire (`same_build`), l'écart mesuré est le bruit de la machine : un écart de cet ordre entre deux binaires ne prouve rien.
+- **`report.json`** (`schema_version: 1`) : `command: compare`, `event_format`, `profile`, `engine`, `seed`, `runs`, puis :
+  - `baseline` et `candidate` : `path`, `build` (`version`, `sha256`) et `comparable_pairs` ;
+  - `same_build` ;
+  - `differences` : `path`, le chemin pointé du champ, et ses deux valeurs en JSON, `null` si le champ est absent. Le binaire n'y figure pas ;
+  - `statistics`, comme dans le manifeste d'`endurance` ;
+  - `status` : `complete` (toutes les répétitions utilisées) ou `incomplete`, et `used_pairs` ;
+  - `ratios` : par pilote puis par mesure, le résumé ;
+  - `pairs` : `index`, `order`, `status` (`used` ou `discarded`), `reason`, et `ratios` par pilote, ou `null` si elle est écartée.
+
+  Les textes repris des séries sont bornés, secrets masqués. La valeur d'un champ dont le chemin porte un nom de secret (`password`, `token`…) vaut `***`.
+- **Bilan.** Une ligne de ratios par pilote, puis une ligne : statut, profil, moteur, répétitions utilisées, mention A/A s'il y a lieu, chemin du rapport.
+- **Codes.** Un refus (2 ou 3) n'écrit rien.
+  - 0 : toutes les répétitions sont utilisées ;
+  - 1 : au moins une répétition écartée ;
+  - 2 : usage invalide, `--out` non vide, deux fois la même série, ou séries incompatibles ;
+  - 3 : série absente, illisible, mal formée ou sans empreintes ;
+  - 70 : erreur interne.
+
+Aucun résultat n'est jugé : les seuils relèvent de X1.5.
