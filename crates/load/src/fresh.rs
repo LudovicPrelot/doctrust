@@ -21,6 +21,7 @@ use doctrust_dbal::{DbError, Platform};
 use doctrust_driver_postgres::Driver::PgSQL::Driver::Driver as PgDriver;
 use doctrust_driver_sqlite::Driver::SQLite3::Driver::Driver as SqliteDriver;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::runtime::Runtime;
 
@@ -84,12 +85,18 @@ pub trait Fresh {
 /// Délai d'attente des verrous des sessions d'administration.
 const LOCK_TIMEOUT: &str = "SET lock_timeout = '5s'";
 
-/// Instant présent en nanosecondes : rend uniques les noms de base d'un même pid.
+/// Instant présent en nanosecondes, strictement croissant d'un appel à l'autre : rend
+/// uniques les noms de base d'un même pid, même pour deux fils qui lisent la même heure.
+/// Un nom garde ses deux nombres, pid et instant : `run.py load` relit celui du schéma.
 fn nanos() -> u128 {
-    SystemTime::now()
+    static LAST: Mutex<u128> = Mutex::new(0);
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    *last = now.max(*last + 1);
+    *last
 }
 
 /// Fichier SQLite neuf du dossier temporaire.
@@ -292,6 +299,7 @@ mod tests {
     use doctrust_dbal::pool::Pool;
     use doctrust_driver_sqlite::Driver::SQLite3::Driver::DEFAULT_BUSY_TIMEOUT;
     use std::num::NonZeroUsize;
+    use std::sync::Barrier;
 
     #[test]
     fn engines_are_named_and_mapped_to_their_platform() {
@@ -317,6 +325,32 @@ mod tests {
         assert!(path.exists());
         fresh.remove(&rt).expect("suppression");
         assert!(!path.exists() && !journal.exists());
+    }
+
+    #[test]
+    fn threads_that_read_the_same_time_name_different_databases() {
+        // Les tests de ce programme créent leurs bases en parallèle, sous le même pid, et
+        // l'horloge d'une machine virtuelle peut n'avancer que par pas de 100 ns.
+        const THREADS: usize = 8;
+        const NAMES: usize = 10_000;
+        let start = Barrier::new(THREADS);
+        let mut instants: Vec<_> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        (0..NAMES).map(|_| nanos()).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .flat_map(|thread| thread.join().expect("fil"))
+                .collect()
+        });
+        instants.sort_unstable();
+        instants.dedup();
+        assert_eq!(instants.len(), THREADS * NAMES);
     }
 
     /// Attente d'un écrivain concurrent d'une session de `access`, lue au moteur
