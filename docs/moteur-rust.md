@@ -249,7 +249,7 @@ customer.mapField(FieldMapping {
 
 - **Déclaration.** `id: true` fait d’un champ la clé de l’entité. `mapField` refuse une seconde clé, une clé qui accepte `NULL` et une clé d’un autre type que `Integer`, `Text` ou `Bytes`.
 - **Origine.** L’application donne la clé avant l’insertion (`GeneratorType::None`, par défaut), ou la base la génère (`GeneratorType::Identity`). L’`AUTO` de Doctrine se déclare `Identity` : c’est ce qu’il choisit sur SQLite et sur PostgreSQL avec le DBAL 4.
-- **Contrôle final.** `validateIdentifier` s’appelle une fois l’entité entièrement déclarée ; le registre (DOCT-138) l’appellera pour chaque entité. Il refuse une entité sans clé, une clé générée qui n’est pas entière, et une clé donnée par l’application mais exclue des insertions.
+- **Contrôle final.** `validateIdentifier` s’appelle une fois l’entité entièrement déclarée ; le registre l’appelle pour chaque entité. Il refuse une entité sans clé, une clé générée qui n’est pas entière, et une clé donnée par l’application mais exclue des insertions.
 - **Écritures.** Une clé générée n’est pas dans `insertable_columns`. Aucune clé n’est dans `updatable_columns`.
 - **Valeur.** `EntityKey::new(&customer, value)` n’accepte qu’une valeur non nulle du type déclaré. Une `EntityKey` est `Eq` et `Hash`, ce que `Value` ne peut pas être à cause de ses flottants. Elle ne nomme pas son entité : la carte d’identité de R4.2 y ajoutera le type de l’entité. Sa valeur ne paraît ni dans un message, ni dans `Debug`.
 - **Écarts avec Doctrine.**
@@ -282,7 +282,25 @@ customer.mapOneToMany(OneToManyAssociationMapping::new("orders", "SalesOrder", "
 - **Écritures.** `insertable_columns` et `updatable_columns` rendent les colonnes des champs, puis celles des relations.
 - **Noms.** Un champ et une relation ne portent jamais le même nom. Un nom mal formé dans une relation est refusé avec la propriété en cause (`targetEntity`, `mappedBy`…), sans être repris.
 - **Absents.** `OneToOne`, `ManyToMany`, les cascades, la suppression des orphelins et la relation qui sert de clé ne se déclarent pas (C7.1). La seule collection de Caracal, `Structure.identifications`, attend donc C7.1 : elle déclare `cascade: persist` et `orphanRemoval`. `onDelete` attend R4.4, qui ordonne les suppressions. Le mode de chargement se choisit par requête (R4.3).
-- **Contrôle entre entités.** Rien ne vérifie encore que l’entité, la colonne et les champs visés existent : ce sera le rôle du registre (DOCT-138).
+- **Contrôle entre entités.** Une entité ne connaît pas les autres : c’est le registre qui vérifie que l’entité, la colonne et les champs visés existent.
+
+**Registre.** Livré par DOCT-138 dans `crates/orm/src/Mapping/ClassMetadataFactory.rs` et `crates/orm/src/Tools/SchemaValidator.rs` (miroirs `ported`), et dans `crates/orm/src/mapping_errors.rs` (fichier propre).
+
+```rust
+let registry = ClassMetadataFactory::new(vec![customer, order])?;
+let orders = registry.getMetadataFor("Customer")?.getAssociationMapping("orders")?;
+assert_eq!(registry.getOwningSide(orders)?.joinColumn.name, "customer_id");
+```
+
+- **Construction.** Toutes les entités se donnent en une fois. Le registre contrôle la clé de chacune (`validateIdentifier`), puis ses relations. Au chargement, Doctrine vérifie seulement que la classe visée existe ; le reste relève de son `SchemaValidator`, que lancent la commande `orm:validate-schema` et le profileur de son bundle Symfony.
+- **Contrôles.** Une relation vise une entité du registre, par la colonne de sa clé, casse comprise. `mappedBy` désigne une relation `ManyToOne` de l’entité visée qui revient vers l’entité de départ ; `inversedBy`, s’il est déclaré, désigne la collection correspondante. Un `inversedBy` absent est accepté, comme à l’exécution chez Doctrine. Une collection se trie par un champ ou par une relation `ManyToOne` de l’entité visée ; chez Doctrine, un tri faux n’échoue qu’à la lecture de la collection.
+- **Erreurs.** `MappingErrors` les rend ensemble : toutes sont comptées (`total`), et les 100 premières sont gardées (`errors`). Les entités en double viennent d’abord, puis les erreurs de chaque entité, dans l’ordre de leur déclaration.
+- **Immuabilité.** Le registre ne prête ses entités qu’en lecture, même à son propriétaire (doctest `compile_fail`). Il se partage entre des fils d’exécution (`Send` et `Sync`), ce que le contrat HTTP demandera (D5.1).
+- **Non contrôlé.**
+  - Deux entités peuvent partager une table. Doctrine l’accepte aussi à l’exécution ; seul son outil de schéma le refuse.
+  - Le type d’un champ en lecture seule n’est pas comparé à celui de la clé que vise la relation dont il lit la colonne.
+  - Un tri par un décimal est accepté, alors que SQLite, qui le stocke en texte, ne le trie pas dans l’ordre des nombres (§ R2.1). Le registre ne connaît pas le moteur : R4.3 devra le refuser.
+  - La base n’est pas lue. Une table ou une colonne absente n’échoue qu’à la première requête.
 
 ### R4.2 — Réutiliser l’IdentityMap dans une session bornée
 

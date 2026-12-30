@@ -7,8 +7,8 @@
 //!   `getColumnNames`, `getFieldForColumn`, `getTypeOfField`, `isNullable` ;
 //! - `validateIdentifier`, `isIdentifier`, `getSingleIdentifierFieldName`,
 //!   `getSingleIdentifierColumnName`, `setIdGeneratorType`, `usesIdGenerator` ;
-//! - `mapManyToOne`, `mapOneToMany`, `getAssociationMapping`, `hasAssociation`,
-//!   `getAssociationNames`, `getSingleAssociationJoinColumnName`.
+//! - `mapManyToOne`, `mapOneToMany`, `getAssociationMapping`, `getAssociationMappings`,
+//!   `hasAssociation`, `getAssociationNames`, `getSingleAssociationJoinColumnName`.
 //!
 //! Écarts assumés :
 //! - la table se donne à la construction, et chaque champ ou relation propriétaire donne sa
@@ -330,6 +330,13 @@ impl ClassMetadata {
         self.association(fieldName)
             .map(|association| &association.mapping)
             .ok_or_else(|| self.not_found(fieldName))
+    }
+
+    pub fn getAssociationMappings(&self) -> Vec<&AssociationMapping> {
+        self.associations
+            .iter()
+            .map(|association| &association.mapping)
+            .collect()
     }
 
     pub fn getAssociationNames(&self) -> Vec<&str> {

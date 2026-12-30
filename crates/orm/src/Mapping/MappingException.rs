@@ -14,7 +14,11 @@
 //!   clé composite ; à la déclaration, il ne contrôle ni la nullité, ni le type d'une clé,
 //!   ni son exclusion des insertions ;
 //! - `InvalidAssociationProperty` et `ColumnWrittenTwice` : Doctrine ne contrôle ni la forme
-//!   des noms d'une relation, ni le partage de sa colonne.
+//!   des noms d'une relation, ni le partage de sa colonne ;
+//! - `DuplicateEntity` : une classe PHP n'existe qu'une fois ;
+//! - `InvalidReferencedColumn`, `InvalidMappedBy`, `InvalidInversedBy` et `InvalidOrderBy` :
+//!   chez Doctrine, des textes que rend `SchemaValidator`. Un tri faux y lève aussi une
+//!   autre exception, à la lecture de la collection.
 
 use crate::message::ErrorMessage;
 use crate::Mapping::ClassMetadata::{is_forbidden, MAX_NAME_BYTES};
@@ -99,6 +103,45 @@ pub enum MappingException {
         field: String,
         association: String,
     },
+    /// Deux entités du même nom dans un registre.
+    DuplicateEntity { entity: String },
+    /// Relation vers une entité `target` absente du registre.
+    InvalidTargetEntityClass {
+        entity: String,
+        field: String,
+        target: String,
+    },
+    /// Colonne visée `column`, qui n'est pas la clé `key` de l'entité `target`.
+    InvalidReferencedColumn {
+        entity: String,
+        field: String,
+        column: String,
+        target: String,
+        key: String,
+    },
+    /// Collection dont `mappedBy` ne désigne pas la relation propriétaire correspondante.
+    InvalidMappedBy {
+        entity: String,
+        field: String,
+        target: String,
+        mappedBy: String,
+    },
+    /// Relation dont `inversedBy` ne désigne pas la collection correspondante.
+    InvalidInversedBy {
+        entity: String,
+        field: String,
+        target: String,
+        inversedBy: String,
+    },
+    /// Collection triée par `sort`, qui n'a pas de colonne dans l'entité `target`.
+    InvalidOrderBy {
+        entity: String,
+        field: String,
+        target: String,
+        sort: String,
+    },
+    /// Entité demandée à un registre qui ne la connaît pas.
+    ClassIsNotAValidEntityOrMappedSuperClass { entity: String },
     /// Clé demandée à une entité qui n'en a pas.
     NoIdDefined { entity: String },
     /// Aucun champ, ou aucune relation, de ce nom dans l'entité.
@@ -208,6 +251,76 @@ impl MappingException {
             Self::NoSingleAssociationJoinColumnFound { entity, field } => (
                 M::MappingNoSingleAssociationJoinColumnFound,
                 vec![shown(entity), shown(field)],
+            ),
+            Self::DuplicateEntity { entity } => (M::MappingDuplicateEntity, vec![shown(entity)]),
+            Self::InvalidTargetEntityClass {
+                entity,
+                field,
+                target,
+            } => (
+                M::MappingInvalidTargetEntityClass,
+                vec![shown(entity), shown(field), shown(target)],
+            ),
+            Self::InvalidReferencedColumn {
+                entity,
+                field,
+                column,
+                target,
+                key,
+            } => (
+                M::MappingInvalidReferencedColumn,
+                vec![
+                    shown(entity),
+                    shown(field),
+                    shown(key),
+                    shown(target),
+                    shown(column),
+                ],
+            ),
+            Self::InvalidMappedBy {
+                entity,
+                field,
+                target,
+                mappedBy,
+            } => (
+                M::MappingInvalidMappedBy,
+                vec![
+                    shown(entity),
+                    shown(field),
+                    shown(mappedBy),
+                    shown(target),
+                    shown(entity),
+                    shown(field),
+                ],
+            ),
+            Self::InvalidInversedBy {
+                entity,
+                field,
+                target,
+                inversedBy,
+            } => (
+                M::MappingInvalidInversedBy,
+                vec![
+                    shown(entity),
+                    shown(field),
+                    shown(inversedBy),
+                    shown(target),
+                    shown(entity),
+                    shown(field),
+                ],
+            ),
+            Self::InvalidOrderBy {
+                entity,
+                field,
+                target,
+                sort,
+            } => (
+                M::MappingInvalidOrderBy,
+                vec![shown(entity), shown(field), shown(sort), shown(target)],
+            ),
+            Self::ClassIsNotAValidEntityOrMappedSuperClass { entity } => (
+                M::MappingClassIsNotAValidEntityOrMappedSuperClass,
+                vec![shown(entity)],
             ),
             Self::NoIdDefined { entity } => (M::MappingNoIdDefined, vec![shown(entity)]),
             Self::MappingNotFound { entity, field } => {

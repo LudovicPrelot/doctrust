@@ -96,6 +96,30 @@ fn the_association_mappings_mirror_their_mapping_path() {
 }
 
 #[test]
+fn class_metadata_factory_mirrors_its_mapping_path() {
+    use doctrust_orm::Mapping::ClassMetadataFactory as m;
+    assert_mirror(
+        "doctrine/orm",
+        "src/Mapping/ClassMetadataFactory.php",
+        (m::SOURCE, m::MIRROR_FILE, m::MIRROR_MODULE),
+        "crates/orm/src/Mapping/ClassMetadataFactory.rs",
+        "doctrust_orm::Mapping::ClassMetadataFactory",
+    );
+}
+
+#[test]
+fn schema_validator_mirrors_its_tools_path() {
+    use doctrust_orm::Tools::SchemaValidator as m;
+    assert_mirror(
+        "doctrine/orm",
+        "src/Tools/SchemaValidator.php",
+        (m::SOURCE, m::MIRROR_FILE, m::MIRROR_MODULE),
+        "crates/orm/src/Tools/SchemaValidator.rs",
+        "doctrust_orm::Tools::SchemaValidator",
+    );
+}
+
+#[test]
 fn mapping_exception_mirrors_its_mapping_path() {
     use doctrust_orm::Mapping::MappingException as m;
     assert_mirror(
