@@ -235,9 +235,9 @@ customer.mapField(FieldMapping {
 ```
 
 - **Table.** Elle se donne à la construction : une entité sans table n’est pas représentable. `schéma.table` est coupé au premier point, comme dans `setPrimaryTable` ; un second point est refusé. Une métadonnée n’est liée à aucun moteur : un schéma est accepté, mais SQLite y lit le nom d’une base attachée, et n’échoue qu’à la première requête si elle manque.
-- **Champs.** Ils gardent l’ordre de leur déclaration. Chacun donne sa colonne, son type (`ValueType`, § R2.1), sa nullité (`nullable`) et, s’il y a lieu, les écritures dont il est exclu (`notInsertable`, `notUpdatable`). `insertable_columns` et `updatable_columns`, propres au projet, rendent les colonnes qu’une insertion ou une mise à jour écrit, chacune avec le nom de son champ.
+- **Champs.** Ils gardent l’ordre de leur déclaration. Chacun donne sa colonne, son type (`ValueType`, § R2.1), sa nullité (`nullable`) et, s’il y a lieu, les écritures dont il est exclu (`notInsertable`, `notUpdatable`). `insertable_columns` et `updatable_columns`, propres au projet, rendent les colonnes qu’une insertion ou une mise à jour écrit, chacune avec le nom de son champ ou de sa relation.
 - **Refus.** `mapField` refuse un champ déclaré deux fois, une colonne prise par deux champs, un nom mal formé et un type que la matrice des valeurs ne couvre pas pour les deux moteurs. La métadonnée reste alors inchangée.
-- **Noms.** Une table, un schéma ou une colonne suit `Identifier` (1 à 63 octets, § R3.2), sans accent grave. Un nom d’entité ou de champ fait au plus 255 octets. Aucun ne contient de caractère de contrôle ni de séparateur de ligne Unicode. Un nom refusé pour sa forme n’est pas repris dans le message.
+- **Noms.** Une table, un schéma ou une colonne suit `Identifier` (1 à 63 octets, § R3.2), sans accent grave. Un nom d’entité, de champ ou de relation fait au plus 255 octets. Aucun ne contient de caractère de contrôle ni de séparateur de ligne Unicode. Un nom refusé pour sa forme n’est pas repris dans le message.
 - **Écarts avec Doctrine.**
   - Le mapping est explicite : aucune stratégie de nommage ne déduit une table ou une colonne.
   - Deux colonnes qui ne diffèrent que par la casse ASCII sont en double. SQLite les confond et refuserait de créer la table.
@@ -257,6 +257,32 @@ customer.mapField(FieldMapping {
   - À la déclaration, Doctrine ne contrôle ni la nullité, ni le type d’une clé, ni son exclusion des insertions. Il ne refuse une clé nulle qu’au moment de `persist` ou de `find`.
   - Doctrine réécrit une clé donnée par l’application quand elle a changé. Ici, une clé n’est jamais modifiée.
   - Doctrine indexe ses entités par la clé convertie en texte : `42` et `"42"` y désignent la même. Ici, la valeur doit déjà être du type déclaré ; l’appelant la convertit s’il le faut.
+
+**Relations.** Livrées par DOCT-137 dans `crates/orm/src/Mapping/{AssociationMapping,JoinColumnMapping,ManyToOneAssociationMapping,OneToManyAssociationMapping}.rs` (miroirs `ported`).
+
+```rust
+// Une commande a toujours un client, et un client connaît ses commandes.
+order.mapManyToOne(ManyToOneAssociationMapping {
+    inversedBy: Some("orders".into()),
+    ..ManyToOneAssociationMapping::new(
+        "customer",
+        "Customer",
+        JoinColumnMapping {
+            nullable: false,
+            ..JoinColumnMapping::new("customer_id", "id")
+        },
+    )
+})?;
+customer.mapOneToMany(OneToManyAssociationMapping::new("orders", "SalesOrder", "customer"))?;
+```
+
+- **Côté propriétaire.** `mapManyToOne` déclare l’entité visée, la colonne de jointure, la colonne visée et, s’il existe, le côté inverse (`inversedBy`). La relation est facultative par défaut, comme chez Doctrine et à l’inverse d’un champ ; `nullable: false` la rend obligatoire.
+- **Côté inverse.** `mapOneToMany` déclare une collection par sa relation propriétaire (`mappedBy`) et, s’il y a lieu, son tri (`orderBy`). Elle ne porte aucune colonne.
+- **Un seul écrivain par colonne.** Un champ peut lire la colonne d’une relation s’il est en lecture seule (`notInsertable` et `notUpdatable`) et n’est pas la clé. Dans les autres cas, et entre deux relations, une colonne partagée est refusée, casse ASCII ignorée. C’est un écart : Doctrine garde la dernière valeur, sans prévenir. Le champ et la relation déclarent chacun leur nullité, et rien ne vérifie qu’elles s’accordent : R4.3 fixera celle qui compte à la lecture.
+- **Écritures.** `insertable_columns` et `updatable_columns` rendent les colonnes des champs, puis celles des relations.
+- **Noms.** Un champ et une relation ne portent jamais le même nom. Un nom mal formé dans une relation est refusé avec la propriété en cause (`targetEntity`, `mappedBy`…), sans être repris.
+- **Absents.** `OneToOne`, `ManyToMany`, les cascades, la suppression des orphelins et la relation qui sert de clé ne se déclarent pas (C7.1). La seule collection de Caracal, `Structure.identifications`, attend donc C7.1 : elle déclare `cascade: persist` et `orphanRemoval`. `onDelete` attend R4.4, qui ordonne les suppressions. Le mode de chargement se choisit par requête (R4.3).
+- **Contrôle entre entités.** Rien ne vérifie encore que l’entité, la colonne et les champs visés existent : ce sera le rôle du registre (DOCT-138).
 
 ### R4.2 — Réutiliser l’IdentityMap dans une session bornée
 

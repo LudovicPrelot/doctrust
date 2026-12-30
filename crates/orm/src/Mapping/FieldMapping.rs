@@ -64,4 +64,10 @@ impl FieldMapping {
             notUpdatable: false,
         }
     }
+
+    /// Le champ ne fait que lire sa colonne. Ce n'est jamais le cas de la clé, que
+    /// l'application ou la base écrit.
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.notInsertable && self.notUpdatable && !self.id
+    }
 }
