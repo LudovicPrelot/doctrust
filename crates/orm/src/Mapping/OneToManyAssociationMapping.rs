@@ -32,7 +32,7 @@ pub struct OneToManyAssociationMapping {
     pub targetEntity: String,
     /// Relation propriétaire, dans l'entité visée.
     pub mappedBy: String,
-    /// Tri de la collection, par champs de l'entité visée.
+    /// Tri de la collection, par champs ou relations propriétaires de l'entité visée.
     pub orderBy: Vec<(String, SortDirection)>,
 }
 

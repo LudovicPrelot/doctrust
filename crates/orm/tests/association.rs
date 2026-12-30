@@ -165,6 +165,9 @@ fn an_entity_keeps_its_relations_in_declaration_order() {
         order.getAssociationNames(),
         ["customer", "children", "payer", "parent"]
     );
+    let names = order.getAssociationMappings();
+    let names: Vec<&str> = names.iter().map(|mapping| mapping.fieldName()).collect();
+    assert_eq!(names, order.getAssociationNames());
     let both = vec![
         ("customer", "customer_id"),
         ("payer", "payer_id"),

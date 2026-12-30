@@ -2259,7 +2259,7 @@
                     "name": "Doctrine\\ORM\\Mapping\\ClassMetadataFactory"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -7507,8 +7507,33 @@
                     "name": "Doctrine\\ORM\\Tools\\SchemaValidator"
                 }
             ],
-            "status": "pending",
-            "tests": []
+            "status": "ported",
+            "tests": [
+                {
+                    "rust": "crates/orm/tests/registry.rs::the_errors_follow_the_declarations",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testTargetEntityNotFound"
+                },
+                {
+                    "rust": "crates/orm/tests/registry.rs::a_join_column_targets_the_key_of_the_other_entity",
+                    "upstream": "tests/Tests/ORM/Tools/SchemaValidatorTest.php::testInvalidToOneJoinColumnSchema"
+                },
+                {
+                    "rust": "crates/orm/tests/registry.rs::inversed_by_names_the_collection_that_comes_back",
+                    "upstream": "tests/Tests/ORM/Tools/SchemaValidatorTest.php::testInvalidBiDirectionalRelationMappingMissingMappedByAttribute"
+                },
+                {
+                    "rust": "crates/orm/tests/registry.rs::inversed_by_names_the_collection_that_comes_back",
+                    "upstream": "tests/Tests/ORM/Tools/SchemaValidatorTest.php::testOwningSideInversedByTargetsDifferentEntity"
+                },
+                {
+                    "rust": "crates/orm/tests/registry.rs::a_collection_is_sorted_by_fields_or_owning_relations_of_its_entity",
+                    "upstream": "tests/Tests/ORM/Tools/SchemaValidatorTest.php::testInvalidOrderByInvalidField"
+                },
+                {
+                    "rust": "crates/orm/tests/registry.rs::a_collection_is_sorted_by_fields_or_owning_relations_of_its_entity",
+                    "upstream": "tests/Tests/ORM/Tools/SchemaValidatorTest.php::testInvalidOrderByCollectionValuedAssociation"
+                }
+            ]
         },
         {
             "package": "doctrine/orm",
@@ -14854,6 +14879,10 @@
         {
             "rust_target": "crates/orm/src/entity_key.rs",
             "reason": "clé primaire d'une entité, comparable, hachable et jamais affichée : Doctrine indexe ses entités par la clé convertie en texte, sans type dédié (docs/moteur-rust.md § R4.1, DOCT-136)"
+        },
+        {
+            "rust_target": "crates/orm/src/mapping_errors.rs",
+            "reason": "erreurs d'un mapping refusé, toutes comptées et gardées en nombre borné : à l'exécution, Doctrine s'arrête à la première (docs/moteur-rust.md § R4.1, DOCT-138)"
         },
         {
             "rust_target": "crates/orm/src/message.rs",

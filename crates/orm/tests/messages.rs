@@ -6,6 +6,7 @@
 use doctrust_dbal::message::placeholders;
 use doctrust_dbal::ValueType;
 use doctrust_orm::Mapping::ClassMetadata::ClassMetadata;
+use doctrust_orm::Mapping::ClassMetadataFactory::ClassMetadataFactory;
 use doctrust_orm::Mapping::MappingException::MappingException;
 use doctrust_orm::{EntityKeyError, ErrorMessage};
 use std::collections::HashSet;
@@ -160,6 +161,66 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
             "entité « Customer » : « orders » n'est pas une relation qui porte une colonne",
         ),
         (
+            MappingException::DuplicateEntity { entity: entity() },
+            "entité « Customer » : déclarée plusieurs fois",
+        ),
+        (
+            MappingException::InvalidTargetEntityClass {
+                entity: entity(),
+                field: "country".into(),
+                target: "Country".into(),
+            },
+            "entité « Customer », relation « country » : l'entité visée « Country » n'est pas \
+             déclarée",
+        ),
+        (
+            MappingException::InvalidReferencedColumn {
+                entity: entity(),
+                field: "country".into(),
+                column: "ID".into(),
+                target: "Country".into(),
+                key: "id".into(),
+            },
+            "entité « Customer », relation « country » : referencedColumnName doit désigner la \
+             colonne de clé « id » de « Country », et non « ID » (la casse est distinguée)",
+        ),
+        (
+            MappingException::InvalidMappedBy {
+                entity: entity(),
+                field: "orders".into(),
+                target: "SalesOrder".into(),
+                mappedBy: "buyer".into(),
+            },
+            "entité « Customer », relation « orders » : mappedBy vaut « buyer », qui n'est pas une \
+             relation ManyToOne de « SalesOrder » vers « Customer » dont inversedBy est absent ou \
+             vaut « orders »",
+        ),
+        (
+            MappingException::InvalidInversedBy {
+                entity: entity(),
+                field: "country".into(),
+                target: "Country".into(),
+                inversedBy: "people".into(),
+            },
+            "entité « Customer », relation « country » : inversedBy vaut « people », qui n'est pas \
+             une relation OneToMany de « Country » vers « Customer » dont mappedBy vaut \
+             « country »",
+        ),
+        (
+            MappingException::InvalidOrderBy {
+                entity: entity(),
+                field: "orders".into(),
+                target: "SalesOrder".into(),
+                sort: "lines".into(),
+            },
+            "entité « Customer », relation « orders » : orderBy ne peut pas désigner « lines », \
+             qui n'est ni un champ ni une relation ManyToOne de « SalesOrder »",
+        ),
+        (
+            MappingException::ClassIsNotAValidEntityOrMappedSuperClass { entity: entity() },
+            "entité « Customer » : absente du registre",
+        ),
+        (
             MappingException::NoIdDefined { entity: entity() },
             "entité « Customer » : aucune clé primaire déclarée",
         ),
@@ -196,6 +257,14 @@ fn every_message_is_used_and_reads_as_expected() {
         assert_eq!(error.to_string(), expected);
         used.insert(error.message());
     }
+    let without_key = ClassMetadata::new("Customer", "customer").unwrap();
+    let refused = ClassMetadataFactory::new(vec![without_key]).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "mapping refusé, erreurs : 1, affichées : 1\n\
+         - entité « Customer » : clé primaire manquante, déclarer un champ comme clé"
+    );
+    used.insert(refused.message());
     let declared: HashSet<ErrorMessage> = ErrorMessage::ALL.iter().copied().collect();
     assert_eq!(used, declared);
 }
@@ -223,9 +292,10 @@ fn keys_are_unique_namespaced_and_of_declared_arity() {
 /// constructeur en snake_case, sauf pour les refus propres au projet.
 #[test]
 fn a_mapping_key_names_its_doctrine_constructor() {
-    const OWN: [&str; 12] = [
+    const OWN: [&str; 18] = [
         "column_written_twice",
         "composite_identifier",
+        "duplicate_entity",
         "identifier_not_insertable",
         "invalid_association_property",
         "invalid_column_name",
@@ -233,8 +303,13 @@ fn a_mapping_key_names_its_doctrine_constructor() {
         "invalid_field_name",
         "invalid_generated_identifier_type",
         "invalid_identifier_type",
+        "invalid_inversed_by",
+        "invalid_mapped_by",
+        "invalid_order_by",
+        "invalid_referenced_column",
         "invalid_table_name",
         "nullable_identifier",
+        "refused",
         "unsupported_type",
     ];
     let path =
@@ -280,6 +355,7 @@ fn a_mapping_key_names_its_doctrine_constructor() {
 #[test]
 fn a_requested_name_cannot_forge_a_line_in_a_message() {
     let customer = ClassMetadata::new("Customer", "customer").unwrap();
+    let registry = ClassMetadataFactory::new(vec![]).unwrap();
     let forged = format!(
         "x »\n2026-12-29 ERREUR\u{1b}[31m\u{85}\u{2028}\u{2029}{}",
         "y".repeat(10_000)
@@ -290,6 +366,7 @@ fn a_requested_name_cannot_forge_a_line_in_a_message() {
         customer
             .getSingleAssociationJoinColumnName(&forged)
             .unwrap_err(),
+        registry.getMetadataFor(&forged).unwrap_err(),
     ] {
         let shown = error.to_string();
         assert!(

@@ -26,6 +26,8 @@ pub mod Mapping {
     pub mod AssociationMapping;
     #[path = "ClassMetadata.rs"]
     pub mod ClassMetadata;
+    #[path = "ClassMetadataFactory.rs"]
+    pub mod ClassMetadataFactory;
     #[path = "FieldMapping.rs"]
     pub mod FieldMapping;
     #[path = "JoinColumnMapping.rs"]
@@ -38,8 +40,17 @@ pub mod Mapping {
     pub mod OneToManyAssociationMapping;
 }
 
+#[allow(non_snake_case)]
+pub mod Tools {
+    // lib.rs est un fichier mod-rs : le chemin se résout dans src/Tools/.
+    #[path = "SchemaValidator.rs"]
+    pub mod SchemaValidator;
+}
+
 pub mod entity_key;
+pub mod mapping_errors;
 pub mod message;
 
 pub use entity_key::{EntityKey, EntityKeyError};
+pub use mapping_errors::{MappingErrors, MAX_ERRORS};
 pub use message::ErrorMessage;
