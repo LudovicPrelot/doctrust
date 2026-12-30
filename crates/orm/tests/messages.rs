@@ -45,19 +45,19 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
         ),
         (
             MappingException::MissingFieldName { entity: entity() },
-            "entité « Customer » : un champ est déclaré sans nom",
+            "entité « Customer » : un champ ou une relation est déclaré sans nom",
         ),
         (
             MappingException::InvalidFieldName { entity: entity() },
-            "entité « Customer » : nom de champ invalide : de plus de 255 octets ou avec un \
-             caractère de contrôle",
+            "entité « Customer » : nom de champ ou de relation invalide : de plus de 255 octets \
+             ou avec un caractère de contrôle",
         ),
         (
             MappingException::InvalidColumnName {
                 entity: entity(),
                 field: "name".into(),
             },
-            "entité « Customer », champ « name » : nom de colonne invalide (attendu : 1 à 63 \
+            "entité « Customer » : nom de colonne invalide pour « name » (attendu : 1 à 63 \
              octets, sans caractère de contrôle ni accent grave)",
         ),
         (
@@ -65,7 +65,7 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
                 entity: entity(),
                 field: "name".into(),
             },
-            "entité « Customer » : champ « name » déclaré deux fois",
+            "entité « Customer » : le nom « name » est déjà pris par un champ ou une relation",
         ),
         (
             MappingException::DuplicateColumnName {
@@ -74,8 +74,8 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
                 field: "label".into(),
                 other: "name".into(),
             },
-            "entité « Customer » : la colonne « Name » du champ « label » est déjà celle du \
-             champ « name » (la casse n'est pas distinguée)",
+            "entité « Customer » : la colonne « Name » de « label » est déjà celle de « name » \
+             (la casse n'est pas distinguée)",
         ),
         (
             MappingException::UnsupportedType {
@@ -132,6 +132,34 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
              l'application la donne",
         ),
         (
+            MappingException::InvalidAssociationProperty {
+                entity: entity(),
+                field: "orders".into(),
+                property: "mappedBy",
+            },
+            "entité « Customer », relation « orders » : mappedBy invalide (attendu : 1 à 255 \
+             octets sans caractère de contrôle ; pour une colonne, 1 à 63 octets sans accent \
+             grave)",
+        ),
+        (
+            MappingException::ColumnWrittenTwice {
+                entity: entity(),
+                column: "country_id".into(),
+                field: "countryId".into(),
+                association: "country".into(),
+            },
+            "entité « Customer » : la colonne « country_id » est écrite par le champ \
+             « countryId » et par la relation « country » (la casse n'est pas distinguée) ; seul \
+             un champ en lecture seule, autre que la clé, peut la partager",
+        ),
+        (
+            MappingException::NoSingleAssociationJoinColumnFound {
+                entity: entity(),
+                field: "orders".into(),
+            },
+            "entité « Customer » : « orders » n'est pas une relation qui porte une colonne",
+        ),
+        (
             MappingException::NoIdDefined { entity: entity() },
             "entité « Customer » : aucune clé primaire déclarée",
         ),
@@ -140,14 +168,15 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
                 entity: entity(),
                 field: "foo".into(),
             },
-            "entité « Customer » : champ « foo » inconnu",
+            "entité « Customer » : « foo » est inconnu ou n'est pas de la nature demandée (champ \
+             ou relation)",
         ),
         (
             MappingException::NoFieldNameFoundForColumn {
                 entity: entity(),
                 column: "foo".into(),
             },
-            "entité « Customer » : aucun champ pour la colonne « foo »",
+            "entité « Customer » : aucun champ ni relation pour la colonne « foo »",
         ),
     ]
 }
@@ -194,9 +223,11 @@ fn keys_are_unique_namespaced_and_of_declared_arity() {
 /// constructeur en snake_case, sauf pour les refus propres au projet.
 #[test]
 fn a_mapping_key_names_its_doctrine_constructor() {
-    const OWN: [&str; 10] = [
+    const OWN: [&str; 12] = [
+        "column_written_twice",
         "composite_identifier",
         "identifier_not_insertable",
+        "invalid_association_property",
         "invalid_column_name",
         "invalid_entity_name",
         "invalid_field_name",
@@ -256,13 +287,16 @@ fn a_requested_name_cannot_forge_a_line_in_a_message() {
     for error in [
         customer.getFieldMapping(&forged).unwrap_err(),
         customer.getFieldForColumn(&forged).unwrap_err(),
+        customer
+            .getSingleAssociationJoinColumnName(&forged)
+            .unwrap_err(),
     ] {
         let shown = error.to_string();
         assert!(
             shown.contains("x »\u{fffd}2026-12-29 ERREUR\u{fffd}[31m\u{fffd}\u{fffd}\u{fffd}y"),
             "{shown:?}"
         );
-        assert!(shown.chars().count() < 350, "{}", shown.chars().count());
+        assert!(shown.chars().count() < 400, "{}", shown.chars().count());
     }
     assert_eq!(
         customer.getFieldMapping(&forged),

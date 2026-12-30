@@ -12,7 +12,9 @@
 //! - `CompositeIdentifier`, `NullableIdentifier`, `InvalidIdentifierType`,
 //!   `InvalidGeneratedIdentifierType` et `IdentifierNotInsertable` : Doctrine accepte une
 //!   clé composite ; à la déclaration, il ne contrôle ni la nullité, ni le type d'une clé,
-//!   ni son exclusion des insertions.
+//!   ni son exclusion des insertions ;
+//! - `InvalidAssociationProperty` et `ColumnWrittenTwice` : Doctrine ne contrôle ni la forme
+//!   des noms d'une relation, ni le partage de sa colonne.
 
 use crate::message::ErrorMessage;
 use crate::Mapping::ClassMetadata::{is_forbidden, MAX_NAME_BYTES};
@@ -39,13 +41,13 @@ pub enum MappingException {
     InvalidEntityName,
     /// Nom de table ou de schéma mal formé.
     InvalidTableName { entity: String },
-    /// Champ déclaré sans nom.
+    /// Champ ou relation sans nom.
     MissingFieldName { entity: String },
-    /// Nom de champ trop long ou avec un caractère de contrôle.
+    /// Nom de champ ou de relation trop long ou avec un caractère de contrôle.
     InvalidFieldName { entity: String },
-    /// Nom de colonne mal formé.
+    /// Nom mal formé pour la colonne d'un champ ou d'une relation.
     InvalidColumnName { entity: String, field: String },
-    /// Champ déclaré deux fois.
+    /// Nom déjà pris par un champ ou une relation de l'entité.
     DuplicateFieldMapping { entity: String, field: String },
     /// Colonne de `field` déjà prise par `other`, casse ASCII ignorée.
     DuplicateColumnName {
@@ -84,12 +86,27 @@ pub enum MappingException {
     },
     /// Clé donnée par l'application, mais exclue des insertions.
     IdentifierNotInsertable { entity: String, field: String },
+    /// Propriété `property` d'une relation, qui ne contient pas un nom bien formé.
+    InvalidAssociationProperty {
+        entity: String,
+        field: String,
+        property: &'static str,
+    },
+    /// Colonne de la relation `association`, que le champ `field` écrit aussi.
+    ColumnWrittenTwice {
+        entity: String,
+        column: String,
+        field: String,
+        association: String,
+    },
     /// Clé demandée à une entité qui n'en a pas.
     NoIdDefined { entity: String },
-    /// Aucun champ de ce nom dans l'entité.
+    /// Aucun champ, ou aucune relation, de ce nom dans l'entité.
     MappingNotFound { entity: String, field: String },
-    /// Aucun champ pour cette colonne dans l'entité.
+    /// Aucun champ ni relation pour cette colonne dans l'entité.
     NoFieldNameFoundForColumn { entity: String, column: String },
+    /// Colonne de jointure demandée à une collection, ou à une relation inconnue.
+    NoSingleAssociationJoinColumnFound { entity: String, field: String },
 }
 
 impl MappingException {
@@ -164,6 +181,32 @@ impl MappingException {
             ),
             Self::IdentifierNotInsertable { entity, field } => (
                 M::MappingIdentifierNotInsertable,
+                vec![shown(entity), shown(field)],
+            ),
+            Self::InvalidAssociationProperty {
+                entity,
+                field,
+                property,
+            } => (
+                M::MappingInvalidAssociationProperty,
+                vec![shown(entity), shown(field), (*property).to_owned()],
+            ),
+            Self::ColumnWrittenTwice {
+                entity,
+                column,
+                field,
+                association,
+            } => (
+                M::MappingColumnWrittenTwice,
+                vec![
+                    shown(entity),
+                    shown(column),
+                    shown(field),
+                    shown(association),
+                ],
+            ),
+            Self::NoSingleAssociationJoinColumnFound { entity, field } => (
+                M::MappingNoSingleAssociationJoinColumnFound,
                 vec![shown(entity), shown(field)],
             ),
             Self::NoIdDefined { entity } => (M::MappingNoIdDefined, vec![shown(entity)]),

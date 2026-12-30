@@ -22,12 +22,20 @@ pub mod Internal {
 #[allow(non_snake_case)]
 pub mod Mapping {
     // lib.rs est un fichier mod-rs : les chemins se résolvent dans src/Mapping/.
+    #[path = "AssociationMapping.rs"]
+    pub mod AssociationMapping;
     #[path = "ClassMetadata.rs"]
     pub mod ClassMetadata;
     #[path = "FieldMapping.rs"]
     pub mod FieldMapping;
+    #[path = "JoinColumnMapping.rs"]
+    pub mod JoinColumnMapping;
+    #[path = "ManyToOneAssociationMapping.rs"]
+    pub mod ManyToOneAssociationMapping;
     #[path = "MappingException.rs"]
     pub mod MappingException;
+    #[path = "OneToManyAssociationMapping.rs"]
+    pub mod OneToManyAssociationMapping;
 }
 
 pub mod entity_key;

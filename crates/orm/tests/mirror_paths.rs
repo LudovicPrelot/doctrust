@@ -56,6 +56,46 @@ fn field_mapping_mirrors_its_mapping_path() {
 }
 
 #[test]
+fn the_association_mappings_mirror_their_mapping_path() {
+    use doctrust_orm::Mapping as m;
+    let mirrors = [
+        (
+            "AssociationMapping",
+            m::AssociationMapping::SOURCE,
+            m::AssociationMapping::MIRROR_FILE,
+            m::AssociationMapping::MIRROR_MODULE,
+        ),
+        (
+            "JoinColumnMapping",
+            m::JoinColumnMapping::SOURCE,
+            m::JoinColumnMapping::MIRROR_FILE,
+            m::JoinColumnMapping::MIRROR_MODULE,
+        ),
+        (
+            "ManyToOneAssociationMapping",
+            m::ManyToOneAssociationMapping::SOURCE,
+            m::ManyToOneAssociationMapping::MIRROR_FILE,
+            m::ManyToOneAssociationMapping::MIRROR_MODULE,
+        ),
+        (
+            "OneToManyAssociationMapping",
+            m::OneToManyAssociationMapping::SOURCE,
+            m::OneToManyAssociationMapping::MIRROR_FILE,
+            m::OneToManyAssociationMapping::MIRROR_MODULE,
+        ),
+    ];
+    for (name, source, file, module) in mirrors {
+        assert_mirror(
+            "doctrine/orm",
+            &format!("src/Mapping/{name}.php"),
+            (source, file, module),
+            &format!("crates/orm/src/Mapping/{name}.rs"),
+            &format!("doctrust_orm::Mapping::{name}"),
+        );
+    }
+}
+
+#[test]
 fn mapping_exception_mirrors_its_mapping_path() {
     use doctrust_orm::Mapping::MappingException as m;
     assert_mirror(

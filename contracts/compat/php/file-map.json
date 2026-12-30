@@ -1970,7 +1970,7 @@
                     "name": "Doctrine\\ORM\\Mapping\\AssociationMapping"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -2235,6 +2235,14 @@
                 {
                     "rust": "crates/orm/tests/identifier.rs::an_entity_without_a_key_is_refused",
                     "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testGetSingleIdentifierFieldNameNoIdEntityThrowsException"
+                },
+                {
+                    "rust": "crates/orm/tests/association.rs::a_field_and_a_relation_never_share_a_name",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testDuplicateFieldAndAssociationMapping1ThrowsException"
+                },
+                {
+                    "rust": "crates/orm/tests/association.rs::a_field_and_a_relation_never_share_a_name",
+                    "upstream": "tests/Tests/ORM/Mapping/ClassMetadataTest.php::testDuplicateFieldAndAssociationMapping2ThrowsException"
                 }
             ]
         },
@@ -2835,7 +2843,7 @@
                     "name": "Doctrine\\ORM\\Mapping\\JoinColumnMapping"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -3011,7 +3019,7 @@
                     "name": "Doctrine\\ORM\\Mapping\\ManyToOneAssociationMapping"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
@@ -3107,7 +3115,7 @@
                     "name": "Doctrine\\ORM\\Mapping\\OneToManyAssociationMapping"
                 }
             ],
-            "status": "pending",
+            "status": "ported",
             "tests": []
         },
         {
