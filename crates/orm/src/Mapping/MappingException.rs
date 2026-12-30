@@ -15,6 +15,7 @@
 //!   ni son exclusion des insertions ;
 //! - `InvalidAssociationProperty` et `ColumnWrittenTwice` : Doctrine ne contrôle ni la forme
 //!   des noms d'une relation, ni le partage de sa colonne ;
+//! - `DuplicateOrderBy` : chez Doctrine, le dernier sens d'un champ répété l'emporte ;
 //! - `DuplicateEntity` : une classe PHP n'existe qu'une fois ;
 //! - `InvalidReferencedColumn`, `InvalidMappedBy`, `InvalidInversedBy` et `InvalidOrderBy` :
 //!   chez Doctrine, des textes que rend `SchemaValidator`. Un tri faux y lève aussi une
@@ -95,6 +96,12 @@ pub enum MappingException {
         entity: String,
         field: String,
         property: &'static str,
+    },
+    /// Collection triée plusieurs fois par `sort`.
+    DuplicateOrderBy {
+        entity: String,
+        field: String,
+        sort: String,
     },
     /// Colonne de la relation `association`, que le champ `field` écrit aussi.
     ColumnWrittenTwice {
@@ -233,6 +240,14 @@ impl MappingException {
             } => (
                 M::MappingInvalidAssociationProperty,
                 vec![shown(entity), shown(field), (*property).to_owned()],
+            ),
+            Self::DuplicateOrderBy {
+                entity,
+                field,
+                sort,
+            } => (
+                M::MappingDuplicateOrderBy,
+                vec![shown(entity), shown(field), shown(sort)],
             ),
             Self::ColumnWrittenTwice {
                 entity,

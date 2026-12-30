@@ -1,0 +1,11 @@
+{
+  "entities": [
+    {
+      "name": "",
+      "table": "customer",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true}
+      ]
+    }
+  ]
+}

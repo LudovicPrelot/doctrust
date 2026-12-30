@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doctrust.invalid/contracts/fixtures/mapping.schema.json",
+  "title": "Configuration du mapping (docs/moteur-rust.md § R4.1)",
+  "description": "Forme lue par crates/orm/src/mapping_config.rs, qui refuse aussi une clé JSON en double et un caractère Unicode incomplet. Les clés JSON reprennent les noms de Doctrine. « integer » désigne un entier JSON écrit sans signe ni partie fractionnaire. Le schéma ne décrit que la forme : le chargement contrôle ensuite les noms, les types, les clés primaires, les colonnes et les relations, dans des limites fixes (4 Mio, 1 000 entités, 1 600 champs et relations par entité).",
+  "type": "object",
+  "required": ["entities"],
+  "additionalProperties": false,
+  "properties": {
+    "entities": {"type": "array", "items": {"$ref": "#/$defs/entity"}}
+  },
+  "$defs": {
+    "entity": {
+      "type": "object",
+      "required": ["name", "table", "fields"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "table": {"description": "table ou schéma.table", "type": "string"},
+        "generatorType": {"description": "Origine de la clé primaire : l'application (NONE, par défaut) ou la base (IDENTITY).", "enum": ["NONE", "IDENTITY"]},
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/field"}},
+        "manyToOne": {"type": "array", "items": {"$ref": "#/$defs/many_to_one"}},
+        "oneToMany": {"type": "array", "items": {"$ref": "#/$defs/one_to_many"}}
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["fieldName", "columnName", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "fieldName": {"type": "string"},
+        "columnName": {"type": "string"},
+        "type": {"description": "date et uuid sont refusés au chargement : la matrice des valeurs (§ R2.1) ne les couvre pas.", "$ref": "case.schema.json#/$defs/value_type"},
+        "precision": {"description": "Le chargement exige de 1 à 38.", "type": "integer", "minimum": 0, "maximum": 255},
+        "scale": {"description": "Le chargement exige au plus la précision.", "type": "integer", "minimum": 0, "maximum": 255},
+        "id": {"description": "Clé primaire de l'entité ; non par défaut.", "type": "boolean"},
+        "nullable": {"description": "Non par défaut.", "type": "boolean"},
+        "notInsertable": {"description": "Non par défaut.", "type": "boolean"},
+        "notUpdatable": {"description": "Non par défaut.", "type": "boolean"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"const": "decimal"}}},
+          "then": {"required": ["precision", "scale"]}
+        },
+        {
+          "if": {"not": {"properties": {"type": {"const": "decimal"}}}},
+          "then": {"allOf": [{"not": {"required": ["precision"]}}, {"not": {"required": ["scale"]}}]}
+        }
+      ]
+    },
+    "many_to_one": {
+      "type": "object",
+      "required": ["fieldName", "targetEntity", "joinColumn"],
+      "additionalProperties": false,
+      "properties": {
+        "fieldName": {"type": "string"},
+        "targetEntity": {"type": "string"},
+        "joinColumn": {
+          "type": "object",
+          "required": ["name", "referencedColumnName"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string"},
+            "referencedColumnName": {"description": "Colonne de la clé primaire de l'entité visée.", "type": "string"},
+            "nullable": {"description": "La relation est facultative ; oui par défaut.", "type": "boolean"}
+          }
+        },
+        "inversedBy": {"description": "Collection de l'entité visée qui répond à cette relation.", "type": "string"}
+      }
+    },
+    "one_to_many": {
+      "type": "object",
+      "required": ["fieldName", "targetEntity", "mappedBy"],
+      "additionalProperties": false,
+      "properties": {
+        "fieldName": {"type": "string"},
+        "targetEntity": {"type": "string"},
+        "mappedBy": {"description": "Relation manyToOne de l'entité visée.", "type": "string"},
+        "orderBy": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["fieldName"],
+            "additionalProperties": false,
+            "properties": {
+              "fieldName": {"description": "Champ ou relation manyToOne de l'entité visée.", "type": "string"},
+              "direction": {"description": "ASC par défaut.", "enum": ["ASC", "DESC"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}

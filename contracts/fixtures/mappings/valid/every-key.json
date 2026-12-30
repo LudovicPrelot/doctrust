@@ -1,0 +1,37 @@
+{
+  "entities": [
+    {
+      "name": "App\\Entity\\Category",
+      "table": "shop.category",
+      "generatorType": "IDENTITY",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true},
+        {"fieldName": "parentId", "columnName": "parent_id", "type": "integer", "nullable": true, "notInsertable": true, "notUpdatable": true},
+        {"fieldName": "position", "columnName": "position", "type": "integer"}
+      ],
+      "manyToOne": [
+        {"fieldName": "parent", "targetEntity": "App\\Entity\\Category", "joinColumn": {"name": "parent_id", "referencedColumnName": "id", "nullable": true}, "inversedBy": "children"}
+      ],
+      "oneToMany": [
+        {"fieldName": "children", "targetEntity": "App\\Entity\\Category", "mappedBy": "parent", "orderBy": [{"fieldName": "position", "direction": "DESC"}, {"fieldName": "parent", "direction": "ASC"}, {"fieldName": "id"}]}
+      ]
+    },
+    {
+      "name": "App\\Entity\\Product",
+      "table": "product",
+      "generatorType": "NONE",
+      "fields": [
+        {"fieldName": "sku", "columnName": "sku", "type": "text", "id": true},
+        {"fieldName": "price", "columnName": "price", "type": "decimal", "precision": 12, "scale": 2},
+        {"fieldName": "weight", "columnName": "weight", "type": "float", "nullable": true},
+        {"fieldName": "available", "columnName": "available", "type": "boolean", "nullable": false},
+        {"fieldName": "thumbnail", "columnName": "thumbnail", "type": "bytes", "nullable": true},
+        {"fieldName": "createdBy", "columnName": "created_by", "type": "text", "notUpdatable": true},
+        {"fieldName": "searchRank", "columnName": "search_rank", "type": "float", "notInsertable": true}
+      ],
+      "manyToOne": [
+        {"fieldName": "category", "targetEntity": "App\\Entity\\Category", "joinColumn": {"name": "category_id", "referencedColumnName": "id", "nullable": false}}
+      ]
+    }
+  ]
+}

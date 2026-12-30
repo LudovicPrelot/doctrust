@@ -5,11 +5,13 @@
 
 use doctrust_dbal::message::placeholders;
 use doctrust_dbal::ValueType;
+use doctrust_orm::mapping_config::MappingConfigError;
 use doctrust_orm::Mapping::ClassMetadata::ClassMetadata;
 use doctrust_orm::Mapping::ClassMetadataFactory::ClassMetadataFactory;
 use doctrust_orm::Mapping::MappingException::MappingException;
 use doctrust_orm::{EntityKeyError, ErrorMessage};
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// Chaque refus d'une valeur de clé et son texte exact.
@@ -27,6 +29,38 @@ fn key_catalogue() -> Vec<(EntityKeyError, &'static str)> {
                 found: ValueType::Text,
             },
             "entité « Customer » : clé de type Text refusée, attendu Integer",
+        ),
+    ]
+}
+
+/// Chaque refus propre à une configuration et son texte exact.
+fn config_catalogue() -> Vec<(MappingConfigError, &'static str)> {
+    let (line, column) = (3, 14);
+    vec![
+        (
+            MappingConfigError::Unreadable(ErrorKind::PermissionDenied),
+            "configuration du mapping illisible : PermissionDenied",
+        ),
+        (
+            MappingConfigError::TooLarge,
+            "configuration du mapping refusée : plus de 4194304 octets",
+        ),
+        (
+            MappingConfigError::Malformed { line, column },
+            "configuration du mapping, ligne 3, colonne 14 : JSON mal formé",
+        ),
+        (
+            MappingConfigError::Unexpected { line, column },
+            "configuration du mapping, ligne 3, colonne 14 : clé JSON inconnue, en double ou \
+             manquante, ou valeur d'une forme inattendue",
+        ),
+        (
+            MappingConfigError::TooManyEntities,
+            "configuration du mapping refusée : plus de 1000 entités",
+        ),
+        (
+            MappingConfigError::TooManyProperties { position: 2 },
+            "configuration du mapping refusée : l'entité n° 2 a plus de 1600 champs et relations",
         ),
     ]
 }
@@ -217,6 +251,14 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
              qui n'est ni un champ ni une relation ManyToOne de « SalesOrder »",
         ),
         (
+            MappingException::DuplicateOrderBy {
+                entity: entity(),
+                field: "orders".into(),
+                sort: "id".into(),
+            },
+            "entité « Customer », relation « orders » : orderBy nomme plusieurs fois « id »",
+        ),
+        (
             MappingException::ClassIsNotAValidEntityOrMappedSuperClass { entity: entity() },
             "entité « Customer » : absente du registre",
         ),
@@ -265,6 +307,14 @@ fn every_message_is_used_and_reads_as_expected() {
          - entité « Customer » : clé primaire manquante, déclarer un champ comme clé"
     );
     used.insert(refused.message());
+    // Un mapping refusé garde son message quand il vient d'une configuration.
+    let wrapped = MappingConfigError::from(refused.clone());
+    assert_eq!(wrapped.to_string(), refused.to_string());
+    assert_eq!(wrapped.message(), refused.message());
+    for (error, expected) in config_catalogue() {
+        assert_eq!(error.to_string(), expected);
+        used.insert(error.message());
+    }
     let declared: HashSet<ErrorMessage> = ErrorMessage::ALL.iter().copied().collect();
     assert_eq!(used, declared);
 }
@@ -292,10 +342,11 @@ fn keys_are_unique_namespaced_and_of_declared_arity() {
 /// constructeur en snake_case, sauf pour les refus propres au projet.
 #[test]
 fn a_mapping_key_names_its_doctrine_constructor() {
-    const OWN: [&str; 18] = [
+    const OWN: [&str; 19] = [
         "column_written_twice",
         "composite_identifier",
         "duplicate_entity",
+        "duplicate_order_by",
         "identifier_not_insertable",
         "invalid_association_property",
         "invalid_column_name",

@@ -205,7 +205,7 @@ Le RSS (`VmRSS`, courant, et `VmHWM`, maximum du processus depuis son démarrage
 Compilation et serveur réel en CI (DOCT-109). Ce sont deux statuts distincts de `.github/workflows/ci.yml`.
 
 - **`check (test)`** lance `sh tools/ci/check.sh test`. Il compile tout le workspace, tests PostgreSQL compris, et exécute ce qui tourne sans serveur : SQLite en entier et le contrat sans serveur. Sans la feature `test-postgres`, chaque test sur serveur de la crate PostgreSQL (`contract`, `engine`, `stream_memory`, `round_trip`, `dialect`) porte `ignore` : il est compilé mais s’annonce ignoré, au lieu de passer à vide. `round_trip` et `dialect` en étaient dépourvus jusqu’à DOCT-109. Ce statut vert ne dit donc rien de PostgreSQL au-delà de la compilation.
-- **`postgres (serveur réel)`** lance `sh tools/ci/check.sh postgres`, c’est-à-dire `cargo test --locked -p doctrust-driver-postgres -p doctrust-load --features doctrust-driver-postgres/test-postgres,doctrust-load/test-postgres` : contrat, écarts du moteur, dialecte, aller-retour et mesure du flux du pilote, puis écritures par lots de X1.3 (`crates/load`), chacune dans un schéma neuf que le rôle crée dans sa base et supprime ensuite. Le serveur est un service `postgres:18.3-trixie`, la même image que `tools/db/postgres-test.sh`, sur tmpfs. L’administrateur s’authentifie en `trust`, sans mot de passe dans le workflow : il n’est joignable que depuis le réseau du job. Une étape crée le rôle `doctrust_test`, sans `SUPERUSER`, `CREATEDB` ni `CREATEROLE`, avec un mot de passe tiré au hasard. Elle réécrit `pg_hba` pour exiger `scram-sha-256` de ce rôle, recharge la configuration et vérifie qu’un mauvais mot de passe est refusé : l’authentification SCRAM de SQLx est donc exercée, comme avec `tools/db/postgres-test.sh`. Le mot de passe est masqué dans les journaux (`::add-mask::`, sans effet sur les artefacts). Il est aussi exporté sous `DOCTRUST_PG_PASSWORD`, nom que l’enregistreur de preuves reconnaît comme secret : sa valeur nue est masquée dans `stdout.log` et `stderr.log`, en plus de la règle qui masque le mot de passe d’une URL. L’URL passe par `$GITHUB_ENV`, jamais en argument ; l’enregistreur n’écrit pas l’environnement dans les preuves. La version du serveur, lue avant le run, est consignée dans `run.json` (`--server`), et les preuves sont publiées dans l’artefact `preuves-postgres`. Sans URL, `check.sh postgres` échoue avant toute compilation et nomme la variable manquante.
+- **`postgres (serveur réel)`** lance `sh tools/ci/check.sh postgres`, c’est-à-dire `cargo test --locked -p doctrust-driver-postgres -p doctrust-load -p doctrust-conformance --features doctrust-driver-postgres/test-postgres,doctrust-load/test-postgres,doctrust-conformance/test-postgres` : contrat, écarts du moteur, dialecte, aller-retour et mesure du flux du pilote, puis écritures par lots de X1.3 (`crates/load`), chacune dans un schéma neuf que le rôle crée dans sa base et supprime ensuite. Depuis DOCT-139 s’y ajoutent les tests de `crates/conformance` : les cas DBAL de X1.2, chacun dans un schéma neuf, et la relecture des colonnes d’un mapping (§ R4.1). Cette relecture crée ses tables dans le schéma temporaire de sa session. Le serveur est un service `postgres:18.3-trixie`, la même image que `tools/db/postgres-test.sh`, sur tmpfs. L’administrateur s’authentifie en `trust`, sans mot de passe dans le workflow : il n’est joignable que depuis le réseau du job. Une étape crée le rôle `doctrust_test`, sans `SUPERUSER`, `CREATEDB` ni `CREATEROLE`, avec un mot de passe tiré au hasard. Elle réécrit `pg_hba` pour exiger `scram-sha-256` de ce rôle, recharge la configuration et vérifie qu’un mauvais mot de passe est refusé : l’authentification SCRAM de SQLx est donc exercée, comme avec `tools/db/postgres-test.sh`. Le mot de passe est masqué dans les journaux (`::add-mask::`, sans effet sur les artefacts). Il est aussi exporté sous `DOCTRUST_PG_PASSWORD`, nom que l’enregistreur de preuves reconnaît comme secret : sa valeur nue est masquée dans `stdout.log` et `stderr.log`, en plus de la règle qui masque le mot de passe d’une URL. L’URL passe par `$GITHUB_ENV`, jamais en argument ; l’enregistreur n’écrit pas l’environnement dans les preuves. La version du serveur, lue avant le run, est consignée dans `run.json` (`--server`), et les preuves sont publiées dans l’artefact `preuves-postgres`. Sans URL, `check.sh postgres` échoue avant toute compilation et nomme la variable manquante.
 
 `tools/ci/tests/workflow_test.sh` fige cette séparation. Il vérifie que les jobs n’utilisent qu’une image Rust, que le service suit l’image de `postgres-test.sh`, que le rôle n’est pas privilégié et s’authentifie par SCRAM, que le mot de passe est masqué, que l’URL n’apparaît qu’à son export vers `$GITHUB_ENV` et que le workflow ne contient aucun `POSTGRES_PASSWORD`. `check_test.sh` vérifie le refus sans URL, et que `postgres` reste hors du lot par défaut.
 
@@ -277,7 +277,7 @@ customer.mapOneToMany(OneToManyAssociationMapping::new("orders", "SalesOrder", "
 ```
 
 - **Côté propriétaire.** `mapManyToOne` déclare l’entité visée, la colonne de jointure, la colonne visée et, s’il existe, le côté inverse (`inversedBy`). La relation est facultative par défaut, comme chez Doctrine et à l’inverse d’un champ ; `nullable: false` la rend obligatoire.
-- **Côté inverse.** `mapOneToMany` déclare une collection par sa relation propriétaire (`mappedBy`) et, s’il y a lieu, son tri (`orderBy`). Elle ne porte aucune colonne.
+- **Côté inverse.** `mapOneToMany` déclare une collection par sa relation propriétaire (`mappedBy`) et, s’il y a lieu, son tri (`orderBy`). Elle ne porte aucune colonne. Un tri qui nomme deux fois le même champ est refusé : Doctrine garde le dernier sens, alors qu’en SQL le premier l’emporte.
 - **Un seul écrivain par colonne.** Un champ peut lire la colonne d’une relation s’il est en lecture seule (`notInsertable` et `notUpdatable`) et n’est pas la clé. Dans les autres cas, et entre deux relations, une colonne partagée est refusée, casse ASCII ignorée. C’est un écart : Doctrine garde la dernière valeur, sans prévenir. Le champ et la relation déclarent chacun leur nullité, et rien ne vérifie qu’elles s’accordent : R4.3 fixera celle qui compte à la lecture.
 - **Écritures.** `insertable_columns` et `updatable_columns` rendent les colonnes des champs, puis celles des relations.
 - **Noms.** Un champ et une relation ne portent jamais le même nom. Un nom mal formé dans une relation est refusé avec la propriété en cause (`targetEntity`, `mappedBy`…), sans être repris.
@@ -301,6 +301,37 @@ assert_eq!(registry.getOwningSide(orders)?.joinColumn.name, "customer_id");
   - Le type d’un champ en lecture seule n’est pas comparé à celui de la clé que vise la relation dont il lit la colonne.
   - Un tri par un décimal est accepté, alors que SQLite, qui le stocke en texte, ne le trie pas dans l’ordre des nombres (§ R2.1). Le registre ne connaît pas le moteur : R4.3 devra le refuser.
   - La base n’est pas lue. Une table ou une colonne absente n’échoue qu’à la première requête.
+
+**Configuration.** Livrée par DOCT-139 dans `crates/orm/src/mapping_config.rs` (fichier propre). Le registre se charge aussi depuis un fichier JSON, là où Doctrine lit des attributs, du XML (C7.1) ou du code PHP :
+
+```rust
+let registry = mapping_config::load(File::open("mapping.json")?)?;
+```
+
+Une entité de `contracts/fixtures/mappings/valid/commerce-v1.json` :
+
+```json
+{
+  "name": "SalesOrder",
+  "table": "sales_order",
+  "fields": [
+    {"fieldName": "id", "columnName": "id", "type": "integer", "id": true},
+    {"fieldName": "amount_minor", "columnName": "amount_minor", "type": "integer"}
+  ],
+  "manyToOne": [
+    {"fieldName": "customer", "targetEntity": "Customer", "joinColumn": {"name": "customer_id", "referencedColumnName": "id"}, "inversedBy": "orders"}
+  ],
+  "oneToMany": [
+    {"fieldName": "lines", "targetEntity": "OrderLine", "mappedBy": "order", "orderBy": [{"fieldName": "id"}]}
+  ]
+}
+```
+
+- **Forme.** `contracts/fixtures/mapping.schema.json` la décrit. Les clés JSON reprennent les noms de Doctrine, et une clé facultative omise prend la valeur par défaut de l’API. Les entités, les champs, les relations et les tris sont des listes : un doublon y reste visible, et il est refusé.
+- **Lecture stricte.** Une clé JSON inconnue, en double ou nulle est refusée, comme une valeur d’une autre forme que celle du schéma. Une option de Doctrine que l’ORM ne tient pas encore, comme `cascade` ou `onDelete`, est donc refusée au chargement, jamais perdue.
+- **Limites.** 4 Mio, contrôlés avant l’analyse du texte ; 1 000 entités ; 1 600 champs et relations par entité, le nombre maximal de colonnes d’une table PostgreSQL.
+- **Erreurs.** Un défaut de forme arrête la lecture : `MappingConfigError` en donne la ligne et la colonne, comptée en octets, sans reprendre le texte. Les refus de déclaration de toutes les entités sont ensuite rendus ensemble ; s’il n’y en a aucun, viennent ceux du registre. Ils nomment l’entité et le champ en cause, sauf un nom refusé pour sa forme.
+- **Preuves.** Chaque erreur `orm.mapping.*` du chargement a sa fixture dans `contracts/fixtures/mappings/invalid/`, et un test compare cette liste au catalogue. Les fixtures `config.*` y couvrent les refus de forme, et `validate.py` vérifie que le schéma les refuse aussi. Le mapping `commerce-v1` est comparé au jeu du même nom, puis chaque colonne est relue dans son type sur SQLite et PostgreSQL 18.3 (`crates/conformance/tests/mapping.rs`).
 
 ### R4.2 — Réutiliser l’IdentityMap dans une session bornée
 

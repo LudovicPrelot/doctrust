@@ -22,6 +22,8 @@
 //! - une colonne n'a qu'un seul écrivain : un champ ne partage celle d'une relation que s'il
 //!   est en lecture seule, et deux relations n'en partagent jamais, là où Doctrine garde la
 //!   dernière valeur sans prévenir ;
+//! - une collection ne se trie pas deux fois par le même champ, là où Doctrine garde le
+//!   dernier sens ;
 //! - `getColumnName` refuse un champ inconnu, là où Doctrine rend le nom du champ ;
 //! - les accents graves autour d'un nom, qui demandent son échappement chez Doctrine, sont
 //!   retirés, car le SQL généré échappe tous les noms ; ceux du schéma le sont aussi,
@@ -42,6 +44,7 @@ use crate::Mapping::MappingException::MappingException;
 use crate::Mapping::OneToManyAssociationMapping::OneToManyAssociationMapping;
 use doctrust_dbal::conversion::supports;
 use doctrust_dbal::{Identifier, Platform, ValueType};
+use std::collections::HashSet;
 
 /// Chemin de la source PHP dans son paquet.
 pub const SOURCE: &str = "src/Mapping/ClassMetadata.php";
@@ -250,8 +253,16 @@ impl ClassMetadata {
         self.check_new_name(field)?;
         self.check_property(field, "targetEntity", &mapping.targetEntity)?;
         self.check_property(field, "mappedBy", &mapping.mappedBy)?;
+        let mut sorts = HashSet::new();
         for (name, _) in &mapping.orderBy {
             self.check_property(field, "orderBy", name)?;
+            if !sorts.insert(name) {
+                return Err(MappingException::DuplicateOrderBy {
+                    entity: self.name.clone(),
+                    field: field.clone(),
+                    sort: name.clone(),
+                });
+            }
         }
         self.associations.push(Association {
             mapping: AssociationMapping::OneToMany(mapping),

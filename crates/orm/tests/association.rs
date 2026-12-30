@@ -471,6 +471,25 @@ fn a_malformed_name_is_refused_and_never_repeated() {
     }
 }
 
+/// Le dernier sens l'emporterait chez Doctrine, et le premier en SQL.
+#[test]
+fn a_collection_is_not_sorted_twice_by_the_same_field() {
+    let mut lines = OneToManyAssociationMapping::new("lines", "OrderLine", "order");
+    lines.orderBy = vec![
+        ("position".into(), SortDirection::Ascending),
+        ("id".into(), SortDirection::Ascending),
+        ("position".into(), SortDirection::Descending),
+    ];
+    assert_eq!(
+        refused(AssociationMapping::OneToMany(lines)),
+        MappingException::DuplicateOrderBy {
+            entity: ENTITY.into(),
+            field: "lines".into(),
+            sort: "position".into(),
+        }
+    );
+}
+
 /// Les bornes sont celles qu'annoncent les messages : 255 octets pour un nom, 63 pour une
 /// colonne.
 #[test]

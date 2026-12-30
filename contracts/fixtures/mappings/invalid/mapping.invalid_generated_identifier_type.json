@@ -1,0 +1,12 @@
+{
+  "entities": [
+    {
+      "name": "Country",
+      "table": "country",
+      "generatorType": "IDENTITY",
+      "fields": [
+        {"fieldName": "code", "columnName": "code", "type": "text", "id": true}
+      ]
+    }
+  ]
+}

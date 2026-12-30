@@ -1,0 +1,13 @@
+{
+  "entities": [
+    {
+      "name": "Customer",
+      "table": "customer",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true},
+        {"fieldName": "name", "columnName": "first_name", "type": "text"},
+        {"fieldName": "name", "columnName": "last_name", "type": "text"}
+      ]
+    }
+  ]
+}

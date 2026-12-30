@@ -190,6 +190,7 @@ dependencies = [
  "doctrust-dbal",
  "doctrust-driver-postgres",
  "doctrust-driver-sqlite",
+ "doctrust-orm",
  "libsqlite3-sys",
  "serde",
  "serde_json",
@@ -239,6 +240,8 @@ name = "doctrust-orm"
 version = "0.1.0"
 dependencies = [
  "doctrust-dbal",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

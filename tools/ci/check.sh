@@ -10,8 +10,9 @@
 # test compile tout le workspace et exécute ce qui tourne sans serveur : les tests
 # PostgreSQL y sont compilés mais signalés ignorés. postgres (docs/moteur-rust.md
 # § R3.3) exécute ces tests sur un serveur réel, avec la feature test-postgres : ceux
-# du pilote et ceux du programme de charge X1.3 (crates/load). Il exige
-# ORM_TEST_POSTGRES_URL et échoue en le disant si elle manque.
+# du pilote, ceux du programme de charge X1.3 (crates/load) et ceux du programme de
+# conformité X1.2 (crates/conformance). Il exige ORM_TEST_POSTGRES_URL et échoue en le
+# disant si elle manque.
 set -u
 
 CDPATH= cd -- "$(dirname -- "$0")/../.." && [ -f Cargo.toml ] || exit 2
@@ -26,8 +27,8 @@ run_control() { # run_control <nom>
         printf 'check: ORM_TEST_POSTGRES_URL absente : aucun serveur PostgreSQL à tester (sh tools/db/postgres-test.sh up)\n' >&2
         return 1
       fi
-      cargo test --locked -p doctrust-driver-postgres -p doctrust-load \
-        --features doctrust-driver-postgres/test-postgres,doctrust-load/test-postgres ;;
+      cargo test --locked -p doctrust-driver-postgres -p doctrust-load -p doctrust-conformance \
+        --features doctrust-driver-postgres/test-postgres,doctrust-load/test-postgres,doctrust-conformance/test-postgres ;;
   esac
 }
 

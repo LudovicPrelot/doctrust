@@ -48,9 +48,11 @@ pub mod Tools {
 }
 
 pub mod entity_key;
+pub mod mapping_config;
 pub mod mapping_errors;
 pub mod message;
 
 pub use entity_key::{EntityKey, EntityKeyError};
+pub use mapping_config::MappingConfigError;
 pub use mapping_errors::{MappingErrors, MAX_ERRORS};
 pub use message::ErrorMessage;

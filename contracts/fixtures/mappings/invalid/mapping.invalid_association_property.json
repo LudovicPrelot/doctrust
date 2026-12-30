@@ -1,0 +1,14 @@
+{
+  "entities": [
+    {
+      "name": "SalesOrder",
+      "table": "sales_order",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true}
+      ],
+      "manyToOne": [
+        {"fieldName": "customer", "targetEntity": "", "joinColumn": {"name": "customer_id", "referencedColumnName": "id"}}
+      ]
+    }
+  ]
+}
