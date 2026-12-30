@@ -1,15 +1,34 @@
-//! R4.1.a : catalogue des messages de l'ORM. Chaque cas a une clé stable
+//! R4.1 : catalogue des messages de l'ORM. Chaque cas a une clé stable
 //! `orm.<domaine>.<cas>` et un gabarit d'arité vérifiée ; un cas de mapping porte le nom
 //! du constructeur de `MappingException` quand Doctrine en a un. Un nom repris dans un
 //! message ne peut pas y ajouter de ligne.
 
 use doctrust_dbal::message::placeholders;
 use doctrust_dbal::ValueType;
-use doctrust_orm::ErrorMessage;
 use doctrust_orm::Mapping::ClassMetadata::ClassMetadata;
 use doctrust_orm::Mapping::MappingException::MappingException;
+use doctrust_orm::{EntityKeyError, ErrorMessage};
 use std::collections::HashSet;
 use std::path::Path;
+
+/// Chaque refus d'une valeur de clé et son texte exact.
+fn key_catalogue() -> Vec<(EntityKeyError, &'static str)> {
+    let entity = || "Customer".to_owned();
+    vec![
+        (
+            EntityKeyError::Null { entity: entity() },
+            "entité « Customer » : clé nulle refusée",
+        ),
+        (
+            EntityKeyError::TypeMismatch {
+                entity: entity(),
+                expected: ValueType::Integer,
+                found: ValueType::Text,
+            },
+            "entité « Customer » : clé de type Text refusée, attendu Integer",
+        ),
+    ]
+}
 
 /// Chaque erreur de mapping et son texte exact.
 fn catalogue() -> Vec<(MappingException, &'static str)> {
@@ -67,6 +86,56 @@ fn catalogue() -> Vec<(MappingException, &'static str)> {
             "entité « Customer », champ « created_at » : type Date non pris en charge",
         ),
         (
+            MappingException::IdentifierRequired { entity: entity() },
+            "entité « Customer » : clé primaire manquante, déclarer un champ comme clé",
+        ),
+        (
+            MappingException::CompositeIdentifier {
+                entity: entity(),
+                field: "tenant".into(),
+                other: "id".into(),
+            },
+            "entité « Customer » : seconde clé « tenant » refusée, la clé est déjà « id » \
+             (clé composite non prise en charge)",
+        ),
+        (
+            MappingException::NullableIdentifier {
+                entity: entity(),
+                field: "id".into(),
+            },
+            "entité « Customer » : la clé « id » ne peut pas accepter NULL",
+        ),
+        (
+            MappingException::InvalidIdentifierType {
+                entity: entity(),
+                field: "id".into(),
+                r#type: ValueType::Float,
+            },
+            "entité « Customer » : clé « id » de type Float refusée, attendu Integer, Text ou \
+             Bytes",
+        ),
+        (
+            MappingException::InvalidGeneratedIdentifierType {
+                entity: entity(),
+                field: "id".into(),
+                r#type: ValueType::Text,
+            },
+            "entité « Customer » : clé « id » de type Text refusée, une clé générée par la base \
+             est de type Integer",
+        ),
+        (
+            MappingException::IdentifierNotInsertable {
+                entity: entity(),
+                field: "id".into(),
+            },
+            "entité « Customer » : la clé « id » est exclue des insertions alors que \
+             l'application la donne",
+        ),
+        (
+            MappingException::NoIdDefined { entity: entity() },
+            "entité « Customer » : aucune clé primaire déclarée",
+        ),
+        (
             MappingException::MappingNotFound {
                 entity: entity(),
                 field: "foo".into(),
@@ -89,6 +158,14 @@ fn every_message_is_used_and_reads_as_expected() {
     for (exception, expected) in catalogue() {
         assert_eq!(exception.to_string(), expected);
         used.insert(exception.message());
+        // Une erreur de clé qui vient du mapping en garde le message.
+        let wrapped = EntityKeyError::from(exception.clone());
+        assert_eq!(wrapped.to_string(), expected);
+        assert_eq!(wrapped.message(), exception.message());
+    }
+    for (error, expected) in key_catalogue() {
+        assert_eq!(error.to_string(), expected);
+        used.insert(error.message());
     }
     let declared: HashSet<ErrorMessage> = ErrorMessage::ALL.iter().copied().collect();
     assert_eq!(used, declared);
@@ -117,11 +194,16 @@ fn keys_are_unique_namespaced_and_of_declared_arity() {
 /// constructeur en snake_case, sauf pour les refus propres au projet.
 #[test]
 fn a_mapping_key_names_its_doctrine_constructor() {
-    const OWN: [&str; 5] = [
+    const OWN: [&str; 10] = [
+        "composite_identifier",
+        "identifier_not_insertable",
         "invalid_column_name",
         "invalid_entity_name",
         "invalid_field_name",
+        "invalid_generated_identifier_type",
+        "invalid_identifier_type",
         "invalid_table_name",
+        "nullable_identifier",
         "unsupported_type",
     ];
     let path =

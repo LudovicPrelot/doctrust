@@ -1,9 +1,11 @@
 //! Miroir de `src/Mapping/ClassMetadata.php` (doctrine/orm @ 243f25157055d553da52d7c4bbe73c4623dadc61).
 //!
-//! Statut `ported` dans `contracts/compat/php/file-map.json`, pour la table et les champs
-//! d'une entité (docs/moteur-rust.md § R4.1) : `mapField`, `getFieldMapping`, `hasField`,
-//! `getFieldNames`, `getColumnName`, `getColumnNames`, `getFieldForColumn`,
-//! `getTypeOfField`, `isNullable`, `getName`, `getTableName` et `getSchemaName`.
+//! Statut `ported` dans `contracts/compat/php/file-map.json`, pour la table, les champs et
+//! la clé d'une entité (docs/moteur-rust.md § R4.1) : `mapField`, `getFieldMapping`,
+//! `hasField`, `getFieldNames`, `getColumnName`, `getColumnNames`, `getFieldForColumn`,
+//! `getTypeOfField`, `isNullable`, `getName`, `getTableName`, `getSchemaName`,
+//! `validateIdentifier`, `isIdentifier`, `getSingleIdentifierFieldName`,
+//! `getSingleIdentifierColumnName`, `setIdGeneratorType` et `usesIdGenerator`.
 //!
 //! Écarts assumés :
 //! - la table se donne à la construction et chaque champ donne sa colonne : aucune
@@ -17,7 +19,12 @@
 //! - `getColumnName` refuse un champ inconnu, là où Doctrine rend le nom du champ ;
 //! - les accents graves autour d'un nom, qui demandent son échappement chez Doctrine, sont
 //!   retirés, car le SQL généré échappe tous les noms ; ceux du schéma le sont aussi,
-//!   alors que Doctrine les garde.
+//!   alors que Doctrine les garde ;
+//! - la clé est un seul champ, non nul, de type `Integer`, `Text` ou `Bytes`, donné par
+//!   l'application ou généré par la base : une séquence et un générateur propre à
+//!   l'application ne se déclarent pas ;
+//! - la clé n'est jamais écrite par une mise à jour, là où Doctrine réécrit une clé donnée
+//!   par l'application quand elle a changé.
 //!
 //! Ajouts propres au projet, en snake_case : `insertable_columns` et `updatable_columns`
 //! (Doctrine écarte les autres colonnes dans `BasicEntityPersister`).
@@ -41,6 +48,18 @@ pub const MIRROR_MODULE: &str = module_path!();
 /// Longueur maximale, en octets, d'un nom d'entité ou de champ.
 pub const MAX_NAME_BYTES: usize = 255;
 
+/// Origine de la clé primaire, d'après les constantes `GENERATOR_TYPE_*` de Doctrine. Son
+/// `AUTO` se déclare [`GeneratorType::Identity`] : c'est ce qu'il choisit sur les deux
+/// moteurs avec le DBAL 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GeneratorType {
+    /// L'application donne la clé avant l'insertion (`GENERATOR_TYPE_NONE`).
+    #[default]
+    None,
+    /// La base génère la clé à l'insertion (`GENERATOR_TYPE_IDENTITY`).
+    Identity,
+}
+
 /// Métadonnée d'une entité : sa table et ses champs, dans l'ordre de leur déclaration.
 ///
 /// ```
@@ -49,8 +68,12 @@ pub const MAX_NAME_BYTES: usize = 255;
 /// use doctrust_orm::Mapping::FieldMapping::FieldMapping;
 ///
 /// let mut customer = ClassMetadata::new("Customer", "customer")?;
-/// customer.mapField(FieldMapping::new(ValueType::Integer, "id", "id"))?;
+/// customer.mapField(FieldMapping {
+///     id: true,
+///     ..FieldMapping::new(ValueType::Integer, "id", "id")
+/// })?;
 /// customer.mapField(FieldMapping::new(ValueType::Text, "name", "full_name"))?;
+/// customer.validateIdentifier()?;
 /// assert_eq!(customer.getColumnName("name")?.as_str(), "full_name");
 ///
 /// let refused = customer.mapField(FieldMapping::new(ValueType::Text, "label", "full_name"));
@@ -67,6 +90,7 @@ pub struct ClassMetadata {
     schema: Option<Identifier>,
     table: Identifier,
     fields: Vec<Field>,
+    generator_type: GeneratorType,
 }
 
 /// Champ accepté, avec sa colonne prête pour le SQL généré.
@@ -101,6 +125,7 @@ impl ClassMetadata {
                 .transpose()?,
             table: sql_name(table).ok_or_else(invalid)?,
             fields: Vec::new(),
+            generator_type: GeneratorType::default(),
         })
     }
 
@@ -146,6 +171,28 @@ impl ClassMetadata {
                 field,
                 r#type,
             });
+        }
+        if mapping.id {
+            if let Some(key) = self.key() {
+                return Err(MappingException::CompositeIdentifier {
+                    entity,
+                    field,
+                    other: key.mapping.fieldName.clone(),
+                });
+            }
+            if !matches!(
+                r#type,
+                ValueType::Integer | ValueType::Text | ValueType::Bytes
+            ) {
+                return Err(MappingException::InvalidIdentifierType {
+                    entity,
+                    field,
+                    r#type,
+                });
+            }
+            if mapping.nullable {
+                return Err(MappingException::NullableIdentifier { entity, field });
+            }
         }
         self.fields.push(Field { mapping, column });
         Ok(())
@@ -214,16 +261,63 @@ impl ClassMetadata {
         self.field(fieldName).map(|field| field.mapping.nullable)
     }
 
-    /// Colonnes écrites par une insertion, chacune après le nom du champ qui l'écrit.
-    /// Propre au projet.
-    pub fn insertable_columns(&self) -> Vec<(&str, &Identifier)> {
-        self.columns_where(|mapping| !mapping.notInsertable)
+    /// Fixe l'origine de la clé ; par défaut, l'application la donne.
+    pub fn setIdGeneratorType(&mut self, generatorType: GeneratorType) {
+        self.generator_type = generatorType;
     }
 
-    /// Colonnes écrites par une mise à jour, chacune après le nom du champ qui l'écrit.
-    /// Propre au projet.
+    /// Vrai si la clé n'est pas donnée par l'application.
+    pub fn usesIdGenerator(&self) -> bool {
+        self.generator_type != GeneratorType::None
+    }
+
+    /// Vrai si ce champ est la clé ; faux pour un champ inconnu.
+    pub fn isIdentifier(&self, fieldName: &str) -> bool {
+        self.find(fieldName).is_some_and(|field| field.mapping.id)
+    }
+
+    pub fn getSingleIdentifierFieldName(&self) -> Result<&str, MappingException> {
+        self.identifier().map(|key| key.mapping.fieldName.as_str())
+    }
+
+    pub fn getSingleIdentifierColumnName(&self) -> Result<&Identifier, MappingException> {
+        self.identifier().map(|key| &key.column)
+    }
+
+    /// Contrôle que l'entité a une clé, et que son origine lui convient. À appeler une
+    /// fois l'entité entièrement déclarée.
+    pub fn validateIdentifier(&self) -> Result<(), MappingException> {
+        let entity = self.name.clone();
+        let Some(Field { mapping: key, .. }) = self.key() else {
+            return Err(MappingException::IdentifierRequired { entity });
+        };
+        let field = key.fieldName.clone();
+        match self.generator_type {
+            GeneratorType::None if key.notInsertable => {
+                Err(MappingException::IdentifierNotInsertable { entity, field })
+            }
+            GeneratorType::Identity if key.r#type != ValueType::Integer => {
+                Err(MappingException::InvalidGeneratedIdentifierType {
+                    entity,
+                    field,
+                    r#type: key.r#type,
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Colonnes écrites par une insertion, chacune après le nom du champ qui l'écrit ;
+    /// une clé générée par la base n'en est pas. Propre au projet.
+    pub fn insertable_columns(&self) -> Vec<(&str, &Identifier)> {
+        let generated = self.usesIdGenerator();
+        self.columns_where(|mapping| !mapping.notInsertable && !(mapping.id && generated))
+    }
+
+    /// Colonnes écrites par une mise à jour, chacune après le nom du champ qui l'écrit ;
+    /// la clé n'en est jamais. Propre au projet.
     pub fn updatable_columns(&self) -> Vec<(&str, &Identifier)> {
-        self.columns_where(|mapping| !mapping.notUpdatable)
+        self.columns_where(|mapping| !mapping.notUpdatable && !mapping.id)
     }
 
     fn columns_where(&self, written: impl Fn(&FieldMapping) -> bool) -> Vec<(&str, &Identifier)> {
@@ -232,6 +326,16 @@ impl ClassMetadata {
             .filter(|field| written(&field.mapping))
             .map(|field| (field.mapping.fieldName.as_str(), &field.column))
             .collect()
+    }
+
+    fn key(&self) -> Option<&Field> {
+        self.fields.iter().find(|field| field.mapping.id)
+    }
+
+    fn identifier(&self) -> Result<&Field, MappingException> {
+        self.key().ok_or_else(|| MappingException::NoIdDefined {
+            entity: self.name.clone(),
+        })
     }
 
     fn find(&self, name: &str) -> Option<&Field> {

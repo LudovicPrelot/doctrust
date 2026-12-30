@@ -223,7 +223,11 @@ Créer `crates/orm`, nommée `orm-mapper`, avec `src/lib.rs`, `src/Mapping/Class
 
 ```rust
 let mut customer = ClassMetadata::new("Customer", "customer")?;
-customer.mapField(FieldMapping::new(ValueType::Integer, "id", "id"))?;
+customer.mapField(FieldMapping {
+    id: true,
+    ..FieldMapping::new(ValueType::Integer, "id", "id")
+})?;
+customer.setIdGeneratorType(GeneratorType::Identity);
 customer.mapField(FieldMapping {
     nullable: true,
     ..FieldMapping::new(ValueType::Text, "note", "note")
@@ -240,6 +244,19 @@ customer.mapField(FieldMapping {
   - Les accents graves autour d’un nom, qui demandent son échappement chez Doctrine, sont retirés, ceux du schéma compris : le SQL généré échappe tous les noms. Sous PostgreSQL, la casse d’un nom compte donc toujours, alors que Doctrine laisse le moteur mettre en minuscules un nom sans accents graves.
 - **Types absents.** Une date ou un UUID est refusé à la déclaration, et non à la première requête. Un horodatage, une heure ou du JSON n’a pas encore de `ValueType`. Ces types couvrent 96 des 282 colonnes de Caracal, traits compris (relevé du 29 décembre 2026) : ils devront entrer dans la matrice avant K1.3.
 - **Messages.** `crates/orm/src/message.rs` (fichier propre) est le catalogue de l’ORM. Il partage la macro et les règles de celui du DBAL (§ R2.3), avec des clés `orm.<domaine>.<cas>`. Le cas d’une clé `orm.mapping.*` est le nom du constructeur de `MappingException` chez Doctrine, en snake_case, quand il existe. Un nom demandé par l’appelant, à `getFieldMapping` par exemple, n’a pas été contrôlé : l’erreur le garde exact, son message le borne et le tient sur une ligne.
+
+**Clé primaire.** Livrée par DOCT-136 dans `ClassMetadata.rs` et `crates/orm/src/entity_key.rs` (fichier propre).
+
+- **Déclaration.** `id: true` fait d’un champ la clé de l’entité. `mapField` refuse une seconde clé, une clé qui accepte `NULL` et une clé d’un autre type que `Integer`, `Text` ou `Bytes`.
+- **Origine.** L’application donne la clé avant l’insertion (`GeneratorType::None`, par défaut), ou la base la génère (`GeneratorType::Identity`). L’`AUTO` de Doctrine se déclare `Identity` : c’est ce qu’il choisit sur SQLite et sur PostgreSQL avec le DBAL 4.
+- **Contrôle final.** `validateIdentifier` s’appelle une fois l’entité entièrement déclarée ; le registre (DOCT-138) l’appellera pour chaque entité. Il refuse une entité sans clé, une clé générée qui n’est pas entière, et une clé donnée par l’application mais exclue des insertions.
+- **Écritures.** Une clé générée n’est pas dans `insertable_columns`. Aucune clé n’est dans `updatable_columns`.
+- **Valeur.** `EntityKey::new(&customer, value)` n’accepte qu’une valeur non nulle du type déclaré. Une `EntityKey` est `Eq` et `Hash`, ce que `Value` ne peut pas être à cause de ses flottants. Elle ne nomme pas son entité : la carte d’identité de R4.2 y ajoutera le type de l’entité. Sa valeur ne paraît ni dans un message, ni dans `Debug`.
+- **Écarts avec Doctrine.**
+  - Une clé composite est refusée (C7.1). Une clé tirée d’une séquence ou d’un générateur propre à l’application (`SEQUENCE`, `CUSTOM`) ne se déclare pas.
+  - À la déclaration, Doctrine ne contrôle ni la nullité, ni le type d’une clé, ni son exclusion des insertions. Il ne refuse une clé nulle qu’au moment de `persist` ou de `find`.
+  - Doctrine réécrit une clé donnée par l’application quand elle a changé. Ici, une clé n’est jamais modifiée.
+  - Doctrine indexe ses entités par la clé convertie en texte : `42` et `"42"` y désignent la même. Ici, la valeur doit déjà être du type déclaré ; l’appelant la convertit s’il le faut.
 
 ### R4.2 — Réutiliser l’IdentityMap dans une session bornée
 

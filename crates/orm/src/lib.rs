@@ -30,6 +30,8 @@ pub mod Mapping {
     pub mod MappingException;
 }
 
+pub mod entity_key;
 pub mod message;
 
+pub use entity_key::{EntityKey, EntityKeyError};
 pub use message::ErrorMessage;
