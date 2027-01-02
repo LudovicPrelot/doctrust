@@ -1,0 +1,11 @@
+{
+  "entities": [
+    {
+      "name": "Country",
+      "table": "country",
+      "fields": [
+        {"fieldName": "code", "columnName": "code", "type": "text", "id": true, "notInsertable": true}
+      ]
+    }
+  ]
+}

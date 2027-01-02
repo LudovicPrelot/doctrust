@@ -1,0 +1,42 @@
+{
+  "entities": [
+    {
+      "name": "Customer",
+      "table": "customer",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true},
+        {"fieldName": "name", "columnName": "name", "type": "text"}
+      ],
+      "oneToMany": [
+        {"fieldName": "orders", "targetEntity": "SalesOrder", "mappedBy": "customer", "orderBy": [{"fieldName": "id"}]}
+      ]
+    },
+    {
+      "name": "SalesOrder",
+      "table": "sales_order",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true},
+        {"fieldName": "amount_minor", "columnName": "amount_minor", "type": "integer"}
+      ],
+      "manyToOne": [
+        {"fieldName": "customer", "targetEntity": "Customer", "joinColumn": {"name": "customer_id", "referencedColumnName": "id"}, "inversedBy": "orders"}
+      ],
+      "oneToMany": [
+        {"fieldName": "lines", "targetEntity": "OrderLine", "mappedBy": "order", "orderBy": [{"fieldName": "id"}]}
+      ]
+    },
+    {
+      "name": "OrderLine",
+      "table": "order_line",
+      "generatorType": "IDENTITY",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true},
+        {"fieldName": "sku", "columnName": "sku", "type": "text"},
+        {"fieldName": "quantity", "columnName": "quantity", "type": "integer"}
+      ],
+      "manyToOne": [
+        {"fieldName": "order", "targetEntity": "SalesOrder", "joinColumn": {"name": "order_id", "referencedColumnName": "id", "nullable": false}, "inversedBy": "lines"}
+      ]
+    }
+  ]
+}

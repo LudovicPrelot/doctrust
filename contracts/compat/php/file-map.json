@@ -14881,6 +14881,10 @@
             "reason": "clé primaire d'une entité, comparable, hachable et jamais affichée : Doctrine indexe ses entités par la clé convertie en texte, sans type dédié (docs/moteur-rust.md § R4.1, DOCT-136)"
         },
         {
+            "rust_target": "crates/orm/src/mapping_config.rs",
+            "reason": "configuration JSON du mapping, stricte et bornée : Doctrine lit des attributs, du XML ou du code PHP (docs/moteur-rust.md § R4.1, DOCT-139)"
+        },
+        {
             "rust_target": "crates/orm/src/mapping_errors.rs",
             "reason": "erreurs d'un mapping refusé, toutes comptées et gardées en nombre borné : à l'exécution, Doctrine s'arrête à la première (docs/moteur-rust.md § R4.1, DOCT-138)"
         },

@@ -23,6 +23,7 @@ doctrust_dbal::catalogue! {
     MappingInvalidGeneratedIdentifierType => ("orm.mapping.invalid_generated_identifier_type", "entité « %s » : clé « %s » de type %s refusée, une clé générée par la base est de type Integer", 3),
     MappingIdentifierNotInsertable => ("orm.mapping.identifier_not_insertable", "entité « %s » : la clé « %s » est exclue des insertions alors que l'application la donne", 2),
     MappingInvalidAssociationProperty => ("orm.mapping.invalid_association_property", "entité « %s », relation « %s » : %s invalide (attendu : 1 à 255 octets sans caractère de contrôle ; pour une colonne, 1 à 63 octets sans accent grave)", 3),
+    MappingDuplicateOrderBy => ("orm.mapping.duplicate_order_by", "entité « %s », relation « %s » : orderBy nomme plusieurs fois « %s »", 3),
     MappingColumnWrittenTwice => ("orm.mapping.column_written_twice", "entité « %s » : la colonne « %s » est écrite par le champ « %s » et par la relation « %s » (la casse n'est pas distinguée) ; seul un champ en lecture seule, autre que la clé, peut la partager", 4),
     MappingDuplicateEntity => ("orm.mapping.duplicate_entity", "entité « %s » : déclarée plusieurs fois", 1),
     MappingInvalidTargetEntityClass => ("orm.mapping.invalid_target_entity_class", "entité « %s », relation « %s » : l'entité visée « %s » n'est pas déclarée", 3),
@@ -36,6 +37,13 @@ doctrust_dbal::catalogue! {
     MappingNotFound => ("orm.mapping.mapping_not_found", "entité « %s » : « %s » est inconnu ou n'est pas de la nature demandée (champ ou relation)", 2),
     MappingNoFieldNameFoundForColumn => ("orm.mapping.no_field_name_found_for_column", "entité « %s » : aucun champ ni relation pour la colonne « %s »", 2),
     MappingNoSingleAssociationJoinColumnFound => ("orm.mapping.no_single_association_join_column_found", "entité « %s » : « %s » n'est pas une relation qui porte une colonne", 2),
+    // Configuration JSON du mapping.
+    ConfigUnreadable => ("orm.config.unreadable", "configuration du mapping illisible : %s", 1),
+    ConfigTooLarge => ("orm.config.too_large", "configuration du mapping refusée : plus de %s octets", 1),
+    ConfigMalformed => ("orm.config.malformed", "configuration du mapping, ligne %s, colonne %s : JSON mal formé", 2),
+    ConfigUnexpected => ("orm.config.unexpected", "configuration du mapping, ligne %s, colonne %s : clé JSON inconnue, en double ou manquante, ou valeur d'une forme inattendue", 2),
+    ConfigTooManyEntities => ("orm.config.too_many_entities", "configuration du mapping refusée : plus de %s entités", 1),
+    ConfigTooManyProperties => ("orm.config.too_many_properties", "configuration du mapping refusée : l'entité n° %s a plus de %s champs et relations", 2),
     // Valeur donnée comme clé d'une entité.
     KeyNull => ("orm.key.null", "entité « %s » : clé nulle refusée", 1),
     KeyTypeMismatch => ("orm.key.type_mismatch", "entité « %s » : clé de type %s refusée, attendu %s", 3),

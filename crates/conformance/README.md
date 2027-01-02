@@ -14,6 +14,8 @@ cargo test --locked -p doctrust-conformance --features test-postgres  # + Postgr
 
 Les tests PostgreSQL demandent `ORM_TEST_POSTGRES_URL` (`sh tools/db/postgres-test.sh up`, puis `--env-file`). Sans la feature, ils sont compilés mais ignorés.
 
+`tests/mapping.rs` ne concerne pas le programme : il compare le mapping `commerce-v1` de l'ORM au jeu du même nom et en relit les colonnes sur les deux moteurs (docs/moteur-rust.md § R4.1).
+
 ## Base fraîche
 
 Chaque lancement crée sa base, y charge le jeu du cas, joue les opérations, puis supprime la base. La suppression a lieu même si le cas s'arrête en route.

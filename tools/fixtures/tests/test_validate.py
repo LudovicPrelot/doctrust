@@ -82,6 +82,16 @@ ORM_CASE = {
 
 COVERAGE = {"schema_version": 1, "layers": {"dbal": ["simple-transaction"], "orm": ["identity"]}}
 
+MAPPING = {
+    "entities": [
+        {
+            "name": "Entry",
+            "table": "ledger_entry",
+            "fields": [{"fieldName": "id", "columnName": "id", "type": "integer", "id": True}],
+        }
+    ]
+}
+
 
 class Corpus:
     """Arbre jetable : schémas du dépôt, un jeu, un cas DBAL, un cas ORM."""
@@ -92,18 +102,20 @@ class Corpus:
         (self.dir / "datasets").mkdir(parents=True)
         (self.dir / "dbal").mkdir()
         (self.dir / "orm").mkdir()
-        for name in ("case.schema.json", "dataset.schema.json"):
+        for name in ("case.schema.json", "dataset.schema.json", "mapping.schema.json"):
             shutil.copy(ROOT / "contracts" / "fixtures" / name, self.dir / name)
         self.dataset = copy.deepcopy(LEDGER)
         self.case = copy.deepcopy(CASE)
         self.orm = copy.deepcopy(ORM_CASE)
         self.coverage = copy.deepcopy(COVERAGE)
+        self.mapping = copy.deepcopy(MAPPING)
 
     def write(self) -> None:
         self.put("datasets/ledger-v1.json", self.dataset)
         self.put("dbal/transactions.commit-one.json", self.case)
         self.put("orm/identity.same-handle.json", self.orm)
         self.put("coverage.json", self.coverage)
+        self.put("mappings/valid/ledger-v1.json", self.mapping)
 
     def put(self, relative: str, document: dict) -> None:
         path = self.dir / relative
@@ -137,7 +149,7 @@ class ValidateTest(unittest.TestCase):
         self.corpus.write()
         code, output = self.corpus.run()
         self.assertEqual(code, 0, output)
-        self.assertIn("validate: ok (2 cas, 1 jeux", output)
+        self.assertIn("validate: ok (2 cas, 1 jeux, 1 mappings)", output)
 
     def test_versioned_corpus_is_valid(self) -> None:
         out, err = io.StringIO(), io.StringIO()
@@ -220,6 +232,116 @@ class ValidateTest(unittest.TestCase):
         for operation in self.corpus.case["operations"]:
             operation.pop("expect", None)
         self.assert_rejected("aucun point d'observation")
+
+    # --- mappings ----------------------------------------------------------------
+
+    def field(self, **more: object) -> None:
+        """Complète le seul champ du mapping valide."""
+        self.corpus.mapping["entities"][0]["fields"][0].update(more)
+
+    def test_unknown_mapping_key_is_rejected(self) -> None:
+        self.field(length=255)
+        self.assert_rejected("mappings/valid/ledger-v1.json: /entities/0/fields/0: propriété inattendue « length »")
+
+    def run_with(self, relative: str, text: str) -> tuple[int, str]:
+        """Corpus dont un fichier a ce texte, que json.dumps n'écrirait pas."""
+        self.corpus.write()
+        path = self.corpus.dir / relative
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, "utf-8")
+        return self.corpus.run()
+
+    def test_duplicate_key_is_rejected(self) -> None:
+        relative = "mappings/valid/ledger-v1.json"
+        code, output = self.run_with(relative, '{"entities": [], "entities": []}')
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"{relative}: JSON invalide (clé en double « entities »)", output)
+
+    def test_duplicate_key_in_a_schema_is_an_error(self) -> None:
+        with self.assertRaisesRegex(ValueError, "clé en double « type »"):
+            self.run_with("mapping.schema.json", '{"type": "object", "type": "array"}')
+
+    def test_null_document_is_rejected(self) -> None:
+        for relative in (
+            "coverage.json",
+            "datasets/ledger-v1.json",
+            "orm/identity.same-handle.json",
+            "mappings/valid/ledger-v1.json",
+            "mappings/invalid/mapping.identifier_required.json",
+        ):
+            with self.subTest(relative):
+                code, output = self.run_with(relative, "null")
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"{relative}: document nul", output)
+                (self.corpus.dir / relative).unlink()
+        code, output = self.run_with("mappings/invalid/config.unexpected.null-document.json", "null")
+        self.assertEqual(code, 0, output)
+
+    def test_decimal_has_a_precision_and_a_scale(self) -> None:
+        self.field(type="decimal", precision=12, scale=2)
+        self.corpus.write()
+        code, output = self.corpus.run()
+        self.assertEqual(code, 0, output)
+        del self.corpus.mapping["entities"][0]["fields"][0]["scale"]
+        self.assert_rejected("propriété requise « scale » absente")
+
+    def test_only_a_decimal_has_a_precision_or_a_scale(self) -> None:
+        for key in ("precision", "scale"):
+            with self.subTest(key):
+                self.corpus.mapping = copy.deepcopy(MAPPING)
+                self.field(**{key: 2})
+                self.assert_rejected("mappings/valid/ledger-v1.json: /entities/0/fields/0: forme exclue par le schéma")
+
+    def test_refused_mapping_follows_the_schema(self) -> None:
+        self.corpus.put("mappings/invalid/mapping.identifier_required.json", {"entities": [{"name": "Entry"}]})
+        self.assert_rejected("mappings/invalid/mapping.identifier_required.json: /entities/0: propriété requise")
+
+    def test_refused_shape_breaks_the_schema(self) -> None:
+        relative = "mappings/invalid/config.unexpected.unknown-key.json"
+        self.corpus.put(relative, {"entities": [], "extra": 1})
+        self.corpus.write()
+        code, output = self.corpus.run()
+        self.assertEqual(code, 0, output)
+        self.assertIn("2 mappings", output)
+        self.corpus.put(relative, MAPPING)
+        self.assert_rejected(f"{relative}: forme conforme au schéma, contrairement à son nom")
+
+    def test_refused_shape_is_synthetic_too(self) -> None:
+        relative = "mappings/invalid/config.unexpected.duplicate-key.json"
+        for text in (
+            '{"entities": "jane.doe@example.com", "entities": []}',
+            '{"entities": "jane.doe\\u0040example.com"}',
+        ):
+            with self.subTest(text):
+                code, output = self.run_with(relative, text)
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"{relative}: donnée non synthétique", output)
+
+    def test_mapping_outside_its_folders_is_rejected(self) -> None:
+        for relative in ("mappings/ledger-v1.json", "mappings/other/ledger-v1.json", "mappings/invalid/ledger-v1.json"):
+            with self.subTest(relative):
+                self.corpus.put(relative, MAPPING)
+                self.assert_rejected(f"{relative}: chemin attendu")
+
+    def test_mapping_is_synthetic(self) -> None:
+        self.corpus.mapping["entities"][0]["name"] = "jane.doe@example.com"
+        self.assert_rejected("mappings/valid/ledger-v1.json: donnée non synthétique")
+
+    def test_every_key_of_the_mapping_schema_is_exercised(self) -> None:
+        directory = ROOT / "contracts" / "fixtures"
+
+        def keys(node: object, declared: bool) -> set[str]:
+            """Clés déclarées par un schéma, ou clés d'un document."""
+            if isinstance(node, list):
+                return {key for item in node for key in keys(item, declared)}
+            if not isinstance(node, dict):
+                return set()
+            own = node.get("properties", {}) if declared else node
+            return set(own) | {key for item in node.values() for key in keys(item, declared)}
+
+        schema = json.loads((directory / "mapping.schema.json").read_text("utf-8"))
+        document = json.loads((directory / "mappings/valid/every-key.json").read_text("utf-8"))
+        self.assertEqual(keys(document, False), keys(schema, True))
 
     # --- transactions --------------------------------------------------------------
 

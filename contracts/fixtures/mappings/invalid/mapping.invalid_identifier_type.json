@@ -1,0 +1,11 @@
+{
+  "entities": [
+    {
+      "name": "Rate",
+      "table": "rate",
+      "fields": [
+        {"fieldName": "value", "columnName": "value", "type": "float", "id": true}
+      ]
+    }
+  ]
+}

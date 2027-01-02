@@ -9,6 +9,9 @@ exécution par le lanceur X1.2 :
 - chaque jeu (datasets/*.json) et chaque cas (dbal/*.json, orm/*.json) contre
   dataset.schema.json et case.schema.json, avec le sous-ensemble de JSON Schema
   utilisé par ces schémas (« integer » : entier JSON écrit sans partie fractionnaire) ;
+- chaque configuration du mapping (mappings/, § R4.1) contre mapping.schema.json :
+  mappings/invalid/config.*.json s'en écarte, toutes les autres le suivent ;
+- aucune clé en double dans un objet JSON ;
 - les valeurs canoniques : entier hors de la précision JSON en chaîne typée, et
   seulement lui ; dates, octets Base64 et décimaux bien formés ;
 - la cohérence d'un cas : chemin dérivé de l'id, couche, jeu, moteurs, SQL par
@@ -43,6 +46,7 @@ from typing import Any
 SAFE_INTEGER = 2**53 - 1
 I64_MIN, I64_MAX = -(2**63), 2**63 - 1
 MAX_DECIMAL_DIGITS = 38
+MAPPING_PATH = re.compile(r"mappings/(valid/[^/]+|invalid/(mapping|config)\.[^/]+)\.json")
 
 NON_SYNTHETIC = [
     (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), "adresse électronique"),
@@ -92,7 +96,8 @@ class Schemas:
 
     def load(self, name: str) -> Any:
         if name not in self.documents:
-            self.documents[name] = json.loads((self.directory / name).read_text("utf-8"))
+            text = (self.directory / name).read_text("utf-8")
+            self.documents[name] = json.loads(text, object_pairs_hook=unique_keys)
         return self.documents[name]
 
     def resolve(self, ref: str, base: str) -> tuple[Any, str, str]:
@@ -558,15 +563,48 @@ def entity_problems(context: CaseContext, where: str, operation: dict) -> None:
                     context.fail(where, f"champ inconnu « {name} » de {observed['type']}")
 
 
+# --- Mappings ------------------------------------------------------------------------------
+
+
+def mapping_problems(path: pathlib.Path, relative: str, schemas: Schemas) -> list[str]:
+    if not MAPPING_PATH.fullmatch(relative):
+        return [f"{relative}: chemin attendu mappings/valid/<nom>.json ou mappings/invalid/(mapping|config).<cas>.json"]
+    shape: list[str] = []
+    document = read_json(path, relative, shape)
+    if document is not None:
+        checker = Checker(schemas)
+        checker.check(schemas.load("mapping.schema.json"), document, "", "mapping.schema.json")
+        shape += [f"{relative}: {e}" for e in checker.errors]
+    if relative.startswith("mappings/invalid/config."):
+        shape = [] if shape else [f"{relative}: forme conforme au schéma, contrairement à son nom"]
+    if document is None:
+        # Une configuration refusée n'a pas toujours de document : son texte en tient lieu.
+        document = path.read_text("utf-8", errors="replace").splitlines()
+    return shape + [f"{relative}: {p}" for p in synthetic_problems(document)]
+
+
 # --- Corpus ------------------------------------------------------------------------------
+
+
+def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Objet JSON sans clé en double : json n'en garderait que la dernière valeur."""
+    document: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in document:
+            raise ValueError(f"clé en double « {key} »")
+        document[key] = value
+    return document
 
 
 def read_json(path: pathlib.Path, relative: str, problems: list[str]) -> Any:
     try:
-        return json.loads(path.read_text("utf-8"))
+        document = json.loads(path.read_text("utf-8"), object_pairs_hook=unique_keys)
     except (OSError, ValueError) as error:
         problems.append(f"{relative}: JSON invalide ({error})")
         return None
+    if document is None:
+        problems.append(f"{relative}: document nul")
+    return document
 
 
 def coverage_themes(document: Any, problems: list[str]) -> dict[str, set[str]]:
@@ -579,7 +617,7 @@ def coverage_themes(document: Any, problems: list[str]) -> dict[str, set[str]]:
     return {layer: set(tags) for layer, tags in layers.items()}
 
 
-def validate(root: pathlib.Path) -> tuple[list[str], int, int]:
+def validate(root: pathlib.Path) -> tuple[list[str], int, int, int]:
     directory = root / "contracts" / "fixtures"
     schemas = Schemas(directory)
     problems: list[str] = []
@@ -619,7 +657,11 @@ def validate(root: pathlib.Path) -> tuple[list[str], int, int]:
     for layer, tags in sorted(themes.items()):
         for tag in sorted(tags - covered.get(layer, set())):
             problems.append(f"coverage.json: thème {layer} non couvert : {tag}")
-    return problems, count, len(datasets)
+
+    mappings = sorted((directory / "mappings").rglob("*.json"))
+    for path in mappings:
+        problems += mapping_problems(path, path.relative_to(directory).as_posix(), schemas)
+    return problems, count, len(datasets), len(mappings)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -633,13 +675,13 @@ def main(argv: list[str] | None = None) -> int:
     if not (root / "contracts" / "fixtures").is_dir():
         print(f"validate: {root}/contracts/fixtures introuvable", file=sys.stderr)
         return 2
-    problems, cases, datasets = validate(root)
+    problems, cases, datasets, mappings = validate(root)
     for problem in problems:
         print(f"validate: {problem}", file=sys.stderr)
     if problems:
         print(f"validate: ECHEC ({len(problems)} écarts)", file=sys.stderr)
         return 1
-    print(f"validate: ok ({cases} cas, {datasets} jeux)")
+    print(f"validate: ok ({cases} cas, {datasets} jeux, {mappings} mappings)")
     return 0
 
 

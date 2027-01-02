@@ -1,0 +1,12 @@
+{
+  "entities": [
+    {
+      "name": "OrderLine",
+      "table": "order_line",
+      "fields": [
+        {"fieldName": "orderNumber", "columnName": "order_number", "type": "integer", "id": true},
+        {"fieldName": "position", "columnName": "position", "type": "integer", "id": true}
+      ]
+    }
+  ]
+}

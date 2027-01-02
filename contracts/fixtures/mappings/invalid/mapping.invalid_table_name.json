@@ -1,0 +1,11 @@
+{
+  "entities": [
+    {
+      "name": "Customer",
+      "table": "shop.customer.archive",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true}
+      ]
+    }
+  ]
+}

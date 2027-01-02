@@ -9,6 +9,10 @@ Ce corpus est la référence de conformité du produit (docs/reference-php-et-me
 | `datasets/<id>.json` | Jeux `ledger-v1` et `commerce-v1`. |
 | `dbal/<suite de l’id>.json`, `orm/…` | Un cas par fichier : l’id `dbal.savepoint.rollback-child` est rangé dans `dbal/savepoint.rollback-child.json`. |
 | `coverage.json` | Thèmes exigés par couche. Chaque thème doit être couvert par au moins un cas. |
+| `mapping.schema.json` | Schéma d’une configuration du mapping (docs/moteur-rust.md § R4.1). |
+| `mappings/valid/<nom>.json` | Configurations acceptées : `commerce-v1` décrit le jeu du même nom, `every-key` emploie chaque clé du schéma. |
+| `mappings/invalid/mapping.<cas>.json` | Configurations conformes au schéma, dont le mapping est refusé par l’erreur `orm.mapping.<cas>`. |
+| `mappings/invalid/config.<cas>.<détail>.json` | Configurations contraires au schéma, refusées par l’erreur `orm.config.<cas>`. |
 
 ## Validation
 
@@ -19,7 +23,7 @@ sh tools/fixtures/validate.sh          # 0 conforme, 1 écart, 2 usage invalide
 sh tools/fixtures/tests/validate_test.sh
 ```
 
-Le validateur vérifie les deux schémas et la forme canonique des valeurs. Il contrôle ensuite la cohérence de chaque cas :
+Le validateur vérifie les schémas, l’absence de clé en double et la forme canonique des valeurs. Il contrôle ensuite la cohérence de chaque cas :
 - le chemin, la couche, le jeu et les moteurs ;
 - le SQL fourni pour chaque moteur ;
 - les tables et colonnes observées ;

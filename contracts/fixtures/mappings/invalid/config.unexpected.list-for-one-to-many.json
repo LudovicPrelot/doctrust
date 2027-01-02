@@ -1,0 +1,24 @@
+{
+  "entities": [
+    {
+      "name": "Customer",
+      "table": "customer",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true}
+      ],
+      "oneToMany": [
+        ["orders", "SalesOrder", "customer"]
+      ]
+    },
+    {
+      "name": "SalesOrder",
+      "table": "sales_order",
+      "fields": [
+        {"fieldName": "id", "columnName": "id", "type": "integer", "id": true}
+      ],
+      "manyToOne": [
+        {"fieldName": "customer", "targetEntity": "Customer", "joinColumn": {"name": "customer_id", "referencedColumnName": "id"}}
+      ]
+    }
+  ]
+}
